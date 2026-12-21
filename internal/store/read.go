@@ -90,18 +90,18 @@ func (o Op) Cursor() string {
 // Filter narrows a list. Empty fields match everything; Before is the
 // cursor of the last operation already shown.
 type Filter struct {
-	Sender, Outcome, Before string
+	Sender, EntryPoint, Outcome, Before string
 }
 
 // List returns operations, newest first.
 func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
-	where := "where ($1 = '' or o.sender = $1) and ($2 = '' or o.outcome = $2)"
-	args := []any{f.Sender, f.Outcome, limit}
+	where := "where ($1 = '' or o.sender = $1) and ($2 = '' or o.outcome = $2) and ($4 = '' or b.entry_point = $4)"
+	args := []any{f.Sender, f.Outcome, limit, f.EntryPoint}
 	if c := strings.Split(f.Before, "."); len(c) == 3 {
 		block, err1 := strconv.ParseInt(c[0], 10, 64)
 		index, err2 := strconv.Atoi(c[2])
 		if err1 == nil && err2 == nil {
-			where += " and (b.block_number, o.tx_hash, o.op_index) < ($4, $5, $6)"
+			where += " and (b.block_number, o.tx_hash, o.op_index) < ($5, $6, $7)"
 			args = append(args, block, c[1], index)
 		}
 	}
@@ -121,6 +121,33 @@ func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// EntryPoint sums up the operations sent to one EntryPoint.
+type EntryPoint struct {
+	Address  string    `db:"address"`
+	Version  string    `db:"version"`
+	Ops      int       `db:"ops"`
+	Success  int       `db:"success"`
+	Accounts int       `db:"accounts"`
+	Gas      float64   `db:"gas"` // median validation gas
+	Last     time.Time `db:"last"`
+}
+
+// EntryPointStats lists the EntryPoints, busiest first.
+func (db *DB) EntryPointStats(ctx context.Context) ([]EntryPoint, error) {
+	rows, err := db.pool.Query(ctx, `
+select b.entry_point as address, min(b.version) as version, count(*)::int as ops,
+       count(*) filter (where o.outcome = 'success')::int as success,
+       count(distinct o.sender)::int as accounts,
+       coalesce(percentile_cont(0.5) within group (order by o.validation_gas)
+                filter (where o.validation_gas > 0), 0)::float8 as gas,
+       max(b.block_time) as last
+from ops o join bundles b using (tx_hash) group by 1 order by ops desc, last desc`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[EntryPoint])
 }
 
 // Status is where the index stands.
@@ -211,24 +238,26 @@ group by 1 having count(*) >= $1 order by gas desc`, min)
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Signature])
 }
 
-// Account sums up one sender's operations.
-type Account struct {
-	Ops     int       `db:"ops"`
-	Success int       `db:"success"`
-	Fees    string    `db:"fees"`
-	Last    time.Time `db:"last"`
+// Totals sums up the operations of one sender or one EntryPoint.
+type Totals struct {
+	Ops      int       `db:"ops"`
+	Success  int       `db:"success"`
+	Accounts int       `db:"accounts"`
+	Fees     string    `db:"fees"`
+	Last     time.Time `db:"last"`
 }
 
-func (db *DB) Account(ctx context.Context, sender string) (Account, error) {
+func (db *DB) Totals(ctx context.Context, f Filter) (Totals, error) {
 	rows, err := db.pool.Query(ctx, `
 select count(*)::int as ops, count(*) filter (where o.outcome = 'success')::int as success,
-       coalesce(sum(o.gas_cost), 0)::text as fees,
+       count(distinct o.sender)::int as accounts, coalesce(sum(o.gas_cost), 0)::text as fees,
        coalesce(max(b.block_time), now()) as last
-from ops o join bundles b using (tx_hash) where o.sender = $1`, sender)
+from ops o join bundles b using (tx_hash)
+where ($1 = '' or o.sender = $1) and ($2 = '' or b.entry_point = $2)`, f.Sender, f.EntryPoint)
 	if err != nil {
-		return Account{}, err
+		return Totals{}, err
 	}
-	return pgx.CollectOneRow(rows, pgx.RowToStructByName[Account])
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[Totals])
 }
 
 // Usage is the traffic of the last days. The operator's own requests are

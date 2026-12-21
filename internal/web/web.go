@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) er
 	mux.HandleFunc("GET /tx/{hash}", s.tx)
 	mux.HandleFunc("GET /tx/{hash}/{index}", s.op)
 	mux.HandleFunc("GET /account/{address}", s.account)
+	mux.HandleFunc("GET /entrypoint/{address}", s.account)
 	mux.HandleFunc("GET /operations", s.list)
 	mux.HandleFunc("GET /search", s.search)
 	mux.HandleFunc("GET /developers", func(w http.ResponseWriter, r *http.Request) {
@@ -194,13 +196,18 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	for i, g := range sigs {
 		costs[i] = cost{g, g.Gas / sigs[0].Gas * 100}
 	}
+	entryPoints, err := s.db.EntryPointStats(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	latest, err := s.db.List(ctx, store.Filter{}, 12)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 user operations on QMS", map[string]any{
-		"Outcomes": tallies, "Days": bars, "Peak": peak, "Costs": costs, "Latest": views(latest),
+		"Outcomes": tallies, "Days": bars, "Peak": peak, "Costs": costs, "EntryPoints": entryPoints, "Latest": views(latest),
 		"Range": days[0].Date.Format("2 Jan") + " – " + days[len(days)-1].Date.Format("2 Jan"),
 	})
 }
@@ -299,24 +306,30 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// account serves /account/{address} and /entrypoint/{address}.
 func (s *server) account(w http.ResponseWriter, r *http.Request) {
 	address := strings.ToLower(r.PathValue("address"))
-	ops, err := s.db.List(r.Context(), store.Filter{Sender: address, Before: r.URL.Query().Get("before")}, 50)
-	if err != nil {
-		s.fail(w, err)
-		return
+	kind, f := "Account", store.Filter{Sender: address}
+	if strings.HasPrefix(r.URL.Path, "/entrypoint/") {
+		kind, f = "EntryPoint", store.Filter{EntryPoint: address}
 	}
-	stats, err := s.db.Account(r.Context(), address)
+	stats, err := s.db.Totals(r.Context(), f)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	if stats.Ops == 0 {
-		s.missing(w, r, "No user operations from this address were found.")
+		s.missing(w, r, "No user operations for this address were found.")
 		return
 	}
-	s.render(w, r, http.StatusOK, "account", "Account "+cut(address, 8, 6)+" · Cupel", map[string]any{
-		"Address": address, "Stats": stats, "Ops": views(ops), "Older": older(r, ops, 50),
+	f.Before = r.URL.Query().Get("before")
+	ops, err := s.db.List(r.Context(), f, 50)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "account", kind+" "+cut(address, 8, 6)+" · Cupel", map[string]any{
+		"Kind": kind, "Address": address, "Stats": stats, "Ops": views(ops), "Older": older(r, ops, 50),
 	})
 }
 
@@ -325,6 +338,15 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	switch {
 	case isAddress.MatchString(q):
+		entryPoints, err := s.db.EntryPoints(r.Context())
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if slices.Contains(entryPoints, q) {
+			http.Redirect(w, r, "/entrypoint/"+q, http.StatusFound)
+			return
+		}
 		http.Redirect(w, r, "/account/"+q, http.StatusFound)
 	case isHash.MatchString(q):
 		ops, err := s.db.OpsByHash(r.Context(), q)

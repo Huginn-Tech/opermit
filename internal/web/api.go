@@ -138,7 +138,8 @@ func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ops, err := s.db.List(r.Context(), store.Filter{
-		Sender: strings.ToLower(q.Get("sender")), Outcome: q.Get("outcome"), Before: q.Get("before"),
+		Sender: strings.ToLower(q.Get("sender")), EntryPoint: strings.ToLower(q.Get("entryPoint")),
+		Outcome: q.Get("outcome"), Before: q.Get("before"),
 	}, limit)
 	if err != nil {
 		s.apiFail(w, err)

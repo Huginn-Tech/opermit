@@ -7,7 +7,7 @@
 </header>
 
 <section class="parties">
-  <div><span>EntryPoint</span><p>{{template "address" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
+  <div><span>EntryPoint</span><p><a href="/entrypoint/{{.EntryPoint}}">{{template "hex" .EntryPoint}}</a>{{template "copy" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
   <div><span>Bundler</span><p>{{template "address" .Bundler}}</p></div>
   <div><span>Beneficiary</span><p>{{template "address" .Beneficiary}}</p></div>
   <div><span>Transaction fee</span><p>{{fee .BundleFee}}</p><small>{{num .BundleGas}} gas</small></div>

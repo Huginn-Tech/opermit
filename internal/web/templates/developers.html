@@ -31,7 +31,7 @@
     <dt><code>GET /api/v1/operations/{userOpHash}</code></dt>
     <dd>Every bundle that carried the user operation, with outcome, reason, fee, validation gas, validation calls and the raw operation.</dd>
     <dt><code>GET /api/v1/operations</code></dt>
-    <dd>User operations, newest first. Filters: <code>sender</code>, <code>outcome</code>, <code>limit</code> (up to 100). Pass the returned <code>next</code> value as <code>before</code> for the following page.</dd>
+    <dd>User operations, newest first. Filters: <code>sender</code>, <code>entryPoint</code>, <code>outcome</code>, <code>limit</code> (up to 100). Pass the returned <code>next</code> value as <code>before</code> for the following page.</dd>
     <dt><code>GET /api/v1/bundles/{transactionHash}</code></dt>
     <dd>A bundle transaction and its user operations.</dd>
     <dt><code>GET /api/v1/status</code></dt>

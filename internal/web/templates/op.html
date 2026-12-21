@@ -15,7 +15,7 @@
   <div><span>Paid by</span>
     {{if not .GasUsed}}<p>Not charged</p>{{if not .BundleOK}}<small>The bundler paid for the transaction</small>{{end}}
     {{else}}<p>{{if .Paymaster}}{{template "address" .Paymaster}}{{else}}Sender{{end}}</p><small>{{fee .GasCost}}{{if .Paymaster}} · paymaster{{end}}</small>{{end}}</div>
-  <div><span>EntryPoint</span><p>{{template "address" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
+  <div><span>EntryPoint</span><p><a href="/entrypoint/{{.EntryPoint}}">{{template "hex" .EntryPoint}}</a>{{template "copy" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
   <div><span>Bundler</span><p>{{template "address" .Bundler}}</p><small>Paid {{fee .BundleFee}} for the transaction</small></div>
   <div><span>Transaction</span><p><a href="/tx/{{.TxHash}}">{{template "hex" .TxHash}}</a>{{template "copy" .TxHash}}</p><small>{{num .BundleGas}} gas · position {{.Position}} of {{.BundleOps}}</small></div>
   <div><span>Beneficiary</span><p>{{template "address" .Beneficiary}}</p></div>

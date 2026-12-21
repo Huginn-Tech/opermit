@@ -47,6 +47,22 @@
 </div>
 
 <section>
+  <h2>EntryPoints</h2>
+  <div class="scroll"><table class="list">
+  <thead><tr><th>EntryPoint</th><th>Version</th><th class="r">Operations</th><th class="r c2">Successful</th><th class="r c2">Accounts</th><th class="r c3">Median validation gas</th><th class="r c1">Last operation</th></tr></thead>
+  {{range .EntryPoints}}<tr>
+    <td><a href="/entrypoint/{{.Address}}">{{template "hex" .Address}}</a></td>
+    <td class="soft">{{.Version}}</td>
+    <td class="r">{{num .Ops}}</td>
+    <td class="r c2">{{num .Success}}</td>
+    <td class="r c2">{{num .Accounts}}</td>
+    <td class="r c3">{{if .Gas}}{{num (round .Gas)}}{{else}}<span class="faint">—</span>{{end}}</td>
+    <td class="r soft c1" title="{{utc .Last}}">{{ago .Last}} ago</td>
+  </tr>
+  {{end}}</table></div>
+</section>
+
+<section>
   <h2>Latest user operations <a href="/operations">View all</a></h2>
   {{template "ops" .Latest}}
 </section>

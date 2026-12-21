@@ -70,7 +70,7 @@ document.addEventListener("click", function (e) {
 {{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}} ago</span></p>{{end}}
 
 {{define "ops"}}<div class="scroll"><table class="list">
-<thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paid by</th><th class="r c3">Validation gas</th><th class="r c2">Gas used</th><th class="r c2">Fee</th><th class="r">Age</th></tr></thead>
+<thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paid by</th><th class="r c3">Validation gas</th><th class="r c2">Gas used</th><th class="r c2">Fee</th><th class="r c1">Age</th></tr></thead>
 <tbody>
 {{range .}}<tr>
   <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why">{{.Cause}}</span>{{end}}</td>
@@ -80,7 +80,7 @@ document.addEventListener("click", function (e) {
   <td class="r c3">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r c2">{{if .GasUsed}}{{num .GasUsed}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r c2">{{if .GasUsed}}{{fee .GasCost}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r soft" title="{{utc .Time}}">{{ago .Time}}</td>
+  <td class="r soft c1" title="{{utc .Time}}">{{ago .Time}}</td>
 </tr>
 {{end}}</tbody>
 </table></div>{{end}}

@@ -16,7 +16,7 @@ The node must expose the `debug` namespace. Indexing the testnet from genesis ta
 
 - `POST /rpc`: `eth_getUserOperationReceipt`, `eth_getUserOperationByHash`, `eth_supportedEntryPoints`, `eth_chainId`
 - `GET /api/v1/operations/{userOpHash}`
-- `GET /api/v1/operations?sender=&outcome=&limit=&before=`
+- `GET /api/v1/operations?sender=&entryPoint=&outcome=&limit=&before=`
 - `GET /api/v1/bundles/{transactionHash}`
 - `GET /api/v1/status`
 - `GET /api/v1/usage`
