@@ -1,0 +1,115 @@
+package aa
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/Huginn-Tech/cupel/internal/eth"
+)
+
+type fixture struct {
+	EntryPoint string
+	Input      string
+	Receipt    eth.Receipt
+	Trace      eth.Call
+}
+
+// Fixtures are QMS testnet transactions, named by block number. Each holds
+// one user operation.
+func load(t *testing.T, block string) fixture {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + block + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx fixture
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	return fx
+}
+
+func TestSelectors(t *testing.T) {
+	if HandleOps07 != "0x765e827f" || HandleOps06 != "0x1fad948c" {
+		t.Fatalf("handleOps selectors: %s %s", HandleOps07, HandleOps06)
+	}
+}
+
+func TestAnalyze(t *testing.T) {
+	cases := []struct {
+		block      string
+		version    string
+		outcome    string
+		reason     string // the operation's, or the bundle's when it names none
+		hash       string // leading bytes; empty when the chain never revealed it
+		signature  int
+		validation uint64
+	}{
+		{"89522", "0.7", Success, "", "0x8651959e", 2508, 131348},
+		{"95091", "0.6", NotExecuted, "", "", 65, 0},
+		{"98419", "0.7", Success, "", "0xef0c14f1", 2340, 150870},
+		{"137156", "0.6", Success, "", "0x4ffce2c8", 65, 15527},
+		{"154974", "0.7", Failed, "Faucet: nothing to claim", "0x7e7ed98e", 2485, 5867764},
+		{"155450", "0.7", Reverted, "AA23 reverted: account: prefund failed", "0x", 2485, 5779822},
+		{"155717", "0.7", Reverted, "AA10 sender already constructed", "", 2485, 0},
+		{"155722", "0.7", Reverted, "AA25 invalid account nonce", "0x", 2485, 5868846},
+		{"180482", "0.7", Failed, "out of gas", "0x849b5116", 2485, 5869324},
+		{"182870", "0.6", Reverted, "QuantumSafeAccount: only EntryPoint", "0x5abf710f", 65, 417},
+	}
+	for _, c := range cases {
+		t.Run(c.block, func(t *testing.T) {
+			fx := load(t, c.block)
+			r, err := Analyze(fx.EntryPoint, fx.Input, &fx.Receipt, &fx.Trace)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Ops) != 1 {
+				t.Fatalf("ops: %d", len(r.Ops))
+			}
+			o := r.Ops[0]
+			reason := o.Reason
+			if reason == "" {
+				reason = r.Reason
+			}
+			if r.Version != c.version || o.Outcome != c.outcome || reason != c.reason {
+				t.Errorf("got v%s %s %q", r.Version, o.Outcome, reason)
+			}
+			if (c.hash == "") != (o.Hash == "") || !strings.HasPrefix(o.Hash, c.hash) {
+				t.Errorf("hash %q", o.Hash)
+			}
+			if len(o.Signature) != c.signature || o.ValidationGas != c.validation {
+				t.Errorf("signature %d bytes, validation %d gas", len(o.Signature), o.ValidationGas)
+			}
+		})
+	}
+}
+
+// Block 98419: the values the EntryPoint's own event reports.
+func TestCharged(t *testing.T) {
+	fx := load(t, "98419")
+	r, err := Analyze(fx.EntryPoint, fx.Input, &fx.Receipt, &fx.Trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := r.Ops[0]
+	if o.GasCost.String() != "26072001825040" || o.GasUsed.String() != "260720" {
+		t.Errorf("charged %s wei for %s gas", o.GasCost, o.GasUsed)
+	}
+	if o.Paymaster() != "0x05d9e21fb4a3b0e875735a2556c0ba29fd428ad7" || o.PaymasterValidationGas == 0 {
+		t.Errorf("paymaster %s, %d gas", o.Paymaster(), o.PaymasterValidationGas)
+	}
+	if o.LogStart != 0 || o.LogEnd != 4 {
+		t.Errorf("logs %d..%d", o.LogStart, o.LogEnd)
+	}
+}
+
+func TestTruncatedInput(t *testing.T) {
+	input := load(t, "154974").Input
+	for n := 0; n < len(input); n += 62 {
+		if _, err := DecodeHandleOps(input[:n]); err == nil {
+			t.Fatalf("decoded %d of %d characters", n, len(input))
+		}
+	}
+}
