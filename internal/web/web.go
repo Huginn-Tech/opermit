@@ -1,4 +1,4 @@
-// Package web serves the site.
+// Package web serves the site, the REST API and the read RPC.
 package web
 
 import (
@@ -9,12 +9,12 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -26,9 +26,12 @@ type server struct {
 	pages map[string]*template.Template
 }
 
-func Serve(ctx context.Context, addr string, db *store.DB) error {
+// Serve runs the HTTP server until ctx ends. Address links point to the
+// block explorer at explorerURL, or nowhere when it is empty.
+func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
+	explorer = strings.TrimRight(explorerURL, "/")
 	s := &server{db: db, pages: map[string]*template.Template{}}
-	for _, name := range []string{"home", "op", "tx", "account", "missing"} {
+	for _, name := range []string{"home", "op", "tx", "account", "list", "developers", "missing"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(files,
 			"templates/layout.html", "templates/"+name+".html"))
 	}
@@ -38,7 +41,11 @@ func Serve(ctx context.Context, addr string, db *store.DB) error {
 	mux.HandleFunc("GET /tx/{hash}", s.tx)
 	mux.HandleFunc("GET /tx/{hash}/{index}", s.op)
 	mux.HandleFunc("GET /account/{address}", s.account)
+	mux.HandleFunc("GET /operations", s.list)
 	mux.HandleFunc("GET /search", s.search)
+	mux.HandleFunc("GET /developers", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, r, http.StatusOK, "developers", "API · Cupel", "https://"+r.Host)
+	})
 	static := http.FileServerFS(files)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		age := "300"
@@ -48,6 +55,7 @@ func Serve(ctx context.Context, addr string, db *store.DB) error {
 		w.Header().Set("Cache-Control", "public, max-age="+age)
 		static.ServeHTTP(w, r)
 	})
+	s.api(mux)
 
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -98,43 +106,64 @@ var (
 	isAddress = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
 )
 
-// card is one outcome on the home page: how often it happened and the
-// latest operation that ended that way.
-type card struct {
-	Count int
-	Text  string
-	Op    opView
+// tally is one outcome with how often it happened and its latest example.
+type tally struct {
+	Key, Label, Tone string
+	Count            int
+	Share            float64
+	Latest           *opView
+}
+
+func (s *server) tallies(ctx context.Context, examples bool) ([]tally, error) {
+	counts, err := s.db.Outcomes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	total := 0
+	for _, n := range counts {
+		total += n
+	}
+	var out []tally
+	for _, o := range outcomes {
+		t := tally{Key: o.Key, Label: o.Label, Tone: o.Tone, Count: counts[o.Key]}
+		if t.Count == 0 {
+			continue
+		}
+		t.Share = float64(t.Count) / float64(total) * 100
+		if examples {
+			ops, err := s.db.List(ctx, store.Filter{Outcome: o.Key}, 1)
+			if err != nil {
+				return nil, err
+			}
+			if len(ops) > 0 {
+				v := view(ops[0])
+				t.Latest = &v
+			}
+		}
+		out = append(out, t)
+	}
+	return out, nil
 }
 
 // bar is one day of the activity chart.
 type bar struct {
 	store.Day
 	Height float64 // percent of the busiest day
+	Good   float64 // percent of the day that succeeded
+}
+
+// cost is one row of the validation cost table.
+type cost struct {
+	store.Signature
+	Width float64 // percent of the most expensive row
 }
 
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	counts, err := s.db.Outcomes(ctx)
+	tallies, err := s.tallies(ctx, true)
 	if err != nil {
 		s.fail(w, err)
 		return
-	}
-	var cards []card
-	for _, c := range []card{
-		{Text: "Validated and executed."},
-		{Text: "Included and charged. The call reverted."},
-		{Text: "Bundle reverted. State changes were rolled back."},
-	} {
-		outcome := []string{aa.Success, aa.Failed, aa.Reverted}[len(cards)]
-		ops, err := s.db.Example(ctx, outcome)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		if len(ops) > 0 {
-			c.Count, c.Op = counts[outcome], view(ops[0])
-			cards = append(cards, c)
-		}
 	}
 	days, err := s.db.Daily(ctx, 14)
 	if err != nil {
@@ -147,16 +176,54 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	bars := make([]bar, len(days))
 	for i, d := range days {
-		bars[i] = bar{d, float64(d.Ops) / float64(peak) * 100}
+		bars[i] = bar{d, float64(d.Ops) / float64(peak) * 100, float64(d.Success) / float64(max(d.Ops, 1)) * 100}
 	}
-	latest, err := s.db.LatestOps(ctx, 25)
+	sigs, err := s.db.Signatures(ctx, 5)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	costs := make([]cost, len(sigs))
+	for i, g := range sigs {
+		costs[i] = cost{g, g.Gas / sigs[0].Gas * 100}
+	}
+	latest, err := s.db.List(ctx, store.Filter{}, 12)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 user operations on QMS", map[string]any{
-		"Cards": cards, "Days": bars, "Latest": views(latest),
+		"Outcomes": tallies, "Days": bars, "Peak": peak, "Costs": costs, "Latest": views(latest),
 		"Range": days[0].Date.Format("2 Jan") + " – " + days[len(days)-1].Date.Format("2 Jan"),
+	})
+}
+
+// older returns the link to the next page of a list, if there is one.
+func older(r *http.Request, ops []store.Op, limit int) string {
+	if len(ops) < limit {
+		return ""
+	}
+	q := url.Values{"before": {ops[len(ops)-1].Cursor()}}
+	if o := r.URL.Query().Get("outcome"); o != "" {
+		q.Set("outcome", o)
+	}
+	return r.URL.Path + "?" + q.Encode()
+}
+
+func (s *server) list(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	tallies, err := s.tallies(r.Context(), false)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	ops, err := s.db.List(r.Context(), store.Filter{Outcome: q.Get("outcome"), Before: q.Get("before")}, 50)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "list", "User operations · Cupel", map[string]any{
+		"Outcomes": tallies, "Outcome": q.Get("outcome"), "Ops": views(ops), "Older": older(r, ops, 50),
 	})
 }
 
@@ -194,7 +261,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := view(ops[0])
-	s.render(w, r, http.StatusOK, "op", v.Verdict+" · "+short(v.ID())+" · Cupel", map[string]any{
+	s.render(w, r, http.StatusOK, "op", v.Verdict+" · "+cut(v.ID(), 8, 6)+" · Cupel", map[string]any{
 		"Op": v, "Attempts": views(ops[1:]),
 	})
 }
@@ -220,20 +287,16 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 		s.missing(w, r, "No bundle transaction with this hash was found.")
 		return
 	}
-	s.render(w, r, http.StatusOK, "tx", "Bundle "+short(hash)+" · Cupel", map[string]any{
+	s.render(w, r, http.StatusOK, "tx", "Bundle "+cut(hash, 8, 6)+" · Cupel", map[string]any{
 		"Bundle": view(ops[0]), "Ops": views(ops),
 	})
 }
 
 func (s *server) account(w http.ResponseWriter, r *http.Request) {
 	address := strings.ToLower(r.PathValue("address"))
-	ops, err := s.db.OpsBySender(r.Context(), address, 200)
+	ops, err := s.db.List(r.Context(), store.Filter{Sender: address, Before: r.URL.Query().Get("before")}, 50)
 	if err != nil {
 		s.fail(w, err)
-		return
-	}
-	if len(ops) == 0 {
-		s.missing(w, r, "No user operations from this address were found.")
 		return
 	}
 	stats, err := s.db.Account(r.Context(), address)
@@ -241,8 +304,12 @@ func (s *server) account(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "account", "Account "+short(address)+" · Cupel", map[string]any{
-		"Address": address, "Stats": stats, "Ops": views(ops),
+	if stats.Ops == 0 {
+		s.missing(w, r, "No user operations from this address were found.")
+		return
+	}
+	s.render(w, r, http.StatusOK, "account", "Account "+cut(address, 8, 6)+" · Cupel", map[string]any{
+		"Address": address, "Stats": stats, "Ops": views(ops), "Older": older(r, ops, 50),
 	})
 }
 

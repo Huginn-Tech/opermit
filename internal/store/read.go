@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
@@ -29,7 +31,11 @@ type Op struct {
 	SignatureBytes         int             `db:"signature_bytes"`
 	UserOp                 json.RawMessage `db:"userop"`
 
+	LogStart int `db:"log_start"` // the operation's logs are receipt logs [LogStart, LogEnd)
+	LogEnd   int `db:"log_end"`
+
 	Block        int64     `db:"block_number"`
+	BlockHash    string    `db:"block_hash"`
 	Time         time.Time `db:"block_time"`
 	EntryPoint   string    `db:"entry_point"`
 	Version      string    `db:"version"`
@@ -51,7 +57,8 @@ select o.tx_hash, o.op_index, coalesce(o.hash, '') hash, o.sender, o.nonce::text
        coalesce(o.validation_gas, 0) validation_gas,
        coalesce(o.paymaster_validation_gas, 0) paymaster_validation_gas,
        o.validation_calls, o.signature_bytes, o.userop,
-       b.block_number, b.block_time, b.entry_point, b.version, b.bundler, b.beneficiary,
+       coalesce(o.log_start, 0) log_start, coalesce(o.log_end, 0) log_end,
+       b.block_number, b.block_hash, b.block_time, b.entry_point, b.version, b.bundler, b.beneficiary,
        b.success bundle_ok, b.gas_used bundle_gas, b.gas_price::text gas_price,
        coalesce(b.failed_op, -1) failed_op, coalesce(b.reason, '') bundle_reason,
        (select count(*) from ops x where x.tx_hash = o.tx_hash)::int bundle_ops
@@ -75,17 +82,45 @@ func (db *DB) OpsByTx(ctx context.Context, tx string) ([]Op, error) {
 	return db.ops(ctx, `where o.tx_hash = $1 order by o.op_index`, tx)
 }
 
-func (db *DB) OpsBySender(ctx context.Context, sender string, limit int) ([]Op, error) {
-	return db.ops(ctx, `where o.sender = $1 order by b.block_number desc, o.op_index limit $2`, sender, limit)
+// Cursor marks this operation's place in a list.
+func (o Op) Cursor() string {
+	return fmt.Sprintf("%d.%s.%d", o.Block, o.TxHash, o.Index)
 }
 
-func (db *DB) LatestOps(ctx context.Context, limit int) ([]Op, error) {
-	return db.ops(ctx, `order by b.block_number desc, o.tx_hash, o.op_index limit $1`, limit)
+// Filter narrows a list. Empty fields match everything; Before is the
+// cursor of the last operation already shown.
+type Filter struct {
+	Sender, Outcome, Before string
 }
 
-// Example returns the most recent operation with the given outcome.
-func (db *DB) Example(ctx context.Context, outcome string) ([]Op, error) {
-	return db.ops(ctx, `where o.outcome = $1 order by b.block_number desc limit 1`, outcome)
+// List returns operations, newest first.
+func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
+	where := "where ($1 = '' or o.sender = $1) and ($2 = '' or o.outcome = $2)"
+	args := []any{f.Sender, f.Outcome, limit}
+	if c := strings.Split(f.Before, "."); len(c) == 3 {
+		block, err1 := strconv.ParseInt(c[0], 10, 64)
+		index, err2 := strconv.Atoi(c[2])
+		if err1 == nil && err2 == nil {
+			where += " and (b.block_number, o.tx_hash, o.op_index) < ($4, $5, $6)"
+			args = append(args, block, c[1], index)
+		}
+	}
+	return db.ops(ctx, where+" order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $3", args...)
+}
+
+// Receipt returns the node's receipt of a bundle transaction.
+func (db *DB) Receipt(ctx context.Context, tx string) (json.RawMessage, error) {
+	var receipt json.RawMessage
+	err := db.pool.QueryRow(ctx, `select receipt from bundles where tx_hash = $1`, tx).Scan(&receipt)
+	return receipt, err
+}
+
+func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
+	rows, err := db.pool.Query(ctx, `select entry_point from bundles group by 1 order by min(block_number)`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 // Status is where the index stands.
@@ -131,14 +166,16 @@ func (db *DB) Outcomes(ctx context.Context) (map[string]int, error) {
 
 // Day is the number of operations included on one UTC day.
 type Day struct {
-	Date time.Time `db:"day"`
-	Ops  int       `db:"ops"`
+	Date    time.Time `db:"day"`
+	Ops     int       `db:"ops"`
+	Success int       `db:"success"`
 }
 
 // Daily returns the last n days, oldest first.
 func (db *DB) Daily(ctx context.Context, n int) ([]Day, error) {
 	rows, err := db.pool.Query(ctx, `
-select d::date as day, count(o.tx_hash)::int as ops
+select d::date as day, count(o.tx_hash)::int as ops,
+       count(o.tx_hash) filter (where o.outcome = 'success')::int as success
 from generate_series((now() at time zone 'utc')::date - ($1::int - 1), (now() at time zone 'utc')::date, interval '1 day') d
 left join bundles b on b.block_time >= d at time zone 'utc' and b.block_time < (d + interval '1 day') at time zone 'utc'
 left join ops o using (tx_hash)
@@ -147,6 +184,31 @@ group by 1 order by 1`, n)
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Day])
+}
+
+// Signature is what validation cost for operations with one signature size.
+type Signature struct {
+	Bytes    int     `db:"bytes"`
+	Ops      int     `db:"ops"`
+	Accounts int     `db:"accounts"`
+	Gas      float64 `db:"gas"`   // median validation gas
+	Share    float64 `db:"share"` // median share of the gas charged, percent
+}
+
+// Signatures returns validation cost by signature size, most expensive
+// first, for sizes with at least min measured operations.
+func (db *DB) Signatures(ctx context.Context, min int) ([]Signature, error) {
+	rows, err := db.pool.Query(ctx, `
+select signature_bytes as bytes, count(*)::int as ops, count(distinct sender)::int as accounts,
+       percentile_cont(0.5) within group (order by validation_gas) as gas,
+       coalesce(percentile_cont(0.5) within group (order by validation_gas::float8 / gas_used * 100)
+                filter (where gas_used > 0), 0) as share
+from ops where validation_gas > 0
+group by 1 having count(*) >= $1 order by gas desc`, min)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Signature])
 }
 
 // Account sums up one sender's operations.

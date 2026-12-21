@@ -14,6 +14,14 @@ import (
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
+// outcomes lists every outcome with the word and colour the pages use.
+var outcomes = []struct{ Key, Label, Tone string }{
+	{aa.Success, "Success", "ok"},
+	{aa.Failed, "Failed", "bad"},
+	{aa.Reverted, "Bundle reverted", "bad"},
+	{aa.NotExecuted, "Not executed", "warn"},
+}
+
 // opView is an operation with the words the pages show for it.
 type opView struct {
 	store.Op
@@ -34,19 +42,23 @@ func views(ops []store.Op) []opView {
 
 func view(o store.Op) opView {
 	v := opView{Op: o, Cause: o.Reason}
+	for _, x := range outcomes {
+		if x.Key == o.Outcome {
+			v.Verdict, v.Tone = x.Label, x.Tone
+		}
+	}
 	switch o.Outcome {
 	case aa.Success:
-		v.Verdict, v.Tone = "Success", "ok"
 		v.Summary = "Validated and executed."
 	case aa.Failed:
-		v.Verdict, v.Tone = "Failed", "bad"
-		v.Summary = "Included and charged. The call reverted."
+		v.Summary = "Execution reverted. The sender paid the fee."
+		if o.Paymaster != "" {
+			v.Summary = "Execution reverted. The paymaster paid the fee."
+		}
 	case aa.NotExecuted:
-		v.Verdict, v.Tone = "Not executed", "warn"
 		v.Summary = "The bundle succeeded, but the EntryPoint emitted no event for this operation."
 	case aa.Reverted:
-		v.Verdict, v.Tone = "Reverted", "bad"
-		v.Summary = "Bundle reverted. State changes were rolled back."
+		v.Summary = "Bundle reverted. State changes were rolled back. The bundler paid the transaction fee."
 		switch {
 		case o.FailedOp == o.Index:
 		case o.FailedOp >= 0:
@@ -69,14 +81,14 @@ var hints = map[string]string{
 	"AA20": "The account is not deployed and the operation carries no deployment code.",
 	"AA21": "The account could not pay the required prefund.",
 	"AA22": "The operation is outside its validity window.",
-	"AA23": "The account's validation reverted or ran out of gas.",
+	"AA23": "The account's validation reverted.",
 	"AA24": "The account rejected the signature.",
 	"AA25": "The nonce is not the next one the EntryPoint expects for this account.",
 	"AA26": "Validation used more gas than verificationGasLimit allows.",
 	"AA30": "The paymaster is not deployed.",
 	"AA31": "The paymaster's deposit is too low.",
 	"AA32": "The paymaster's approval is outside its validity window.",
-	"AA33": "The paymaster's validation reverted or ran out of gas.",
+	"AA33": "The paymaster's validation reverted.",
 	"AA34": "The paymaster rejected the signature.",
 	"AA50": "The paymaster's post-operation step reverted.",
 	"AA51": "The prefund did not cover the actual gas cost.",
@@ -111,19 +123,47 @@ func (v opView) BundleFee() string {
 	return price.Mul(price, big.NewInt(v.BundleGas)).String()
 }
 
+// Price is what the operation paid per gas, in wei.
+func (v opView) Price() string {
+	cost, _ := new(big.Int).SetString(v.GasCost, 10)
+	if cost == nil || v.GasUsed == 0 {
+		return "0"
+	}
+	return cost.Div(cost, big.NewInt(v.GasUsed)).String()
+}
+
+// ValidationShare is validation gas as a percentage of the gas charged.
+func (v opView) ValidationShare() float64 {
+	if v.GasUsed == 0 {
+		return 0
+	}
+	return min(100, float64(v.ValidationGas+v.PaymasterValidationGas)/float64(v.GasUsed)*100)
+}
+
+// field reads a quantity from the operation's own fields.
+func (v opView) field(name string) int64 {
+	var fields map[string]any
+	if json.Unmarshal(v.UserOp, &fields) != nil {
+		return 0
+	}
+	s, _ := fields[name].(string)
+	n, _ := strconv.ParseInt(strings.TrimPrefix(s, "0x"), 16, 64)
+	return n
+}
+
 // step is one stage of an operation's path through the EntryPoint.
 type step struct {
-	Name, Tone, Text, Note string // Tone is ok, bad, skip or wait
+	Name, Tone, Text, Note string // Tone is empty, bad, skip or wait
 }
 
 func (v opView) Steps(finalized int64) []step {
-	val := step{"Validation", "ok", "Passed", ""}
+	val := step{"Validation", "", "Passed", ""}
 	if v.ValidationGas > 0 {
 		val.Note = num(v.ValidationGas) + " gas"
 	}
-	exec := step{"Execution", "ok", "Success", ""}
-	incl := step{"Inclusion", "ok", "Block " + num(v.Block), fmt.Sprintf("Operation %d of %d", v.Position(), v.BundleOps)}
-	fin := step{"Finality", "ok", "Finalized", ""}
+	exec := step{"Execution", "", "Succeeded", ""}
+	tx := step{"Transaction", "", "Block " + num(v.Block), fmt.Sprintf("Position %d of %d", v.Position(), v.BundleOps)}
+	fin := step{"Finality", "", "Finalized", ""}
 	if v.Block > finalized {
 		fin.Tone, fin.Text = "wait", "Pending"
 	}
@@ -136,7 +176,7 @@ func (v opView) Steps(finalized int64) []step {
 			val.Tone, val.Text = "skip", "Not called"
 		}
 	case aa.Reverted:
-		incl.Tone, incl.Text, incl.Note = "bad", "Rolled back", "Block "+num(v.Block)
+		tx.Text, tx.Note = "Reverted", "Block "+num(v.Block)
 		exec.Tone, exec.Text = "skip", "Not reached"
 		switch {
 		case v.FailedOp >= 0 && v.FailedOp != v.Index:
@@ -144,11 +184,12 @@ func (v opView) Steps(finalized int64) []step {
 				val.Tone, val.Text = "skip", "Not reached"
 			}
 		case strings.HasPrefix(v.Cause, "AA9"):
+			tx.Tone = "bad"
 		default:
-			val.Tone, val.Text = "bad", "Failed"
+			val.Tone, val.Text = "bad", "Rejected"
 		}
 	}
-	return []step{val, exec, incl, fin}
+	return []step{val, exec, tx, fin}
 }
 
 // part is one share of the gas an operation was charged for.
@@ -163,10 +204,12 @@ func (v opView) Parts() []part {
 		return nil
 	}
 	rest := max(0, v.GasUsed-v.ValidationGas-v.PaymasterValidationGas)
+	pre := min(rest, v.field("preVerificationGas"))
 	all := []part{
 		{"Account validation", "a", v.ValidationGas, 0},
 		{"Paymaster validation", "b", v.PaymasterValidationGas, 0},
-		{"Execution and overhead", "c", rest, 0},
+		{"Pre-verification gas", "c", pre, 0},
+		{"Execution and other", "d", rest - pre, 0},
 	}
 	total := float64(v.ValidationGas + v.PaymasterValidationGas + rest)
 	var out []part
@@ -179,24 +222,24 @@ func (v opView) Parts() []part {
 	return out
 }
 
-// limit is a gas limit the operation set for itself.
-type limit struct{ Name, Gas string }
+// limit is a gas limit the operation set, and what was used of it when the
+// trace tells.
+type limit struct {
+	Name        string
+	Used, Limit int64
+}
+
+func (l limit) Share() float64 { return float64(l.Used) / float64(l.Limit) * 100 }
 
 func (v opView) Limits() []limit {
-	var fields map[string]any
-	if json.Unmarshal(v.UserOp, &fields) != nil {
-		return nil
-	}
 	var out []limit
-	for _, l := range [][2]string{
-		{"verificationGasLimit", "Verification gas limit"},
-		{"paymasterVerificationGasLimit", "Paymaster verification gas limit"},
-		{"callGasLimit", "Call gas limit"},
-		{"preVerificationGas", "Pre-verification gas"},
+	for _, l := range []limit{
+		{"Verification gas", v.ValidationGas, v.field("verificationGasLimit")},
+		{"Paymaster verification gas", v.PaymasterValidationGas, v.field("paymasterVerificationGasLimit")},
+		{"Call gas", 0, v.field("callGasLimit")},
 	} {
-		s, _ := fields[l[0]].(string)
-		if n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16); ok {
-			out = append(out, limit{l[1], num(n)})
+		if l.Limit > 0 {
+			out = append(out, l)
 		}
 	}
 	return out
@@ -211,18 +254,26 @@ func (v opView) Fields() string {
 	return buf.String()
 }
 
+// explorer is the block explorer that address links point to.
+var explorer string
+
 var funcs = template.FuncMap{
-	"short": short,
+	"short": func(s string) string { return cut(s, 8, 6) },
 	"mid":   func(s string) string { return cut(s, 12, 10) },
 	"num":   num,
-	"qms":   qms,
+	"fee":   fee,
 	"utc":   func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04:05 UTC") },
 	"day":   func(t time.Time) string { return t.UTC().Format("2 Jan") },
 	"ago":   ago,
 	"pct":   func(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) },
+	"round": func(f float64) int64 { return int64(f + 0.5) },
+	"scan": func(address string) string {
+		if explorer == "" {
+			return ""
+		}
+		return explorer + "/address/" + address
+	},
 }
-
-func short(s string) string { return cut(s, 8, 6) }
 
 func cut(s string, head, tail int) string {
 	if len(s) <= head+tail+2 {
@@ -240,23 +291,26 @@ func num(n any) string {
 	return s
 }
 
-// qms formats a wei amount in QMS, keeping four significant digits of the
-// fraction so that small testnet fees stay readable.
-func qms(wei string) string {
-	n, ok := new(big.Int).SetString(wei, 10)
+// fee formats a wei amount with four significant digits, in gwei when it
+// is too small to read in QMS.
+func fee(wei string) string {
+	n, ok := new(big.Float).SetString(wei)
 	if !ok || n.Sign() == 0 {
 		return "0"
 	}
-	whole, frac, _ := strings.Cut(new(big.Rat).SetFrac(n, big.NewInt(1e18)).FloatString(18), ".")
-	digits := len(frac) - len(strings.TrimLeft(frac, "0")) + 4
-	if whole != "0" {
-		digits = 4
+	unit, scale := " QMS", 1e18
+	if n.Cmp(big.NewFloat(1e14)) < 0 {
+		unit, scale = " gwei", 1e9
 	}
-	frac = strings.TrimRight(frac[:min(digits, len(frac))], "0")
-	if frac == "" {
-		return whole
+	f, _ := new(big.Float).Quo(n, big.NewFloat(scale)).Float64()
+	s := strconv.FormatFloat(f, 'g', 4, 64)
+	if strings.Contains(s, "e") {
+		s = strconv.FormatFloat(f, 'f', -1, 64)
 	}
-	return whole + "." + frac
+	if whole, frac, ok := strings.Cut(s, "."); ok {
+		return num(whole) + "." + frac + unit
+	}
+	return num(s) + unit
 }
 
 func ago(t time.Time) string {

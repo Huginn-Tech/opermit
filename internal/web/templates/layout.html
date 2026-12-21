@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="ERC-4337 user operations on QMS: status, revert reason, fee, validation gas and finality.">
+<meta name="description" content="Outcome, revert reason, fee payer, gas and validation cost of every ERC-4337 user operation on QMS Testnet.">
 <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
 <link rel="preload" href="/static/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
@@ -13,11 +13,8 @@
 </head>
 <body>
 <svg hidden>
-  <symbol id="i-ok" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-bad" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7m0-7l-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-  <symbol id="i-skip" viewBox="0 0 16 16"><path d="M4.5 8h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
-  <symbol id="i-wait" viewBox="0 0 16 16"><path d="M8 4.5V8l2.5 1.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.2v-.2A1.5 1.5 0 0 0 9 1.5H4A2.5 2.5 0 0 0 1.5 4v5A1.5 1.5 0 0 0 3 10.5h.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-ok" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
   <symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></symbol>
 </svg>
@@ -25,13 +22,16 @@
   <a class="brand" href="/">{{template "mark"}}Cupel</a>
   <span class="net">QMS Testnet</span>
   {{block "topsearch" .}}{{template "search" .}}{{end}}
-  <span class="tip">Block <b class="mono">{{num .Status.Head}}</b></span>
+  <nav>
+    <a href="/operations">Operations</a>
+    <a href="/developers">API</a>
+  </nav>
   <button class="theme" type="button" aria-label="Switch theme"><svg><use href="#i-theme"/></svg></button>
 </div></header>
 <main class="wrap">{{template "main" .}}</main>
 <footer class="foot"><div class="wrap">
   <span>Cupel · ERC-4337 user operations on QMS Testnet</span>
-  <span>Finalized block <span class="mono">{{num .Status.Finalized}}</span> · <a href="https://huginn.tech">Huginn Tech</a></span>
+  <span>Block {{num .Status.Head}} · finalized {{num .Status.Finalized}} · <a href="https://huginn.tech">Huginn Tech</a></span>
 </div></footer>
 <script>
 document.addEventListener("click", function (e) {
@@ -52,30 +52,37 @@ document.addEventListener("click", function (e) {
 </body>
 </html>{{end}}
 
-{{define "mark"}}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M1.5 8h4.2a6.3 6.3 0 0 0 12.6 0h4.2a10.5 10.5 0 0 1-21 0z"/><circle cx="12" cy="8" r="3.6"/></svg>{{end}}
+{{define "mark"}}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10.5h5.2c1.3 2 2.9 3 4.8 3s3.5-1 4.8-3H22l-2.2 9.5H4.2z"/><circle cx="12" cy="7.3" r="3.3"/></svg>{{end}}
 
 {{define "search"}}<form class="search" action="/search" role="search">
   <svg><use href="#i-search"/></svg>
-  <input name="q" value="{{.Query}}" placeholder="Search by operation hash, transaction hash or address" autocomplete="off" spellcheck="false" aria-label="Search">
+  <input name="q" value="{{.Query}}" placeholder="Search by user operation hash, transaction hash or address" autocomplete="off" spellcheck="false" aria-label="Search">
 </form>{{end}}
-
-{{define "hex"}}<span class="mono"><span class="full">{{.}}</span><span class="cut">{{mid .}}</span></span>{{end}}
-
-{{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}}</span></p>{{end}}
 
 {{define "copy"}}<button class="copy" type="button" data-copy="{{.}}" aria-label="Copy"><svg><use href="#i-copy"/></svg></button>{{end}}
 
-{{define "ops"}}<div class="scroll"><table class="ops">
-<thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paymaster</th><th class="r c3">Gas used</th><th class="r c2">Fee (QMS)</th><th class="r">Age</th></tr></thead>
+{{/* hex shows an address or hash, shortened further on small screens. */}}
+{{define "hex"}}<span class="mono"><span class="full">{{mid .}}</span><span class="cut">{{short .}}</span></span>{{end}}
+
+{{/* address links an address to the block explorer. */}}
+{{define "address"}}{{with scan .}}<a href="{{.}}" rel="noopener">{{template "hex" $}}</a>{{else}}{{template "hex" .}}{{end}}{{template "copy" .}}{{end}}
+
+{{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}}</span></p>{{end}}
+
+{{define "ops"}}<div class="scroll"><table class="list">
+<thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paid by</th><th class="r c3">Validation gas</th><th class="r c2">Gas used</th><th class="r c2">Fee</th><th class="r">Age</th></tr></thead>
 <tbody>
 {{range .}}<tr>
-  <td><span class="pill {{.Tone}}"{{if .Cause}} title="{{.Cause}}"{{end}}>{{.Verdict}}</span></td>
+  <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why c2">{{.Cause}}</span>{{end}}</td>
   <td class="mono"><a href="{{.Link}}">{{if .Hash}}{{short .Hash}}{{else}}{{short .TxHash}} #{{.Position}}{{end}}</a></td>
   <td class="mono c2"><a href="/account/{{.Sender}}">{{short .Sender}}</a></td>
-  <td class="mono c3">{{if .Paymaster}}{{short .Paymaster}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r mono c3">{{if .GasUsed}}{{num .GasUsed}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r mono c2">{{if .GasUsed}}{{qms .GasCost}}{{else}}<span class="faint">—</span>{{end}}</td>
+  <td class="c3">{{if not .GasUsed}}<span class="faint">—</span>{{else if .Paymaster}}<span class="mono">{{short .Paymaster}}</span>{{else}}Sender{{end}}</td>
+  <td class="r c3">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}<span class="faint">—</span>{{end}}</td>
+  <td class="r c2">{{if .GasUsed}}{{num .GasUsed}}{{else}}<span class="faint">—</span>{{end}}</td>
+  <td class="r c2">{{if .GasUsed}}{{fee .GasCost}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r soft" title="{{utc .Time}}">{{ago .Time}}</td>
 </tr>
 {{end}}</tbody>
 </table></div>{{end}}
+
+{{define "older"}}{{if .}}<p class="more"><a href="{{.}}">Older operations</a></p>{{end}}{{end}}

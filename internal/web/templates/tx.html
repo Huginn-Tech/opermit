@@ -1,34 +1,21 @@
 {{define "main"}}{{$s := .Status}}{{with .Data.Bundle}}
 <header class="title">
-  <p class="kicker">Bundle transaction</p>
-  <h1 class="mono"><span class="full">{{.TxHash}}</span><span class="cut">{{mid .TxHash}}</span>{{template "copy" .TxHash}}</h1>
-  {{template "when" .}}
+  <p class="kicker">Bundle transaction <span class="mono"><span class="full">{{.TxHash}}</span><span class="cut">{{mid .TxHash}}</span></span>{{template "copy" .TxHash}}</p>
+  <h1>{{if .BundleOK}}<span class="st ok">Success</span>{{else}}<span class="st bad">Bundle reverted</span>{{end}}{{if .BundleReason}}<span>{{.BundleReason}}</span>{{end}}</h1>
+  {{if not .BundleOK}}<p class="lede">Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.</p>{{end}}
+  <p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}}</span><span>{{if gt .Block $s.Finalized}}Not finalized yet{{else}}Finalized{{end}}</span></p>
 </header>
 
-<section class="panel result">
-  <p class="verdict"><span class="pill big {{if .BundleOK}}ok{{else}}bad{{end}}">{{if .BundleOK}}Success{{else}}Reverted{{end}}</span>{{if .BundleReason}}<strong>{{.BundleReason}}</strong>{{end}}</p>
-  {{if not .BundleOK}}<p class="soft">Bundle reverted. State changes were rolled back.</p>{{end}}
-  <dl class="rows">
-    <dt>EntryPoint</dt>
-    <dd>{{template "hex" .EntryPoint}}<span class="tag">v{{.Version}}</span></dd>
-    <dt>Operations</dt>
-    <dd class="mono">{{.BundleOps}}</dd>
-    <dt>Bundler</dt>
-    <dd>{{template "hex" .Bundler}}</dd>
-    <dt>Gas used</dt>
-    <dd class="mono">{{num .BundleGas}}</dd>
-    <dt>Beneficiary</dt>
-    <dd>{{template "hex" .Beneficiary}}</dd>
-    <dt>Fee</dt>
-    <dd><span class="mono">{{qms .BundleFee}}</span> QMS</dd>
-    <dt>Finality</dt>
-    <dd>{{if gt .Block $s.Finalized}}Pending{{else}}Finalized{{end}}</dd>
-  </dl>
+<section class="parties">
+  <div><span>EntryPoint</span><p>{{template "address" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
+  <div><span>Bundler</span><p>{{template "address" .Bundler}}</p></div>
+  <div><span>Beneficiary</span><p>{{template "address" .Beneficiary}}</p></div>
+  <div><span>Transaction fee</span><p>{{fee .BundleFee}}</p><small>{{num .BundleGas}} gas</small></div>
 </section>
 {{end}}
 
-<section class="panel">
-  <h2>Operations</h2>
+<section>
+  <h2>User operations <em>{{len .Data.Ops}}</em></h2>
   {{template "ops" .Data.Ops}}
 </section>
 {{end}}

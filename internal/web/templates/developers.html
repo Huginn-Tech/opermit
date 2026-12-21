@@ -1,0 +1,56 @@
+{{define "main"}}{{$base := .Data}}
+<header class="title">
+  <h1>API</h1>
+  <p class="lede">Read-only access to every indexed user operation. No key is needed. Up to 20 requests per second per address.</p>
+</header>
+
+<section class="doc">
+  <h2>Read RPC</h2>
+  <p>JSON-RPC 2.0 at <code>POST {{$base}}/rpc</code>. Batches of up to 50 requests are accepted.</p>
+  <dl class="api">
+    <dt><code>eth_getUserOperationReceipt</code></dt>
+    <dd>Receipt of an included user operation: success, reason, actual gas cost and gas used, its logs and the transaction receipt. <code>null</code> when the operation was never included.</dd>
+    <dt><code>eth_getUserOperationByHash</code></dt>
+    <dd>The user operation with its EntryPoint, block and transaction hash.</dd>
+    <dt><code>eth_supportedEntryPoints</code></dt>
+    <dd>EntryPoint addresses with indexed operations, versions 0.6 and 0.7.</dd>
+    <dt><code>eth_chainId</code></dt>
+    <dd>Chain id of QMS Testnet.</dd>
+  </dl>
+  <pre class="mono">curl {{$base}}/rpc -H 'content-type: application/json' -d '{
+  "jsonrpc": "2.0", "id": 1,
+  "method": "eth_getUserOperationReceipt",
+  "params": ["0x7e7ed98e43f78e8bb36b0d0e2e0084b5c4b9c22e501b91a5718e3c094e58b0c5"]
+}'</pre>
+</section>
+
+<section class="doc">
+  <h2>REST</h2>
+  <p>JSON over HTTPS. Amounts in wei are decimal strings.</p>
+  <dl class="api">
+    <dt><code>GET /api/v1/operations/{userOpHash}</code></dt>
+    <dd>Every bundle that carried the user operation, with outcome, reason, fee, validation gas, validation calls and the raw operation.</dd>
+    <dt><code>GET /api/v1/operations</code></dt>
+    <dd>User operations, newest first. Filters: <code>sender</code>, <code>outcome</code>, <code>limit</code> (up to 100). Pass the returned <code>next</code> value as <code>before</code> for the following page.</dd>
+    <dt><code>GET /api/v1/bundles/{transactionHash}</code></dt>
+    <dd>A bundle transaction and its user operations.</dd>
+    <dt><code>GET /api/v1/status</code></dt>
+    <dd>Latest and finalized block, totals and EntryPoints.</dd>
+  </dl>
+  <pre class="mono">curl {{$base}}/api/v1/operations?outcome=failed&amp;limit=5</pre>
+</section>
+
+<section class="doc">
+  <h2>Outcomes</h2>
+  <dl class="api">
+    <dt><code>success</code></dt>
+    <dd>Validated and executed.</dd>
+    <dt><code>failed</code></dt>
+    <dd>Included and charged, but execution reverted.</dd>
+    <dt><code>reverted</code></dt>
+    <dd>The bundle transaction reverted. State changes were rolled back and the operation was not charged.</dd>
+    <dt><code>not_executed</code></dt>
+    <dd>The bundle succeeded, but the EntryPoint emitted no event for the operation.</dd>
+  </dl>
+</section>
+{{end}}

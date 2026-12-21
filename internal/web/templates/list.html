@@ -1,0 +1,14 @@
+{{define "main"}}{{with .Data}}
+<header class="title">
+  <h1>User operations</h1>
+</header>
+<nav class="tabs">
+  <a href="/operations"{{if not .Outcome}} class="on"{{end}}>All <em>{{num $.Status.Ops}}</em></a>
+  {{range .Outcomes}}<a href="/operations?outcome={{.Key}}"{{if eq .Key $.Data.Outcome}} class="on"{{end}}>{{.Label}} <em>{{num .Count}}</em></a>
+  {{end}}
+</nav>
+<section>
+  {{template "ops" .Ops}}
+  {{template "older" .Older}}
+</section>
+{{end}}{{end}}

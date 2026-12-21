@@ -54,6 +54,7 @@ type Bundle struct {
 
 // Meta keys.
 const (
+	Chain     = "chain"     // chain id, as the node reports it
 	Genesis   = "genesis"   // hash of block 0 the data belongs to
 	Next      = "next"      // next block to index
 	Finalized = "finalized" // latest finalized block number

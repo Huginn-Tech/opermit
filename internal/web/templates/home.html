@@ -3,29 +3,51 @@
 {{define "main"}}{{$s := .Status}}{{with .Data}}
 <section class="hero">
   <h1>ERC-4337 user operations on QMS</h1>
+  <p>Outcome, revert reason, fee payer, gas and validation cost of every user operation on QMS Testnet.</p>
   {{template "search" $}}
 </section>
 
-<section class="panel overview">
-  <div class="figure"><span>Operations</span><b>{{num $s.Ops}}</b></div>
+<section class="frame strip">
+  <div class="figure"><span>User operations</span><b>{{num $s.Ops}}</b></div>
   <div class="figure"><span>Accounts</span><b>{{num $s.Accounts}}</b></div>
   <div class="figure"><span>EntryPoints</span><b>{{$s.EntryPoints}}</b></div>
   <div class="figure chart">
-    <span>Operations per day <em>{{.Range}}</em></span>
-    <div class="bars">{{range .Days}}<i title="{{day .Date}}: {{num .Ops}}"><u style="height:{{pct .Height}}%"></u></i>{{end}}</div>
+    <span>Operations per day <em>{{.Range}} · peak {{num .Peak}}</em></span>
+    <div class="bars">{{range .Days}}<i title="{{day .Date}}: {{num .Ops}} operations, {{num .Success}} successful" style="height:{{pct .Height}}%"><u style="height:{{pct .Good}}%"></u></i>{{end}}</div>
   </div>
 </section>
 
-<section class="cards">
-{{range .Cards}}<a class="panel card" href="{{.Op.Link}}">
-  <span class="row"><span class="pill {{.Op.Tone}}">{{.Op.Verdict}}</span><b>{{num .Count}}</b></span>
-  <span class="soft">{{.Text}}</span>
-  <span class="last"><span class="mono">{{short .Op.ID}}</span>{{if .Op.Cause}}{{.Op.Cause}}{{else}}<span class="soft">{{ago .Op.Time}}</span>{{end}}</span>
-</a>{{end}}
+<div class="cols">
+<section>
+  <h2>Outcomes</h2>
+  <div class="stack">{{range .Outcomes}}<i class="{{.Tone}}" style="width:{{pct .Share}}%" title="{{.Label}}: {{num .Count}}"></i>{{end}}</div>
+  <table class="list tight">
+  {{range .Outcomes}}<tr>
+    <td><a class="st {{.Tone}}" href="/operations?outcome={{.Key}}">{{.Label}}</a></td>
+    <td class="r">{{num .Count}}</td>
+    <td class="r soft">{{pct .Share}}%</td>
+    <td class="ex c2">{{with .Latest}}<a class="mono" href="{{.Link}}">{{short .ID}}</a>{{if .Cause}}<span class="why">{{.Cause}}</span>{{end}}{{end}}</td>
+  </tr>
+  {{end}}</table>
 </section>
 
-<section class="panel">
-  <h2>Latest operations</h2>
+<section>
+  <h2>Validation gas by signature size</h2>
+  <table class="list tight">
+  <thead><tr><th>Signature</th><th class="r">Operations</th><th class="r" colspan="2">Median validation gas</th><th class="r c2">Share of gas used</th></tr></thead>
+  {{range .Costs}}<tr>
+    <td>{{num .Bytes}} bytes</td>
+    <td class="r soft">{{num .Ops}}</td>
+    <td class="bar"><i style="width:{{pct .Width}}%"></i></td>
+    <td class="r">{{num (round .Gas)}}</td>
+    <td class="r soft c2">{{round .Share}}%</td>
+  </tr>
+  {{end}}</table>
+</section>
+</div>
+
+<section>
+  <h2>Latest user operations <a href="/operations">View all</a></h2>
   {{template "ops" .Latest}}
 </section>
 {{end}}{{end}}

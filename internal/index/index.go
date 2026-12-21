@@ -64,6 +64,13 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 			return err
 		}
 	}
+	var chain string
+	if err := ix.rpc.Call(ctx, &chain, "eth_chainId"); err != nil {
+		return err
+	}
+	if err := ix.db.SetMeta(ctx, store.Chain, chain); err != nil {
+		return err
+	}
 	return ix.db.SetMeta(ctx, store.Genesis, genesis.Hash)
 }
 
