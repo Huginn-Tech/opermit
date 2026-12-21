@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"math"
 	"math/big"
 	"strconv"
 	"strings"
@@ -303,9 +304,11 @@ func fee(wei string) string {
 		unit, scale = " gwei", 1e9
 	}
 	f, _ := new(big.Float).Quo(n, big.NewFloat(scale)).Float64()
-	s := strconv.FormatFloat(f, 'g', 4, 64)
-	if strings.Contains(s, "e") {
-		s = strconv.FormatFloat(f, 'f', -1, 64)
+	// Four significant digits, without an exponent.
+	decimals := max(3-int(math.Floor(math.Log10(f))), 0)
+	s := strconv.FormatFloat(f, 'f', decimals, 64)
+	if decimals > 0 {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
 	}
 	if whole, frac, ok := strings.Cut(s, "."); ok {
 		return num(whole) + "." + frac + unit
