@@ -1,0 +1,96 @@
+{{define "main"}}{{$s := .Status}}{{with .Data.Op}}
+<article class="sheet">
+  <header class="verdict">
+    <div>
+      <p class="kicker">User operation</p>
+      <h1 class="state {{.Tone}}"><i></i>{{.Verdict}}</h1>
+      {{if .Cause}}<p class="cause">{{.Cause}}</p>{{end}}
+      {{if .Hint}}<p>{{.Hint}}</p>{{end}}
+      <p class="soft">{{.Summary}}</p>
+    </div>
+    <dl class="when">
+      <dt>{{if finalized .Block $s}}Finalized{{else}}Not finalized yet{{end}}</dt>
+      <dd>Block {{num .Block}}</dd>
+      <dd class="soft">{{utc .Time}}</dd>
+    </dl>
+  </header>
+
+  <section>
+    <h2>Operation</h2>
+    <dl class="rows">
+      <dt>Hash</dt>
+      <dd>{{if .Hash}}<span class="mono">{{.Hash}}</span> {{template "copy" .Hash}}{{else}}<span class="soft">The EntryPoint never computed it on-chain.</span>{{end}}</dd>
+      <dt>Account</dt>
+      <dd><a class="mono" href="/account/{{.Sender}}">{{.Sender}}</a></dd>
+      <dt>Nonce</dt>
+      <dd class="mono">{{.Nonce}}</dd>
+      <dt>EntryPoint</dt>
+      <dd><span class="mono">{{.EntryPoint}}</span> <span class="tag">v{{.Version}}</span></dd>
+      {{if .Factory}}<dt>Deploys via</dt>
+      <dd class="mono">{{.Factory}}</dd>{{end}}
+    </dl>
+  </section>
+
+  <section>
+    <h2>Payment</h2>
+    <dl class="rows">
+    {{if .GasUsed}}
+      <dt>Paid by</dt>
+      <dd>{{if .Paymaster}}Paymaster <span class="mono">{{.Paymaster}}</span>{{else}}The account itself{{end}}</dd>
+      <dt>Charged</dt>
+      <dd><span class="mono">{{qms .GasCost}}</span> QMS</dd>
+      <dt>Gas charged</dt>
+      <dd class="mono">{{num .GasUsed}}</dd>
+    {{else}}
+      <dt>Paid by</dt>
+      <dd>Nothing was charged for this operation.{{if .Paymaster}} It named paymaster <span class="mono">{{.Paymaster}}</span>.{{end}}</dd>
+    {{end}}
+    </dl>
+  </section>
+
+  <section>
+    <h2>Validation</h2>
+    {{if .ValidationGas}}
+    <dl class="rows">
+      <dt>Account validation</dt>
+      <dd><span class="mono">{{num .ValidationGas}}</span> gas{{if .GasUsed}}
+        <div class="bar"><i style="width:{{pct .ValidationShare}}%"></i></div>
+        <span class="soft small">{{pct .ValidationShare}}% of the gas charged</span>{{end}}</dd>
+      {{if .PaymasterValidationGas}}<dt>Paymaster validation</dt>
+      <dd><span class="mono">{{num .PaymasterValidationGas}}</span> gas</dd>{{end}}
+      <dt>Signature</dt>
+      <dd><span class="mono">{{num .SignatureBytes}}</span> bytes</dd>
+      <dt>Calls made</dt>
+      <dd>{{if .ValidationCalls}}<table class="calls">
+        {{range .ValidationCalls}}<tr><td class="mono">{{.Count}}×</td><td class="mono">{{if .Name}}{{.Name}}{{else}}{{.To}}{{end}} <span class="soft">{{.Selector}}</span></td><td class="mono r">{{num .Gas}}</td></tr>
+        {{end}}</table>{{else}}<span class="soft">None. The account checked the signature in its own code.</span>{{end}}</dd>
+    </dl>
+    <p class="soft small">Measured from the transaction's call trace.</p>
+    {{else}}
+    <p class="soft">The EntryPoint did not call this account's validation.</p>
+    {{end}}
+  </section>
+
+  <section>
+    <h2>Bundle</h2>
+    <dl class="rows">
+      <dt>Transaction</dt>
+      <dd><a class="mono" href="/tx/{{.TxHash}}">{{.TxHash}}</a></dd>
+      <dt>Position</dt>
+      <dd>Operation {{.Position}} of {{.BundleOps}}</dd>
+      <dt>Bundler</dt>
+      <dd class="mono">{{.Bundler}}</dd>
+      <dt>Transaction fee</dt>
+      <dd><span class="mono">{{qms .BundleFee}}</span> QMS for <span class="mono">{{num .BundleGas}}</span> gas, paid by the bundler</dd>
+    </dl>
+  </section>
+</article>
+{{end}}
+
+{{with .Data.Attempts}}
+<section>
+  <h2>Other inclusions of this operation</h2>
+  {{template "ops" .}}
+</section>
+{{end}}
+{{end}}

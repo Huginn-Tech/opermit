@@ -1,0 +1,54 @@
+{{define "layout"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<meta name="description" content="ERC-4337 read infrastructure for QMS: the outcome, failure reason, payer, validation cost and finality of every user operation.">
+<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top wrap">
+  <a class="brand" href="/" aria-label="Cupel home">{{template "mark"}}<span>Cupel</span></a>
+  {{block "topsearch" .}}{{template "search" .}}{{end}}
+</header>
+<main class="wrap">{{template "main" .}}</main>
+<footer class="foot wrap">
+  <span>ERC-4337 read infrastructure for QMS, from our own node</span>
+  <span>Block {{num .Status.Head}} · finalized {{num .Status.Finalized}}</span>
+</footer>
+<script>
+document.addEventListener("click", function (e) {
+  var b = e.target.closest("[data-copy]");
+  if (!b) return;
+  navigator.clipboard.writeText(b.dataset.copy).then(function () {
+    b.textContent = "Copied";
+    setTimeout(function () { b.textContent = "Copy"; }, 1200);
+  });
+});
+</script>
+</body>
+</html>{{end}}
+
+{{define "mark"}}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10h18l-2.6 8.2a2.5 2.5 0 0 1-2.4 1.8H8a2.5 2.5 0 0 1-2.4-1.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="5.2" r="2.2" fill="currentColor"/></svg>{{end}}
+
+{{define "search"}}<form class="search" action="/search" role="search">
+  <input name="q" value="{{.Query}}" placeholder="Operation hash, transaction hash or account" autocomplete="off" spellcheck="false" aria-label="Search">
+</form>{{end}}
+
+{{define "copy"}}<button class="copy" type="button" data-copy="{{.}}">Copy</button>{{end}}
+
+{{define "ops"}}<table class="ops">
+<thead><tr><th>Outcome</th><th>Operation</th><th class="wide">Account</th><th class="wide">EntryPoint</th><th class="r">Charged</th><th class="r">Included</th></tr></thead>
+<tbody>
+{{range .}}<tr>
+  <td><a class="state {{.Tone}}" href="{{.Link}}"><i></i>{{.Verdict}}</a></td>
+  <td class="mono"><a href="{{.Link}}">{{if .Hash}}{{short .Hash}}{{else}}{{short .TxHash}} #{{.Position}}{{end}}</a></td>
+  <td class="mono wide"><a href="/account/{{.Sender}}">{{short .Sender}}</a></td>
+  <td class="wide">v{{.Version}} <span class="mono soft">{{short .EntryPoint}}</span></td>
+  <td class="r mono">{{if .GasUsed}}{{qms .GasCost}}{{else}}<span class="soft">none</span>{{end}}</td>
+  <td class="r soft" title="{{utc .Time}}">{{ago .Time}}</td>
+</tr>
+{{end}}</tbody>
+</table>{{end}}

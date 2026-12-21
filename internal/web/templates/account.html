@@ -1,0 +1,10 @@
+{{define "main"}}
+<section class="hero plain">
+  <p class="kicker">Smart account</p>
+  <h1 class="mono">{{.Data.Address}}</h1>
+</section>
+<section>
+  <h2>Operations</h2>
+  {{template "ops" .Data.Ops}}
+</section>
+{{end}}

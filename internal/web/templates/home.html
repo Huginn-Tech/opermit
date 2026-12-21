@@ -1,0 +1,26 @@
+{{define "topsearch"}}{{end}}
+
+{{define "main"}}
+<section class="hero">
+  <h1>ERC-4337 receipts for QMS</h1>
+  <p>Paste a user operation hash to see whether it executed, why it failed, who paid, what its validation cost and whether it is final.</p>
+  {{template "search" .}}
+  <p class="soft small">{{num .Status.Ops}} operations from {{num .Status.Accounts}} accounts across {{.Status.EntryPoints}} EntryPoints, indexed from genesis.</p>
+</section>
+
+<section>
+  <h2>Three outcomes, from the chain</h2>
+  <div class="examples">
+  {{range .Data.Examples}}<a class="example" href="{{.Link}}">
+    <span class="state {{.Tone}}"><i></i>{{.Verdict}}</span>
+    <span class="why">{{if .Cause}}{{.Cause}}{{else}}{{.Summary}}{{end}}</span>
+    <span class="mono soft small">{{short .ID}} · block {{num .Block}}</span>
+  </a>{{end}}
+  </div>
+</section>
+
+<section>
+  <h2>Latest operations</h2>
+  {{template "ops" .Data.Latest}}
+</section>
+{{end}}

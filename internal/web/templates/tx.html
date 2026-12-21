@@ -1,0 +1,34 @@
+{{define "main"}}{{$s := .Status}}{{with .Data.Bundle}}
+<article class="sheet">
+  <header class="verdict">
+    <div>
+      <p class="kicker">Bundle transaction</p>
+      <h1 class="state {{if .BundleOK}}ok{{else}}bad{{end}}"><i></i>{{if .BundleOK}}Bundle executed{{else}}Bundle reverted{{end}}</h1>
+      {{if .BundleReason}}<p class="cause">{{.BundleReason}}</p>{{end}}
+      {{if not .BundleOK}}<p class="soft">State changes were rolled back and the bundler paid the gas.</p>{{end}}
+    </div>
+    <dl class="when">
+      <dt>{{if finalized .Block $s}}Finalized{{else}}Not finalized yet{{end}}</dt>
+      <dd>Block {{num .Block}}</dd>
+      <dd class="soft">{{utc .Time}}</dd>
+    </dl>
+  </header>
+  <section>
+    <dl class="rows">
+      <dt>Transaction</dt>
+      <dd><span class="mono">{{.TxHash}}</span> {{template "copy" .TxHash}}</dd>
+      <dt>EntryPoint</dt>
+      <dd><span class="mono">{{.EntryPoint}}</span> <span class="tag">v{{.Version}}</span></dd>
+      <dt>Bundler</dt>
+      <dd class="mono">{{.Bundler}}</dd>
+      <dt>Transaction fee</dt>
+      <dd><span class="mono">{{qms .BundleFee}}</span> QMS for <span class="mono">{{num .BundleGas}}</span> gas</dd>
+    </dl>
+  </section>
+</article>
+{{end}}
+<section>
+  <h2>Operations in this bundle</h2>
+  {{template "ops" .Data.Ops}}
+</section>
+{{end}}
