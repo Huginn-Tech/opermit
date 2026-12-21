@@ -27,9 +27,16 @@ type server struct {
 }
 
 // Serve runs the HTTP server until ctx ends. Address links point to the
-// block explorer at explorerURL, or nowhere when it is empty.
-func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
+// block explorer at explorerURL, or nowhere when it is empty. Requests from
+// the addresses in team are counted apart in the usage figures.
+func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) error {
 	explorer = strings.TrimRight(explorerURL, "/")
+	u, err := newUsage(ctx, db, team)
+	if err != nil {
+		return err
+	}
+	go u.run(ctx)
+	defer u.flush()
 	s := &server{db: db, pages: map[string]*template.Template{}}
 	for _, name := range []string{"home", "op", "tx", "account", "list", "developers", "missing"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(files,
@@ -57,7 +64,7 @@ func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
 	})
 	s.api(mux)
 
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: u.count(mux), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())

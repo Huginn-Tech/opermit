@@ -50,3 +50,13 @@ create table if not exists ops (
 );
 create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
+
+-- Requests per day and client. A client is a salted hash, not an address.
+create table if not exists usage (
+  day    date not null,
+  client text not null,
+  api    boolean not null,
+  team   boolean not null,
+  hits   bigint not null,
+  primary key (day, client, api)
+);

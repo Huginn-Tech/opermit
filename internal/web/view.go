@@ -320,13 +320,13 @@ func ago(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "just now"
+		return "<1 min"
 	case d < time.Hour:
-		return strconv.Itoa(int(d.Minutes())) + " min ago"
+		return strconv.Itoa(int(d.Minutes())) + " min"
 	case d < 24*time.Hour:
-		return strconv.Itoa(int(d.Hours())) + " hr ago"
+		return strconv.Itoa(int(d.Hours())) + " hr"
 	case d < 48*time.Hour:
-		return "1 day ago"
+		return "1 day"
 	}
-	return strconv.Itoa(int(d.Hours()/24)) + " days ago"
+	return strconv.Itoa(int(d.Hours()/24)) + " days"
 }

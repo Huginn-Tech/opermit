@@ -3,7 +3,7 @@
   <p class="kicker">Bundle transaction <span class="mono"><span class="full">{{.TxHash}}</span><span class="cut">{{mid .TxHash}}</span></span>{{template "copy" .TxHash}}</p>
   <h1>{{if .BundleOK}}<span class="st ok">Success</span>{{else}}<span class="st bad">Bundle reverted</span>{{end}}{{if .BundleReason}}<span>{{.BundleReason}}</span>{{end}}</h1>
   {{if not .BundleOK}}<p class="lede">Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.</p>{{end}}
-  <p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}}</span><span>{{if gt .Block $s.Finalized}}Not finalized yet{{else}}Finalized{{end}}</span></p>
+  <p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}} ago</span><span>{{if gt .Block $s.Finalized}}Not finalized yet{{else}}Finalized{{end}}</span></p>
 </header>
 
 <section class="parties">

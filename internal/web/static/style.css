@@ -250,6 +250,7 @@ code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; colo
   .list { font-size: 13px; }
   .list .mono { font-size: 12px; }
   .list th, .list td { padding-right: 10px; }
+  .list .why { display: block; max-width: 132px; margin-left: 15px; font-size: 12px; }
   .path { grid-template-columns: 1fr 1fr; }
   .path li { padding: 14px; }
   .path li:nth-child(3) { border-left: 0; }

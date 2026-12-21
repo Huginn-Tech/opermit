@@ -18,6 +18,7 @@ import (
 
 func (s *server) api(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
+	mux.HandleFunc("GET /api/v1/usage", s.apiUsage)
 	mux.HandleFunc("GET /api/v1/operations", s.apiList)
 	mux.HandleFunc("GET /api/v1/operations/{hash}", s.apiOp)
 	mux.HandleFunc("GET /api/v1/bundles/{hash}", s.apiBundle)
@@ -91,6 +92,15 @@ func operations(ops []store.Op, finalized int64, full bool) []operation {
 		}
 	}
 	return out
+}
+
+func (s *server) apiUsage(w http.ResponseWriter, r *http.Request) {
+	u, err := s.db.Usage(r.Context(), 30)
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	s.json(w, http.StatusOK, u)
 }
 
 func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {

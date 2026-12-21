@@ -67,13 +67,13 @@ document.addEventListener("click", function (e) {
 {{/* address links an address to the block explorer. */}}
 {{define "address"}}{{with scan .}}<a href="{{.}}" rel="noopener">{{template "hex" $}}</a>{{else}}{{template "hex" .}}{{end}}{{template "copy" .}}{{end}}
 
-{{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}}</span></p>{{end}}
+{{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}} ago</span></p>{{end}}
 
 {{define "ops"}}<div class="scroll"><table class="list">
 <thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paid by</th><th class="r c3">Validation gas</th><th class="r c2">Gas used</th><th class="r c2">Fee</th><th class="r">Age</th></tr></thead>
 <tbody>
 {{range .}}<tr>
-  <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why c2">{{.Cause}}</span>{{end}}</td>
+  <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why">{{.Cause}}</span>{{end}}</td>
   <td class="mono"><a href="{{.Link}}">{{if .Hash}}{{short .Hash}}{{else}}{{short .TxHash}} #{{.Position}}{{end}}</a></td>
   <td class="mono c2"><a href="/account/{{.Sender}}">{{short .Sender}}</a></td>
   <td class="c3">{{if not .GasUsed}}<span class="faint">—</span>{{else if .Paymaster}}<span class="mono">{{short .Paymaster}}</span>{{else}}Sender{{end}}</td>

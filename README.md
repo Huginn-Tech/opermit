@@ -19,6 +19,7 @@ The node must expose the `debug` namespace. Indexing the testnet from genesis ta
 - `GET /api/v1/operations?sender=&outcome=&limit=&before=`
 - `GET /api/v1/bundles/{transactionHash}`
 - `GET /api/v1/status`
+- `GET /api/v1/usage`
 
 ## Layout
 

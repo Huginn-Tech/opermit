@@ -26,7 +26,7 @@ func main() {
 	if err == nil {
 		defer db.Close()
 		if os.Args[1] == "serve" {
-			err = web.Serve(ctx, env("LISTEN", ":8080"), env("EXPLORER_URL", "https://testnet.qmsscan.io"), db)
+			err = web.Serve(ctx, env("LISTEN", ":8080"), env("EXPLORER_URL", "https://testnet.qmsscan.io"), os.Getenv("TEAM_ADDRS"), db)
 		} else {
 			err = index.Run(ctx, eth.New(env("RPC_URL", "http://localhost:8545")), db)
 		}

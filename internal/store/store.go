@@ -58,6 +58,7 @@ const (
 	Genesis   = "genesis"   // hash of block 0 the data belongs to
 	Next      = "next"      // next block to index
 	Finalized = "finalized" // latest finalized block number
+	Salt      = "salt"      // salt of the client hashes in the usage table
 )
 
 func (db *DB) Meta(ctx context.Context, key string) (string, error) {
@@ -78,7 +79,10 @@ const setMeta = `insert into meta values ($1, $2) on conflict (key) do update se
 
 // Reset drops all indexed data, for a chain that restarted from a new genesis.
 func (db *DB) Reset(ctx context.Context) error {
-	_, err := db.pool.Exec(ctx, `truncate meta, blocks, bundles, ops`)
+	if _, err := db.pool.Exec(ctx, `truncate blocks, bundles, ops`); err != nil {
+		return err
+	}
+	_, err := db.pool.Exec(ctx, `delete from meta where key <> $1`, Salt)
 	return err
 }
 
@@ -200,4 +204,23 @@ func gas(n uint64) *int64 {
 	}
 	v := int64(n)
 	return &v
+}
+
+// Hit is a client's requests on one day, to the pages or to the API.
+type Hit struct {
+	Day    time.Time
+	Client string
+	API    bool
+	Team   bool
+}
+
+// AddUsage adds request counts to the usage table.
+func (db *DB) AddUsage(ctx context.Context, hits map[Hit]int) error {
+	b := &pgx.Batch{}
+	for h, n := range hits {
+		b.Queue(`insert into usage values ($1, $2, $3, $4, $5)
+			on conflict (day, client, api) do update set hits = usage.hits + excluded.hits`,
+			h.Day, h.Client, h.API, h.Team, n)
+	}
+	return db.pool.SendBatch(ctx, b).Close()
 }

@@ -230,3 +230,42 @@ from ops o join bundles b using (tx_hash) where o.sender = $1`, sender)
 	}
 	return pgx.CollectOneRow(rows, pgx.RowToStructByName[Account])
 }
+
+// Usage is the traffic of the last days. The operator's own requests are
+// left out of every figure except TeamRequests.
+type Usage struct {
+	Days       int        `json:"days"`
+	Visitors   int        `json:"visitors"`   // distinct clients of the pages
+	APIClients int        `json:"apiClients"` // distinct clients of the API
+	Daily      []UsageDay `json:"daily"`
+}
+
+type UsageDay struct {
+	Date         string `db:"date" json:"date"`
+	Visitors     int    `db:"visitors" json:"visitors"`
+	APIClients   int    `db:"api_clients" json:"apiClients"`
+	Requests     int64  `db:"requests" json:"requests"`
+	TeamRequests int64  `db:"team_requests" json:"teamRequests"`
+}
+
+func (db *DB) Usage(ctx context.Context, days int) (Usage, error) {
+	u := Usage{Days: days}
+	err := db.pool.QueryRow(ctx, `
+select count(distinct client) filter (where not api), count(distinct client) filter (where api)
+from usage where not team and day > current_date - $1::int`, days).Scan(&u.Visitors, &u.APIClients)
+	if err != nil {
+		return u, err
+	}
+	rows, err := db.pool.Query(ctx, `
+select day::text as date,
+       count(*) filter (where not api and not team)::int as visitors,
+       count(*) filter (where api and not team)::int as api_clients,
+       coalesce(sum(hits) filter (where not team), 0)::bigint as requests,
+       coalesce(sum(hits) filter (where team), 0)::bigint as team_requests
+from usage where day > current_date - $1::int group by day order by day desc`, days)
+	if err != nil {
+		return u, err
+	}
+	u.Daily, err = pgx.CollectRows(rows, pgx.RowToStructByName[UsageDay])
+	return u, err
+}
