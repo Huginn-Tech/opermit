@@ -264,5 +264,8 @@ code { font-family: "Geist Mono", ui-monospace, monospace; font-size: 13px; colo
 
 @media (max-width: 420px) {
   .net { display: none; }
+}
+
+@media (max-width: 360px) {
   .c1 { display: none; }
 }
