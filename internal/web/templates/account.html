@@ -1,10 +1,18 @@
-{{define "main"}}
-<section class="hero plain">
-  <p class="kicker">Smart account</p>
-  <h1 class="mono">{{.Data.Address}}</h1>
+{{define "main"}}{{with .Data}}
+<header class="title">
+  <p class="kicker">Account</p>
+  <h1 class="mono"><span class="full">{{.Address}}</span><span class="cut">{{mid .Address}}</span>{{template "copy" .Address}}</h1>
+</header>
+
+<section class="panel overview quad">
+  <div class="figure"><span>Operations</span><b>{{num .Stats.Ops}}</b></div>
+  <div class="figure"><span>Successful</span><b>{{num .Stats.Success}}</b></div>
+  <div class="figure"><span>Fees</span><b class="mono">{{qms .Stats.Fees}} <em>QMS</em></b></div>
+  <div class="figure"><span>Last seen</span><b>{{ago .Stats.Last}}</b></div>
 </section>
-<section>
+
+<section class="panel">
   <h2>Operations</h2>
-  {{template "ops" .Data.Ops}}
+  {{template "ops" .Ops}}
 </section>
-{{end}}
+{{end}}{{end}}

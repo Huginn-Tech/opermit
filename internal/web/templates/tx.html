@@ -1,34 +1,34 @@
 {{define "main"}}{{$s := .Status}}{{with .Data.Bundle}}
-<article class="sheet">
-  <header class="verdict">
-    <div>
-      <p class="kicker">Bundle transaction</p>
-      <h1 class="state {{if .BundleOK}}ok{{else}}bad{{end}}"><i></i>{{if .BundleOK}}Bundle executed{{else}}Bundle reverted{{end}}</h1>
-      {{if .BundleReason}}<p class="cause">{{.BundleReason}}</p>{{end}}
-      {{if not .BundleOK}}<p class="soft">State changes were rolled back and the bundler paid the gas.</p>{{end}}
-    </div>
-    <dl class="when">
-      <dt>{{if finalized .Block $s}}Finalized{{else}}Not finalized yet{{end}}</dt>
-      <dd>Block {{num .Block}}</dd>
-      <dd class="soft">{{utc .Time}}</dd>
-    </dl>
-  </header>
-  <section>
-    <dl class="rows">
-      <dt>Transaction</dt>
-      <dd><span class="mono">{{.TxHash}}</span> {{template "copy" .TxHash}}</dd>
-      <dt>EntryPoint</dt>
-      <dd><span class="mono">{{.EntryPoint}}</span> <span class="tag">v{{.Version}}</span></dd>
-      <dt>Bundler</dt>
-      <dd class="mono">{{.Bundler}}</dd>
-      <dt>Transaction fee</dt>
-      <dd><span class="mono">{{qms .BundleFee}}</span> QMS for <span class="mono">{{num .BundleGas}}</span> gas</dd>
-    </dl>
-  </section>
-</article>
+<header class="title">
+  <p class="kicker">Bundle transaction</p>
+  <h1 class="mono"><span class="full">{{.TxHash}}</span><span class="cut">{{mid .TxHash}}</span>{{template "copy" .TxHash}}</h1>
+  {{template "when" .}}
+</header>
+
+<section class="panel result">
+  <p class="verdict"><span class="pill big {{if .BundleOK}}ok{{else}}bad{{end}}">{{if .BundleOK}}Success{{else}}Reverted{{end}}</span>{{if .BundleReason}}<strong>{{.BundleReason}}</strong>{{end}}</p>
+  {{if not .BundleOK}}<p class="soft">Bundle reverted. State changes were rolled back.</p>{{end}}
+  <dl class="rows">
+    <dt>EntryPoint</dt>
+    <dd>{{template "hex" .EntryPoint}}<span class="tag">v{{.Version}}</span></dd>
+    <dt>Operations</dt>
+    <dd class="mono">{{.BundleOps}}</dd>
+    <dt>Bundler</dt>
+    <dd>{{template "hex" .Bundler}}</dd>
+    <dt>Gas used</dt>
+    <dd class="mono">{{num .BundleGas}}</dd>
+    <dt>Beneficiary</dt>
+    <dd>{{template "hex" .Beneficiary}}</dd>
+    <dt>Fee</dt>
+    <dd><span class="mono">{{qms .BundleFee}}</span> QMS</dd>
+    <dt>Finality</dt>
+    <dd>{{if gt .Block $s.Finalized}}Pending{{else}}Finalized{{end}}</dd>
+  </dl>
+</section>
 {{end}}
-<section>
-  <h2>Operations in this bundle</h2>
+
+<section class="panel">
+  <h2>Operations</h2>
   {{template "ops" .Data.Ops}}
 </section>
 {{end}}

@@ -1,26 +1,31 @@
-{{define "topsearch"}}{{end}}
+{{define "topsearch"}}<span class="search"></span>{{end}}
 
-{{define "main"}}
+{{define "main"}}{{$s := .Status}}{{with .Data}}
 <section class="hero">
-  <h1>ERC-4337 receipts for QMS</h1>
-  <p>Paste a user operation hash to see whether it executed, why it failed, who paid, what its validation cost and whether it is final.</p>
-  {{template "search" .}}
-  <p class="soft small">{{num .Status.Ops}} operations from {{num .Status.Accounts}} accounts across {{.Status.EntryPoints}} EntryPoints, indexed from genesis.</p>
+  <h1>ERC-4337 user operations on QMS</h1>
+  {{template "search" $}}
 </section>
 
-<section>
-  <h2>Three outcomes, from the chain</h2>
-  <div class="examples">
-  {{range .Data.Examples}}<a class="example" href="{{.Link}}">
-    <span class="state {{.Tone}}"><i></i>{{.Verdict}}</span>
-    <span class="why">{{if .Cause}}{{.Cause}}{{else}}{{.Summary}}{{end}}</span>
-    <span class="mono soft small">{{short .ID}} · block {{num .Block}}</span>
-  </a>{{end}}
+<section class="panel overview">
+  <div class="figure"><span>Operations</span><b>{{num $s.Ops}}</b></div>
+  <div class="figure"><span>Accounts</span><b>{{num $s.Accounts}}</b></div>
+  <div class="figure"><span>EntryPoints</span><b>{{$s.EntryPoints}}</b></div>
+  <div class="figure chart">
+    <span>Operations per day <em>{{.Range}}</em></span>
+    <div class="bars">{{range .Days}}<i title="{{day .Date}}: {{num .Ops}}"><u style="height:{{pct .Height}}%"></u></i>{{end}}</div>
   </div>
 </section>
 
-<section>
-  <h2>Latest operations</h2>
-  {{template "ops" .Data.Latest}}
+<section class="cards">
+{{range .Cards}}<a class="panel card" href="{{.Op.Link}}">
+  <span class="row"><span class="pill {{.Op.Tone}}">{{.Op.Verdict}}</span><b>{{num .Count}}</b></span>
+  <span class="soft">{{.Text}}</span>
+  <span class="last"><span class="mono">{{short .Op.ID}}</span>{{if .Op.Cause}}{{.Op.Cause}}{{else}}<span class="soft">{{ago .Op.Time}}</span>{{end}}</span>
+</a>{{end}}
 </section>
-{{end}}
+
+<section class="panel">
+  <h2>Latest operations</h2>
+  {{template "ops" .Latest}}
+</section>
+{{end}}{{end}}

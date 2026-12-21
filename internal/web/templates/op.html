@@ -1,95 +1,89 @@
 {{define "main"}}{{$s := .Status}}{{with .Data.Op}}
-<article class="sheet">
-  <header class="verdict">
-    <div>
-      <p class="kicker">User operation</p>
-      <h1 class="state {{.Tone}}"><i></i>{{.Verdict}}</h1>
-      {{if .Cause}}<p class="cause">{{.Cause}}</p>{{end}}
-      {{if .Hint}}<p>{{.Hint}}</p>{{end}}
-      <p class="soft">{{.Summary}}</p>
-    </div>
-    <dl class="when">
-      <dt>{{if finalized .Block $s}}Finalized{{else}}Not finalized yet{{end}}</dt>
-      <dd>Block {{num .Block}}</dd>
-      <dd class="soft">{{utc .Time}}</dd>
-    </dl>
-  </header>
+<header class="title">
+  <p class="kicker">User operation</p>
+  {{if .Hash}}<h1 class="mono"><span class="full">{{.Hash}}</span><span class="cut">{{mid .Hash}}</span>{{template "copy" .Hash}}</h1>
+  {{else}}<h1>Operation {{.Position}} of bundle <span class="mono">{{short .TxHash}}</span></h1>{{end}}
+  {{template "when" .}}
+</header>
 
-  <section>
-    <h2>Operation</h2>
-    <dl class="rows">
-      <dt>Hash</dt>
-      <dd>{{if .Hash}}<span class="mono">{{.Hash}}</span> {{template "copy" .Hash}}{{else}}<span class="soft">The EntryPoint never computed it on-chain.</span>{{end}}</dd>
-      <dt>Account</dt>
-      <dd><a class="mono" href="/account/{{.Sender}}">{{.Sender}}</a></dd>
-      <dt>Nonce</dt>
-      <dd class="mono">{{.Nonce}}</dd>
-      <dt>EntryPoint</dt>
-      <dd><span class="mono">{{.EntryPoint}}</span> <span class="tag">v{{.Version}}</span></dd>
-      {{if .Factory}}<dt>Deploys via</dt>
-      <dd class="mono">{{.Factory}}</dd>{{end}}
-    </dl>
-  </section>
+<section class="panel result">
+  <p class="verdict"><span class="pill big {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<strong>{{.Cause}}</strong>{{end}}</p>
+  <p class="soft">{{.Summary}}{{if .Hint}} {{.Hint}}{{end}}</p>
+  <ol class="path">
+  {{range .Steps $s.Finalized}}<li class="{{.Tone}}">
+    <span><svg><use href="#i-{{.Tone}}"/></svg>{{.Name}}</span>
+    <b>{{.Text}}</b>
+    {{if .Note}}<small>{{.Note}}</small>{{end}}
+  </li>{{end}}
+  </ol>
+</section>
 
-  <section>
-    <h2>Payment</h2>
-    <dl class="rows">
-    {{if .GasUsed}}
-      <dt>Paid by</dt>
-      <dd>{{if .Paymaster}}Paymaster <span class="mono">{{.Paymaster}}</span>{{else}}The account itself{{end}}</dd>
-      <dt>Charged</dt>
-      <dd><span class="mono">{{qms .GasCost}}</span> QMS</dd>
-      <dt>Gas charged</dt>
-      <dd class="mono">{{num .GasUsed}}</dd>
-    {{else}}
-      <dt>Paid by</dt>
-      <dd>Nothing was charged for this operation.{{if .Paymaster}} It named paymaster <span class="mono">{{.Paymaster}}</span>.{{end}}</dd>
-    {{end}}
-    </dl>
-  </section>
+<div class="cols">
+<section class="panel">
+  <h2>Gas</h2>
+  <div class="pair">
+  {{if .GasUsed}}
+    <div class="figure"><span>Gas used</span><b class="mono">{{num .GasUsed}}</b></div>
+    <div class="figure"><span>Fee</span><b class="mono">{{qms .GasCost}} <em>QMS</em></b></div>
+  {{else}}
+    <div class="figure"><span>Validation gas</span><b class="mono">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}—{{end}}</b></div>
+    <div class="figure"><span>Fee</span><b>Not charged</b></div>
+  {{end}}
+  </div>
+  {{with .Parts}}
+  <div class="stack">{{range .}}<i class="{{.Class}}" style="width:{{pct .Share}}%"></i>{{end}}</div>
+  <table class="legend">
+  {{range .}}<tr><td><i class="{{.Class}}"></i>{{.Name}}</td><td class="r mono">{{num .Gas}}</td><td class="r soft">{{pct .Share}}%</td></tr>
+  {{end}}</table>
+  {{end}}
+  {{if .ValidationCalls}}
+  <h3>Calls during validation</h3>
+  <table class="legend calls">
+  {{range .ValidationCalls}}<tr><td class="mono">{{if .Name}}{{.Name}}{{else}}{{short .To}}{{end}}{{if .Selector}} <span class="faint">{{.Selector}}</span>{{end}}</td><td class="r soft">{{.Count}}×</td><td class="r mono">{{num .Gas}}</td></tr>
+  {{end}}</table>
+  {{end}}
+  {{with .Limits}}
+  <h3>Gas limits</h3>
+  <table class="legend">
+  {{range .}}<tr><td>{{.Name}}</td><td class="r mono">{{.Gas}}</td></tr>
+  {{end}}</table>
+  {{end}}
+</section>
 
-  <section>
-    <h2>Validation</h2>
-    {{if .ValidationGas}}
-    <dl class="rows">
-      <dt>Account validation</dt>
-      <dd><span class="mono">{{num .ValidationGas}}</span> gas{{if .GasUsed}}
-        <div class="bar"><i style="width:{{pct .ValidationShare}}%"></i></div>
-        <span class="soft small">{{pct .ValidationShare}}% of the gas charged</span>{{end}}</dd>
-      {{if .PaymasterValidationGas}}<dt>Paymaster validation</dt>
-      <dd><span class="mono">{{num .PaymasterValidationGas}}</span> gas</dd>{{end}}
-      <dt>Signature</dt>
-      <dd><span class="mono">{{num .SignatureBytes}}</span> bytes</dd>
-      <dt>Calls made</dt>
-      <dd>{{if .ValidationCalls}}<table class="calls">
-        {{range .ValidationCalls}}<tr><td class="mono">{{.Count}}×</td><td class="mono">{{if .Name}}{{.Name}}{{else}}{{.To}}{{end}} <span class="soft">{{.Selector}}</span></td><td class="mono r">{{num .Gas}}</td></tr>
-        {{end}}</table>{{else}}<span class="soft">None. The account checked the signature in its own code.</span>{{end}}</dd>
-    </dl>
-    <p class="soft small">Measured from the transaction's call trace.</p>
-    {{else}}
-    <p class="soft">The EntryPoint did not call this account's validation.</p>
-    {{end}}
-  </section>
+<section class="panel">
+  <h2>Details</h2>
+  <dl class="rows">
+    <dt>Sender</dt>
+    <dd><a href="/account/{{.Sender}}">{{template "hex" .Sender}}</a>{{template "copy" .Sender}}</dd>
+    <dt>Nonce</dt>
+    <dd class="mono">{{.Nonce}}</dd>
+    <dt>EntryPoint</dt>
+    <dd>{{template "hex" .EntryPoint}}<span class="tag">v{{.Version}}</span></dd>
+    <dt>Paymaster</dt>
+    <dd>{{if .Paymaster}}{{template "hex" .Paymaster}}{{else}}<span class="soft">None</span>{{end}}</dd>
+    <dt>Factory</dt>
+    <dd>{{if .Factory}}{{template "hex" .Factory}}{{else}}<span class="soft">None</span>{{end}}</dd>
+    <dt>Signature</dt>
+    <dd><span class="mono">{{num .SignatureBytes}}</span> bytes</dd>
+    <dt>Bundle</dt>
+    <dd><a class="mono" href="/tx/{{.TxHash}}">{{mid .TxHash}}</a>{{template "copy" .TxHash}}</dd>
+    <dt>Bundler</dt>
+    <dd>{{template "hex" .Bundler}}</dd>
+    <dt>Bundle fee</dt>
+    <dd><span class="mono">{{qms .BundleFee}}</span> QMS <span class="soft">· {{num .BundleGas}} gas</span></dd>
+  </dl>
+</section>
+</div>
 
-  <section>
-    <h2>Bundle</h2>
-    <dl class="rows">
-      <dt>Transaction</dt>
-      <dd><a class="mono" href="/tx/{{.TxHash}}">{{.TxHash}}</a></dd>
-      <dt>Position</dt>
-      <dd>Operation {{.Position}} of {{.BundleOps}}</dd>
-      <dt>Bundler</dt>
-      <dd class="mono">{{.Bundler}}</dd>
-      <dt>Transaction fee</dt>
-      <dd><span class="mono">{{qms .BundleFee}}</span> QMS for <span class="mono">{{num .BundleGas}}</span> gas, paid by the bundler</dd>
-    </dl>
-  </section>
-</article>
+<details class="panel raw">
+  <summary>Raw user operation</summary>
+  <pre class="mono">{{.Fields}}</pre>
+</details>
 {{end}}
 
 {{with .Data.Attempts}}
-<section>
-  <h2>Other inclusions of this operation</h2>
+<section class="panel">
+  <h2>Other bundles with this operation</h2>
   {{template "ops" .}}
 </section>
 {{end}}

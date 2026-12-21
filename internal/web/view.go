@@ -1,6 +1,8 @@
 package web
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"math/big"
@@ -34,23 +36,22 @@ func view(o store.Op) opView {
 	v := opView{Op: o, Cause: o.Reason}
 	switch o.Outcome {
 	case aa.Success:
-		v.Verdict, v.Tone = "Executed", "ok"
-		v.Summary = "The EntryPoint validated the operation and its call succeeded."
+		v.Verdict, v.Tone = "Success", "ok"
+		v.Summary = "Validated and executed."
 	case aa.Failed:
 		v.Verdict, v.Tone = "Failed", "bad"
-		v.Summary = "The operation was included and charged, but its call reverted."
+		v.Summary = "Included and charged. The call reverted."
 	case aa.NotExecuted:
 		v.Verdict, v.Tone = "Not executed", "warn"
-		v.Summary = "The bundle transaction succeeded, but the EntryPoint made no call for this operation and emitted no event."
+		v.Summary = "The bundle succeeded, but the EntryPoint emitted no event for this operation."
 	case aa.Reverted:
-		v.Verdict, v.Tone = "Bundle reverted", "bad"
-		v.Summary = "The whole bundle transaction reverted. State changes were rolled back and the bundler paid the gas."
+		v.Verdict, v.Tone = "Reverted", "bad"
+		v.Summary = "Bundle reverted. State changes were rolled back."
 		switch {
 		case o.FailedOp == o.Index:
-			v.Summary += " The EntryPoint named this operation as the cause."
 		case o.FailedOp >= 0:
 			v.Cause = ""
-			v.Summary += fmt.Sprintf(" The EntryPoint named operation %d of the bundle as the cause.", o.FailedOp+1)
+			v.Summary += fmt.Sprintf(" Operation %d of the bundle caused the revert.", o.FailedOp+1)
 		default:
 			v.Cause = o.BundleReason
 		}
@@ -82,8 +83,8 @@ var hints = map[string]string{
 	"AA95": "The bundle was sent with too little gas.",
 }
 
-// ID is the operation hash, or its place in the bundle when the chain
-// never revealed a hash.
+// ID is the operation hash, or the bundle's hash when the chain never
+// revealed one.
 func (v opView) ID() string {
 	if v.Hash != "" {
 		return v.Hash
@@ -110,31 +111,124 @@ func (v opView) BundleFee() string {
 	return price.Mul(price, big.NewInt(v.BundleGas)).String()
 }
 
-// ValidationShare is validation gas as a percentage of the gas charged.
-func (v opView) ValidationShare() float64 {
-	if v.GasUsed == 0 {
-		return 0
+// step is one stage of an operation's path through the EntryPoint.
+type step struct {
+	Name, Tone, Text, Note string // Tone is ok, bad, skip or wait
+}
+
+func (v opView) Steps(finalized int64) []step {
+	val := step{"Validation", "ok", "Passed", ""}
+	if v.ValidationGas > 0 {
+		val.Note = num(v.ValidationGas) + " gas"
 	}
-	return min(100, float64(v.ValidationGas)/float64(v.GasUsed)*100)
+	exec := step{"Execution", "ok", "Success", ""}
+	incl := step{"Inclusion", "ok", "Block " + num(v.Block), fmt.Sprintf("Operation %d of %d", v.Position(), v.BundleOps)}
+	fin := step{"Finality", "ok", "Finalized", ""}
+	if v.Block > finalized {
+		fin.Tone, fin.Text = "wait", "Pending"
+	}
+	switch v.Outcome {
+	case aa.Failed:
+		exec.Tone, exec.Text = "bad", "Reverted"
+	case aa.NotExecuted:
+		exec.Tone, exec.Text = "skip", "No event"
+		if v.ValidationGas == 0 {
+			val.Tone, val.Text = "skip", "Not called"
+		}
+	case aa.Reverted:
+		incl.Tone, incl.Text, incl.Note = "bad", "Rolled back", "Block "+num(v.Block)
+		exec.Tone, exec.Text = "skip", "Not reached"
+		switch {
+		case v.FailedOp >= 0 && v.FailedOp != v.Index:
+			if v.ValidationGas == 0 {
+				val.Tone, val.Text = "skip", "Not reached"
+			}
+		case strings.HasPrefix(v.Cause, "AA9"):
+		default:
+			val.Tone, val.Text = "bad", "Failed"
+		}
+	}
+	return []step{val, exec, incl, fin}
+}
+
+// part is one share of the gas an operation was charged for.
+type part struct {
+	Name, Class string
+	Gas         int64
+	Share       float64
+}
+
+func (v opView) Parts() []part {
+	if v.GasUsed == 0 {
+		return nil
+	}
+	rest := max(0, v.GasUsed-v.ValidationGas-v.PaymasterValidationGas)
+	all := []part{
+		{"Account validation", "a", v.ValidationGas, 0},
+		{"Paymaster validation", "b", v.PaymasterValidationGas, 0},
+		{"Execution and overhead", "c", rest, 0},
+	}
+	total := float64(v.ValidationGas + v.PaymasterValidationGas + rest)
+	var out []part
+	for _, p := range all {
+		if p.Gas > 0 {
+			p.Share = float64(p.Gas) / total * 100
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// limit is a gas limit the operation set for itself.
+type limit struct{ Name, Gas string }
+
+func (v opView) Limits() []limit {
+	var fields map[string]any
+	if json.Unmarshal(v.UserOp, &fields) != nil {
+		return nil
+	}
+	var out []limit
+	for _, l := range [][2]string{
+		{"verificationGasLimit", "Verification gas limit"},
+		{"paymasterVerificationGasLimit", "Paymaster verification gas limit"},
+		{"callGasLimit", "Call gas limit"},
+		{"preVerificationGas", "Pre-verification gas"},
+	} {
+		s, _ := fields[l[0]].(string)
+		if n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16); ok {
+			out = append(out, limit{l[1], num(n)})
+		}
+	}
+	return out
+}
+
+// Fields is the operation as a bundler would return it.
+func (v opView) Fields() string {
+	var buf bytes.Buffer
+	if json.Indent(&buf, v.UserOp, "", "  ") != nil {
+		return string(v.UserOp)
+	}
+	return buf.String()
 }
 
 var funcs = template.FuncMap{
 	"short": short,
+	"mid":   func(s string) string { return cut(s, 12, 10) },
 	"num":   num,
 	"qms":   qms,
 	"utc":   func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04:05 UTC") },
+	"day":   func(t time.Time) string { return t.UTC().Format("2 Jan") },
 	"ago":   ago,
 	"pct":   func(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) },
-	"finalized": func(block int64, s store.Status) bool {
-		return block <= s.Finalized
-	},
 }
 
-func short(s string) string {
-	if len(s) <= 14 {
+func short(s string) string { return cut(s, 8, 6) }
+
+func cut(s string, head, tail int) string {
+	if len(s) <= head+tail+2 {
 		return s
 	}
-	return s[:8] + "…" + s[len(s)-6:]
+	return s[:head] + "…" + s[len(s)-tail:]
 }
 
 // num formats an integer with thousands separators.
@@ -171,16 +265,11 @@ func ago(t time.Time) string {
 	case d < time.Minute:
 		return "just now"
 	case d < time.Hour:
-		return plural(int(d.Minutes()), "minute")
+		return strconv.Itoa(int(d.Minutes())) + " min ago"
 	case d < 24*time.Hour:
-		return plural(int(d.Hours()), "hour")
+		return strconv.Itoa(int(d.Hours())) + " hr ago"
+	case d < 48*time.Hour:
+		return "1 day ago"
 	}
-	return plural(int(d.Hours()/24), "day")
-}
-
-func plural(n int, unit string) string {
-	if n == 1 {
-		return "1 " + unit + " ago"
-	}
-	return strconv.Itoa(n) + " " + unit + "s ago"
+	return strconv.Itoa(int(d.Hours()/24)) + " days ago"
 }

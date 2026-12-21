@@ -1,4 +1,4 @@
-// Package web serves the receipt pages.
+// Package web serves the site.
 package web
 
 import (
@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -38,7 +39,15 @@ func Serve(ctx context.Context, addr string, db *store.DB) error {
 	mux.HandleFunc("GET /tx/{hash}/{index}", s.op)
 	mux.HandleFunc("GET /account/{address}", s.account)
 	mux.HandleFunc("GET /search", s.search)
-	mux.Handle("GET /static/", http.FileServerFS(files))
+	static := http.FileServerFS(files)
+	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		age := "300"
+		if strings.HasPrefix(r.URL.Path, "/static/fonts/") {
+			age = "31536000, immutable"
+		}
+		w.Header().Set("Cache-Control", "public, max-age="+age)
+		static.ServeHTTP(w, r)
+	})
 
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
@@ -77,7 +86,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name, 
 
 func (s *server) fail(w http.ResponseWriter, err error) {
 	slog.Error("web", "err", err)
-	http.Error(w, "Cupel could not read its database. Try again shortly.", http.StatusServiceUnavailable)
+	http.Error(w, "Temporarily unavailable. Try again shortly.", http.StatusServiceUnavailable)
 }
 
 func (s *server) missing(w http.ResponseWriter, r *http.Request, what string) {
@@ -89,23 +98,65 @@ var (
 	isAddress = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
 )
 
+// card is one outcome on the home page: how often it happened and the
+// latest operation that ended that way.
+type card struct {
+	Count int
+	Text  string
+	Op    opView
+}
+
+// bar is one day of the activity chart.
+type bar struct {
+	store.Day
+	Height float64 // percent of the busiest day
+}
+
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	var examples []store.Op
-	for _, outcome := range []string{"success", "failed", "reverted"} {
-		ops, err := s.db.Example(r.Context(), outcome)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		examples = append(examples, ops...)
-	}
-	latest, err := s.db.LatestOps(r.Context(), 25)
+	ctx := r.Context()
+	counts, err := s.db.Outcomes(ctx)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 receipts for QMS", map[string]any{
-		"Examples": views(examples), "Latest": views(latest),
+	var cards []card
+	for _, c := range []card{
+		{Text: "Validated and executed."},
+		{Text: "Included and charged. The call reverted."},
+		{Text: "Bundle reverted. State changes were rolled back."},
+	} {
+		outcome := []string{aa.Success, aa.Failed, aa.Reverted}[len(cards)]
+		ops, err := s.db.Example(ctx, outcome)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		if len(ops) > 0 {
+			c.Count, c.Op = counts[outcome], view(ops[0])
+			cards = append(cards, c)
+		}
+	}
+	days, err := s.db.Daily(ctx, 14)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	peak := 1
+	for _, d := range days {
+		peak = max(peak, d.Ops)
+	}
+	bars := make([]bar, len(days))
+	for i, d := range days {
+		bars[i] = bar{d, float64(d.Ops) / float64(peak) * 100}
+	}
+	latest, err := s.db.LatestOps(ctx, 25)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 user operations on QMS", map[string]any{
+		"Cards": cards, "Days": bars, "Latest": views(latest),
+		"Range": days[0].Date.Format("2 Jan") + " – " + days[len(days)-1].Date.Format("2 Jan"),
 	})
 }
 
@@ -113,7 +164,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	hash := strings.ToLower(r.PathValue("hash"))
 	if !isHash.MatchString(hash) {
-		s.missing(w, r, "That is not a 32-byte hash.")
+		s.missing(w, r, "That is not a valid hash.")
 		return
 	}
 	var ops []store.Op
@@ -139,7 +190,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(ops) == 0 {
-		s.missing(w, r, "No user operation with this hash has been included on QMS.")
+		s.missing(w, r, "No user operation with this hash was found.")
 		return
 	}
 	v := view(ops[0])
@@ -166,7 +217,7 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(ops) == 0 {
-		s.missing(w, r, "No handleOps transaction with this hash has been indexed.")
+		s.missing(w, r, "No bundle transaction with this hash was found.")
 		return
 	}
 	s.render(w, r, http.StatusOK, "tx", "Bundle "+short(hash)+" · Cupel", map[string]any{
@@ -182,11 +233,16 @@ func (s *server) account(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(ops) == 0 {
-		s.missing(w, r, "No user operation from this account has been included on QMS.")
+		s.missing(w, r, "No user operations from this address were found.")
+		return
+	}
+	stats, err := s.db.Account(r.Context(), address)
+	if err != nil {
+		s.fail(w, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "account", "Account "+short(address)+" · Cupel", map[string]any{
-		"Address": address, "Ops": views(ops),
+		"Address": address, "Stats": stats, "Ops": views(ops),
 	})
 }
 
@@ -208,6 +264,6 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		}
 		http.Redirect(w, r, "/tx/"+q, http.StatusFound)
 	default:
-		s.missing(w, r, "Paste a user operation hash, a transaction hash or an account address.")
+		s.missing(w, r, "Enter a user operation hash, a transaction hash or an account address.")
 	}
 }

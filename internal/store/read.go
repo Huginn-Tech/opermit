@@ -112,3 +112,59 @@ func (db *DB) Status(ctx context.Context) (Status, error) {
 		(select count(distinct entry_point) from bundles)`).Scan(&s.Ops, &s.Accounts, &s.EntryPoints)
 	return s, err
 }
+
+// Outcomes counts operations by outcome.
+func (db *DB) Outcomes(ctx context.Context) (map[string]int, error) {
+	rows, err := db.pool.Query(ctx, `select outcome, count(*)::int from ops group by 1`)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int{}
+	var outcome string
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&outcome, &n}, func() error {
+		out[outcome] = n
+		return nil
+	})
+	return out, err
+}
+
+// Day is the number of operations included on one UTC day.
+type Day struct {
+	Date time.Time `db:"day"`
+	Ops  int       `db:"ops"`
+}
+
+// Daily returns the last n days, oldest first.
+func (db *DB) Daily(ctx context.Context, n int) ([]Day, error) {
+	rows, err := db.pool.Query(ctx, `
+select d::date as day, count(o.tx_hash)::int as ops
+from generate_series((now() at time zone 'utc')::date - ($1::int - 1), (now() at time zone 'utc')::date, interval '1 day') d
+left join bundles b on b.block_time >= d at time zone 'utc' and b.block_time < (d + interval '1 day') at time zone 'utc'
+left join ops o using (tx_hash)
+group by 1 order by 1`, n)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Day])
+}
+
+// Account sums up one sender's operations.
+type Account struct {
+	Ops     int       `db:"ops"`
+	Success int       `db:"success"`
+	Fees    string    `db:"fees"`
+	Last    time.Time `db:"last"`
+}
+
+func (db *DB) Account(ctx context.Context, sender string) (Account, error) {
+	rows, err := db.pool.Query(ctx, `
+select count(*)::int as ops, count(*) filter (where o.outcome = 'success')::int as success,
+       coalesce(sum(o.gas_cost), 0)::text as fees,
+       coalesce(max(b.block_time), now()) as last
+from ops o join bundles b using (tx_hash) where o.sender = $1`, sender)
+	if err != nil {
+		return Account{}, err
+	}
+	return pgx.CollectOneRow(rows, pgx.RowToStructByName[Account])
+}
