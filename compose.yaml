@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: cupel
+      POSTGRES_PASSWORD: cupel
+      POSTGRES_DB: cupel
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: pg_isready -U cupel
+      interval: 5s
+    restart: unless-stopped
+
+  indexer:
+    build: .
+    command: index
+    environment:
+      RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
+      DATABASE_URL: postgres://cupel:cupel@db/cupel
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  db:

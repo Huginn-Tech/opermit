@@ -1,0 +1,59 @@
+package aa
+
+import (
+	"encoding/binary"
+	"math/big"
+
+	"github.com/Huginn-Tech/cupel/internal/eth"
+	"golang.org/x/crypto/sha3"
+)
+
+func keccak(b []byte) []byte {
+	h := sha3.NewLegacyKeccak256()
+	h.Write(b)
+	return h.Sum(nil)
+}
+
+func selector(sig string) string { return eth.Hex(keccak([]byte(sig))[:4]) }
+func topic(sig string) string    { return eth.Hex(keccak([]byte(sig))) }
+
+// dec reads ABI words from untrusted bytes. An out-of-range read sets bad
+// and returns zero, so callers decode straight through and check bad once.
+type dec struct {
+	b   []byte
+	bad bool
+}
+
+func (d *dec) word(i int) []byte {
+	if i < 0 || i+32 > len(d.b) {
+		d.bad = true
+		return make([]byte, 32)
+	}
+	return d.b[i : i+32]
+}
+
+// num reads an offset or a length.
+func (d *dec) num(i int) int {
+	w := d.word(i)
+	for _, x := range w[:28] {
+		if x != 0 {
+			d.bad = true
+			return 0
+		}
+	}
+	return int(binary.BigEndian.Uint32(w[28:]))
+}
+
+func (d *dec) big(i int) *big.Int { return new(big.Int).SetBytes(d.word(i)) }
+
+func (d *dec) addr(i int) string { return eth.Hex(d.word(i)[12:]) }
+
+// bytes reads a length-prefixed value at i.
+func (d *dec) bytes(i int) []byte {
+	n := d.num(i)
+	if d.bad || i+32+n > len(d.b) {
+		d.bad = true
+		return nil
+	}
+	return d.b[i+32 : i+32+n]
+}
