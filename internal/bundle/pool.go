@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
@@ -24,8 +25,8 @@ const (
 	// simulation does not enforce it.
 	maxTransactionGas = 1 << 24
 
-	// maxGasLost in reverted bundles, in a day, stops the bundler.
-	maxGasLost = 100_000_000
+	// maxLost is the loss in a day, in wei, that stops the bundler: 0.5 QMS.
+	maxLost = 500_000_000_000_000_000
 )
 
 // poolStorage is the part of *store.DB the pool and the loop need.
@@ -33,12 +34,13 @@ type poolStorage interface {
 	LivePool(ctx context.Context) ([]store.PoolOp, error)
 	PoolOp(ctx context.Context, hash string) (*store.PoolOp, error)
 	AddPoolOp(ctx context.Context, op store.PoolOp, replaces string) error
-	MovePoolOp(ctx context.Context, hash, from, to, reason, blamed string) (bool, error)
-	Banned(ctx context.Context, addresses []string) (string, error)
+	MovePoolOp(ctx context.Context, hash, from, to, reason string) (bool, error)
 	PrunePool(ctx context.Context) error
+	AddLoss(ctx context.Context, tx string, wei uint64, blamed string) error
+	Lost(ctx context.Context) (uint64, error)
+	Banned(ctx context.Context, sender, factory, paymaster string) (string, error)
 
 	// The index.
-	GasLost(ctx context.Context, bundler string) (uint64, error)
 	KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error)
 	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
 	Meta(ctx context.Context, key string) (string, error)
@@ -48,9 +50,10 @@ type poolStorage interface {
 type Bundler struct {
 	node    *eth.Client
 	db      poolStorage
-	wallet  *Wallet    // for the loop only, but for its address and chain
-	outcome *Outcome   // returned by the wallet and not yet recorded
-	mu      sync.Mutex // held while an operation enters the pool or is marked sent
+	wallet  *Wallet     // for the loop only, but for its address and chain
+	outcome *Outcome    // returned by the wallet and not yet recorded
+	mu      sync.Mutex  // held while an operation enters the pool or is marked sent
+	broke   atomic.Bool // the wallet could not pay for a bundle when the loop last looked
 }
 
 func New(node *eth.Client, db poolStorage, wallet *Wallet) *Bundler {
@@ -72,7 +75,7 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 	if err := checkPreVerification(op, validation.Uint64()); err != nil {
 		return "", err
 	}
-	if err := b.checkLosses(ctx); err != nil {
+	if err := b.checkFunds(ctx); err != nil {
 		return "", err
 	}
 	quote, err := b.node.Quote(ctx)
@@ -178,7 +181,7 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 	} {
 		r := &aa.Rejection{Code: aa.Throttled, Data: map[string]string{e.role: e.address}}
 		if banned != "" && e.address == banned {
-			r.Message = fmt.Sprintf("%s %s is banned for a day after a reverted bundle", e.role, e.address)
+			r.Message = fmt.Sprintf("%s %s is banned for a day after reverted bundles", e.role, e.address)
 			return false, "", r
 		}
 		if e.count >= e.most {
@@ -191,7 +194,7 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 
 // banned returns an address the operation uses that is banned, or "".
 func (b *Bundler) banned(ctx context.Context, op store.PoolOp) (string, error) {
-	return b.db.Banned(ctx, []string{op.Sender, op.Factory, op.Paymaster})
+	return b.db.Banned(ctx, op.Sender, op.Factory, op.Paymaster)
 }
 
 // Estimate returns the gas fields for an operation, with what the index knows
@@ -207,13 +210,17 @@ func (b *Bundler) Estimate(ctx context.Context, op aa.Op) (*aa.Gas, error) {
 	return EstimateGas(ctx, b.node, op, known, "latest")
 }
 
-func (b *Bundler) checkLosses(ctx context.Context) error {
-	lost, err := b.db.GasLost(ctx, b.wallet.Address)
+// checkFunds returns why the wallet should not send a bundle now, if so.
+func (b *Bundler) checkFunds(ctx context.Context) error {
+	if b.broke.Load() {
+		return &aa.Rejection{Code: internalError, Message: "the bundler's wallet cannot pay for a bundle"}
+	}
+	lost, err := b.db.Lost(ctx)
 	if err != nil {
 		return err
 	}
-	if lost >= maxGasLost {
-		return &aa.Rejection{Code: internalError, Message: "the bundler is paused after too many reverted bundles"}
+	if lost >= maxLost {
+		return &aa.Rejection{Code: internalError, Message: "the bundler is paused after its losses of the last day"}
 	}
 	return nil
 }

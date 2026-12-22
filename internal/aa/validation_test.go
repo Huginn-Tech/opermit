@@ -152,6 +152,24 @@ func TestPaymasterContext(t *testing.T) {
 	if err != nil || !v.Context || v.ValidUntil != 0 {
 		t.Errorf("got %v, %v", v, err)
 	}
+
+	// The most that fits the 4,096 bytes a trace keeps, and one byte more.
+	long := func(n int64) string {
+		out := append(word(big.NewInt(64)), word(new(big.Int))...)
+		return eth.Hex(append(append(out, word(big.NewInt(n))...), make([]byte, 4000)...))
+	}
+	fx.Trace.Calls[1].Output = long(4000)
+	if v, err := ReadValidation(op, &fx.Trace, recordedAt); err != nil || !v.Context {
+		t.Errorf("4,000 bytes: got %v, %v", v, err)
+	}
+	fx.Trace.Calls[1].Output = long(4001)
+	inner := &fx.Trace.Calls[2]
+	for _, input := range []string{inner.Input, inner.Input[:2+2*68]} { // a context of a megabyte cuts this too
+		inner.Input = input
+		if r := rejection(t, fx, recordedAt); r.Code != -32501 || r.Data["paymaster"] == "" {
+			t.Errorf("4,001 bytes: got %d %q %v", r.Code, r.Message, r.Data)
+		}
+	}
 }
 
 // A factory that calls the account itself cannot pass that off as the validation.

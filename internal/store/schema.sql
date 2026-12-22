@@ -76,6 +76,15 @@ create table if not exists wallet_txs (
   cancel      boolean not null
 );
 
+-- Every transaction that cost the bundler's wallet more than the EntryPoint
+-- paid it. The loss limit and the bans are read from the last day.
+create table if not exists losses (
+  tx_hash text primary key,
+  time    timestamptz not null default now(),
+  wei     bigint not null,
+  blamed  text -- the address at fault for a reverted bundle
+);
+
 -- User operations the bundler accepted. A finished one stays for three days.
 create table if not exists pool (
   hash        text primary key,
@@ -89,12 +98,10 @@ create table if not exists pool (
   received    timestamptz not null,
   state       text not null,   -- pending, sent, included, failed or dropped
   reason      text,
-  blamed      text,            -- the address at fault for a reverted bundle
   updated     timestamptz not null default now(),
-  userop      jsonb not null
+  userop      jsonb not null   -- JSON null once it failed or was dropped
 );
 create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
-create index if not exists pool_blamed on pool (blamed) where blamed is not null;
 create index if not exists ops_factory on ops (factory);
 
 -- The login of the public web process. It can only read, and not the wallet's

@@ -36,10 +36,12 @@ func (db *DB) Sent(ctx context.Context, sender string) ([]SentTx, error) {
 	})
 }
 
-// SaveSent stores a transaction and removes those with another nonce.
+// SaveSent stores a transaction and removes those with another nonce. One with
+// this nonce and another input is left from a save that reported an error, and
+// was never broadcast.
 func (db *DB) SaveSent(ctx context.Context, sender string, t SentTx) error {
 	_, err := db.pool.Exec(ctx, `
-		with settled as (delete from wallet_txs where sender = $1 and nonce <> $2)
+		with settled as (delete from wallet_txs where sender = $1 and (nonce <> $2 or input <> $5))
 		insert into wallet_txs values ($3, $1, $2, $4, $5, $6, $7, $8, $9, $10, $11)
 		on conflict (hash) do nothing`,
 		sender, int64(t.Nonce), t.Hash, t.Raw, t.Input, int64(t.Gas), int64(t.Max), int64(t.Tip),

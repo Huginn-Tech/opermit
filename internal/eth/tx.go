@@ -96,6 +96,7 @@ func (c *Client) Nonce(ctx context.Context, address, block string) (uint64, erro
 // Quote is the network's price at its latest block.
 type Quote struct {
 	Block uint64
+	Base  uint64 // the base fee, which a transaction pays on top of its tip
 	Fees
 }
 
@@ -121,7 +122,7 @@ func (c *Client) Quote(ctx context.Context) (*Quote, error) {
 		return nil, err
 	}
 	base := uint64(head.BaseFee)
-	return &Quote{uint64(head.Number), Fees{Max: base + (base+3)/4 + uint64(tip), Tip: uint64(tip)}}, nil
+	return &Quote{uint64(head.Number), base, Fees{Max: base + (base+3)/4 + uint64(tip), Tip: uint64(tip)}}, nil
 }
 
 // SendRaw broadcasts a signed transaction.

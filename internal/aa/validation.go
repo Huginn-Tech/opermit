@@ -37,6 +37,16 @@ func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
 		return nil, err
 	}
 
+	context := paymaster.bytes(paymaster.num(0))
+	if calls.paymaster.Output != "" && paymaster.bad {
+		// The EntryPoint could read this output, so the tracer has cut it.
+		return nil, &Rejection{
+			Code:    rejectedByPaymaster,
+			Message: "the paymaster returns a context of more than 4,000 bytes",
+			Data:    map[string]string{"paymaster": op.Paymaster()},
+		}
+	}
+
 	// innerHandleOp(bytes callData, UserOpInfo opInfo, bytes context), with
 	// the fixed-size opInfo in words 1 to 14.
 	gas := new(big.Int).Sub(inner.big(32*14), inner.big(32*7)) // preOpGas - preVerificationGas
@@ -47,7 +57,7 @@ func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
 	}
 	sponsored := inner.big(32*8).Sign() != 0
 	if sponsored {
-		v.Context = len(paymaster.bytes(paymaster.num(0))) > 0
+		v.Context = len(context) > 0
 		if u := paymasterTime.until; u != 0 && (v.ValidUntil == 0 || u < v.ValidUntil) {
 			v.ValidUntil = u
 		}

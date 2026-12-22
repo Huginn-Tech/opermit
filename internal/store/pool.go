@@ -73,7 +73,8 @@ func (db *DB) AddPoolOp(ctx context.Context, o PoolOp, replaces string) error {
 	}
 	defer tx.Rollback(ctx)
 	if replaces != "" {
-		if _, err := tx.Exec(ctx, `update pool set state = 'dropped', reason = 'replaced by ' || $2::text, updated = now()
+		if _, err := tx.Exec(ctx, `update pool set state = 'dropped', reason = 'replaced by ' || $2::text,
+			updated = now(), userop = 'null'
 			where hash = $1 and state = 'pending'`, replaces, o.Hash); err != nil {
 			return err
 		}
@@ -93,41 +94,54 @@ func (db *DB) AddPoolOp(ctx context.Context, o PoolOp, replaces string) error {
 }
 
 // MovePoolOp changes the state of an operation and reports whether it was in
-// the state from. The address blamed, if any, is banned for a day.
-func (db *DB) MovePoolOp(ctx context.Context, hash, from, to, reason, blamed string) (bool, error) {
+// the state from. One that failed or was dropped is not read again, so its
+// fields are removed.
+func (db *DB) MovePoolOp(ctx context.Context, hash, from, to, reason string) (bool, error) {
 	tag, err := db.pool.Exec(ctx, `
-		update pool set state = $3, reason = $4, blamed = $5, updated = now() where hash = $1 and state = $2`,
-		hash, from, to, null(reason), null(blamed))
+		update pool set state = $3, reason = $4, updated = now(),
+			userop = case when $3 in ('failed', 'dropped') then 'null' else userop end
+		where hash = $1 and state = $2`, hash, from, to, null(reason))
 	return tag.RowsAffected() == 1, err
 }
 
-// PrunePool deletes operations that were finished three days ago. Bans are
-// read from these rows, so they must stay for more than a day.
+// PrunePool deletes operations that were finished three days ago.
 func (db *DB) PrunePool(ctx context.Context) error {
 	_, err := db.pool.Exec(ctx, `
 		delete from pool where state not in ('pending', 'sent') and updated < now() - interval '3 days'`)
 	return err
 }
 
-// Banned returns the first of the addresses found to be banned, or "".
-func (db *DB) Banned(ctx context.Context, addresses []string) (string, error) {
+// AddLoss notes what a transaction cost the wallet and the address to blame,
+// if any. A transaction counts once, however often it is noted.
+func (db *DB) AddLoss(ctx context.Context, tx string, wei uint64, blamed string) error {
+	_, err := db.pool.Exec(ctx, `
+		insert into losses (tx_hash, wei, blamed) values ($1, $2, $3) on conflict do nothing`,
+		tx, int64(wei), null(blamed))
+	return err
+}
+
+// Lost returns what the wallet lost in the last day, in wei.
+func (db *DB) Lost(ctx context.Context) (uint64, error) {
+	var wei uint64
+	err := db.pool.QueryRow(ctx, `
+		select coalesce(sum(wei), 0)::bigint from losses where time > now() - interval '1 day'`).Scan(&wei)
+	return wei, err
+}
+
+// Banned returns one of the addresses that is banned, or "". One reverted
+// bundle within a day bans a sender. It takes three to ban a factory or a
+// paymaster, which many senders share and one of them can make fail.
+func (db *DB) Banned(ctx context.Context, sender, factory, paymaster string) (string, error) {
 	var banned string
 	err := db.pool.QueryRow(ctx, `
-		select blamed from pool where blamed = any($1) and updated > now() - interval '1 day' limit 1`,
-		addresses).Scan(&banned)
+		select blamed from losses
+		where blamed in ($1, $2, $3) and time > now() - interval '1 day'
+		group by blamed having blamed = $1 or count(*) >= 3 limit 1`,
+		sender, factory, paymaster).Scan(&banned)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	return banned, err
-}
-
-// GasLost returns the gas a bundler paid for in reverted bundles in the last day.
-func (db *DB) GasLost(ctx context.Context, bundler string) (uint64, error) {
-	var gas uint64
-	err := db.pool.QueryRow(ctx, `
-		select coalesce(sum(gas_used), 0)::bigint from bundles
-		where bundler = $1 and not success and block_time > now() - interval '1 day'`, bundler).Scan(&gas)
-	return gas, err
 }
 
 // KnownGas returns the most gas validateUserOp used in an included operation

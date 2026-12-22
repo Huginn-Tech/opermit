@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"math"
+	"math/big"
 	"os"
 	"slices"
 	"strings"
@@ -21,6 +21,10 @@ const (
 	replaceAfter = 2  // blocks without a receipt before the fees are raised
 	cancelAfter  = 10 // blocks without a receipt or a replacement before the nonce is cancelled
 
+	// maxFee is the most the wallet pays for a unit of gas, in wei. The network
+	// usually asks a twentieth of it.
+	maxFee = 2_000_000_000
+
 	// internalError is the JSON-RPC code that says nothing about the request.
 	internalError = -32603
 )
@@ -30,7 +34,7 @@ var (
 	// To resume after a nonce was lost, delete the sender's wallet_txs rows.
 	ErrForeign = errors.New("used by a transaction this wallet did not send, another program has its key")
 
-	// ErrFees means the network now asks more than the given ceiling.
+	// ErrFees means the network now asks more than the given ceiling or maxFee.
 	ErrFees = errors.New("the fee ceiling is below the network's price")
 )
 
@@ -45,6 +49,7 @@ type Outcome struct {
 	Hash   string // of the attempt that was mined
 	Status string
 	Reason string // why the bundle reverted; empty if the node cannot trace it
+	Lost   uint64 // wei it cost the wallet beyond what the EntryPoint paid
 }
 
 // storage is the part of *store.DB the wallet needs.
@@ -116,9 +121,10 @@ func (w *Wallet) Input() []byte {
 }
 
 // Send signs, stores and broadcasts a bundle at the network's price, which may
-// later be raised up to the ceiling. After an error nothing is outstanding,
-// unless a reorg brought the previous transaction back. Without one the bundle
-// is outstanding, even if the node could not be reached.
+// later be raised up to the ceiling, or to maxFee if that is less. After an
+// error nothing is outstanding, unless a reorg brought the previous transaction
+// back. Without one the bundle is outstanding, even if the node could not be
+// reached.
 func (w *Wallet) Send(ctx context.Context, input string, gas uint64, ceiling eth.Fees) (string, error) {
 	if w.Outstanding() {
 		return "", errors.New("a transaction is still outstanding")
@@ -148,7 +154,7 @@ func (w *Wallet) Send(ctx context.Context, input string, gas uint64, ceiling eth
 	if err != nil {
 		return "", err
 	}
-	ceiling.Max = min(ceiling.Max, math.MaxInt64) // the most its column holds
+	ceiling.Max = min(ceiling.Max, maxFee)
 	ceiling.Tip = min(ceiling.Tip, ceiling.Max)
 	if !quote.Within(ceiling) {
 		return "", ErrFees
@@ -190,8 +196,7 @@ func (w *Wallet) Check(ctx context.Context) (*Outcome, error) {
 	}
 	limit := last.Ceiling
 	if last.Cancel {
-		// The wallet pays for this one. It need not win at any price.
-		limit = eth.Fees{Max: 10 * quote.Max, Tip: 10 * quote.Max}
+		limit = eth.Fees{Max: maxFee, Tip: maxFee} // the wallet pays for this one
 	}
 	next := last
 	next.Fees = raised(last.Fees, quote.Fees, 8)
@@ -216,9 +221,12 @@ func (w *Wallet) Cancel(ctx context.Context) error {
 
 func (w *Wallet) cancel(ctx context.Context, quote *eth.Quote) error {
 	last := w.last()
-	return w.submit(ctx, store.SentTx{
-		Nonce: last.Nonce, Gas: 21_000, Fees: raised(last.Fees, quote.Fees, 2), Cancel: true,
-	}, quote.Block)
+	fees := raised(last.Fees, quote.Fees, 2)
+	fees.Max, fees.Tip = min(fees.Max, maxFee), min(fees.Tip, maxFee)
+	if !raised(last.Fees, eth.Fees{}, 10).Within(fees) {
+		return w.broadcast(ctx, last) // too close to maxFee for the node to replace it
+	}
+	return w.submit(ctx, store.SentTx{Nonce: last.Nonce, Gas: 21_000, Fees: fees, Cancel: true}, quote.Block)
 }
 
 // raised adds one part in d to both fees, rounded up and at least 1 wei, and
@@ -293,7 +301,7 @@ func (w *Wallet) settle(ctx context.Context) (*Outcome, error) {
 		if rc == nil {
 			continue
 		}
-		out := &Outcome{Hash: tx.Hash, Status: Included}
+		out := &Outcome{Hash: tx.Hash, Status: Included, Lost: lostIn(tx, rc)}
 		if tx.Cancel {
 			out.Status = Cancelled
 		} else if rc.Status != 1 {
@@ -306,6 +314,33 @@ func (w *Wallet) settle(ctx context.Context) (*Outcome, error) {
 		return out, nil
 	}
 	return nil, fmt.Errorf("nonce %d: %w", w.last().Nonce, ErrForeign)
+}
+
+// lostIn returns what a mined transaction cost beyond what the EntryPoint paid
+// for it. A reverted bundle or a cancellation brings in nothing.
+func lostIn(tx store.SentTx, rc *eth.Receipt) uint64 {
+	lost := hexInt(rc.GasPrice)
+	lost.Mul(lost, new(big.Int).SetUint64(uint64(rc.GasUsed)))
+	if r, err := aa.Analyze(EntryPoint, new(big.Int), eth.Hex(tx.Input), rc, nil); err == nil {
+		for _, o := range r.Ops {
+			if o.GasCost != nil {
+				lost.Sub(lost, o.GasCost)
+			}
+		}
+	}
+	if lost.Sign() < 0 {
+		return 0
+	}
+	return lost.Uint64()
+}
+
+// hexInt reads a hex quantity of any size, or zero from anything else.
+func hexInt(s string) *big.Int {
+	n, ok := new(big.Int).SetString(strings.TrimPrefix(s, "0x"), 16)
+	if !ok {
+		return new(big.Int)
+	}
+	return n
 }
 
 func (w *Wallet) revertReason(ctx context.Context, hash string) (string, error) {

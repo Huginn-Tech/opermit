@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -21,10 +22,10 @@ var _ poolStorage = (*store.DB)(nil)
 // what a test puts in.
 type memoryPool struct {
 	ops    []store.PoolOp
-	blamed []string
 	fail   error // answer to every change of state
+	lost   uint64
+	blamed []string // once for every bundle
 
-	lost    uint64
 	known   uint64
 	asked   string // what KnownGas was asked for
 	indexed []store.Op
@@ -56,14 +57,14 @@ func (p *memoryPool) PoolOp(_ context.Context, hash string) (*store.PoolOp, erro
 
 func (p *memoryPool) AddPoolOp(ctx context.Context, op store.PoolOp, replaces string) error {
 	if replaces != "" {
-		p.MovePoolOp(ctx, replaces, store.Pending, store.Dropped, "replaced by "+op.Hash, "")
+		p.MovePoolOp(ctx, replaces, store.Pending, store.Dropped, "replaced by "+op.Hash)
 	}
 	p.ops = slices.DeleteFunc(p.ops, func(o store.PoolOp) bool { return o.Hash == op.Hash })
 	p.ops = append(p.ops, op)
 	return nil
 }
 
-func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason, blamed string) (bool, error) {
+func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason string) (bool, error) {
 	if p.fail != nil {
 		return false, p.fail
 	}
@@ -72,24 +73,36 @@ func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason, blame
 		return false, nil
 	}
 	o.State, o.Reason = to, reason
-	if blamed != "" {
-		p.blamed = append(p.blamed, blamed)
+	if to == store.Failed || to == store.Dropped {
+		o.UserOp = json.RawMessage("null")
 	}
 	return true, nil
 }
 
-func (p *memoryPool) Banned(_ context.Context, addresses []string) (string, error) {
-	for _, a := range addresses {
-		if slices.Contains(p.blamed, a) {
+func (p *memoryPool) PrunePool(context.Context) error { return nil }
+
+func (p *memoryPool) AddLoss(_ context.Context, _ string, wei uint64, blamed string) error {
+	p.lost += wei
+	if blamed != "" {
+		p.blamed = append(p.blamed, blamed)
+	}
+	return nil
+}
+
+func (p *memoryPool) Lost(context.Context) (uint64, error) { return p.lost, nil }
+
+func (p *memoryPool) Banned(_ context.Context, sender, factory, paymaster string) (string, error) {
+	times := map[string]int{}
+	for _, a := range p.blamed {
+		times[a]++
+	}
+	for _, a := range []string{sender, factory, paymaster} {
+		if times[a] >= 3 || a == sender && times[a] > 0 {
 			return a, nil
 		}
 	}
 	return "", nil
 }
-
-func (p *memoryPool) PrunePool(context.Context) error { return nil }
-
-func (p *memoryPool) GasLost(context.Context, string) (uint64, error) { return p.lost, nil }
 
 func (p *memoryPool) KnownGas(_ context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error) {
 	p.asked = fmt.Sprintln(entryPoint, sender, factory, signatureBytes)
@@ -199,10 +212,11 @@ func TestAdd(t *testing.T) {
 	db.checkState(t, hash, store.Pending, "")
 }
 
+func withPaymaster(op *aa.Op, address string) {
+	op.PaymasterAndData = append(eth.Bytes(address), make([]byte, 32)...)
+}
+
 func TestAddRefused(t *testing.T) {
-	withPaymaster := func(op *aa.Op, address string) {
-		op.PaymasterAndData = append(eth.Bytes(address), make([]byte, 32)...)
-	}
 	cases := []struct {
 		name      string
 		code      int
@@ -252,7 +266,7 @@ func TestAddRefused(t *testing.T) {
 				db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), State: store.Pending})
 			}
 		}},
-		{"losses", -32603, 0, func(_ *aa.Op, _ *walletNode, db *memoryPool) { db.lost = maxGasLost }},
+		{"losses", -32603, 0, func(_ *aa.Op, _ *walletNode, db *memoryPool) { db.lost = maxLost }},
 		{"banned sender", -32504, 0, func(op *aa.Op, _ *walletNode, db *memoryPool) { db.blamed = []string{op.Sender} }},
 		{"bad signature", -32507, 1, func(_ *aa.Op, n *walletNode, _ *memoryPool) {
 			_, _, n.trace = recorded(n.t, "bad-signature")

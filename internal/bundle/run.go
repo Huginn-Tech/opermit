@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"slices"
@@ -24,6 +25,8 @@ const (
 	// sendBefore is how long, in seconds, an operation must stay valid to be
 	// sent: long enough for the next two blocks.
 	sendBefore = 30
+
+	maxDryRuns = 10 // in one round
 )
 
 // Run answers requests on addr and sends operations until ctx is cancelled.
@@ -92,7 +95,13 @@ func (b *Bundler) round(ctx context.Context) error {
 		b.outcome = nil
 	}
 
-	if err := b.checkLosses(ctx); err != nil {
+	var balance string
+	if err := b.node.Call(ctx, &balance, "eth_getBalance", b.wallet.Address, "latest"); err != nil {
+		return err
+	}
+	// The floor is the most one bundle can cost, about 0.034 QMS.
+	b.broke.Store(hexInt(balance).Cmp(big.NewInt(maxTransactionGas*maxFee)) < 0)
+	if err := b.checkFunds(ctx); err != nil {
 		return err
 	}
 	live, err := b.db.LivePool(ctx)
@@ -105,33 +114,52 @@ func (b *Bundler) round(ctx context.Context) error {
 	}
 	// The oldest comes first among those with the same tip.
 	slices.SortStableFunc(live, func(x, y store.PoolOp) int { return cmp.Compare(y.Tip, x.Tip) })
+	runs := 0
 	for _, o := range live {
-		if sent, err := b.try(ctx, o, quote); err != nil || sent {
+		due, err := b.due(ctx, o, quote)
+		if err != nil {
+			return err
+		}
+		if !due {
+			continue
+		}
+		sent, err := b.send(ctx, o, quote)
+		var e *eth.Error
+		if errors.As(err, &e) {
+			// The node answered, so the next operation may do better.
+			slog.Warn("operation set aside", "op", o.Hash, "err", err)
+			err = nil
+		}
+		if runs++; sent || err != nil || runs == maxDryRuns {
 			return err
 		}
 	}
 	return nil
 }
 
-// recheck cancels the outstanding bundle once it would revert.
+// recheck cancels the outstanding bundle once it would revert or be underpaid.
 func (b *Bundler) recheck(ctx context.Context) error {
 	last := b.wallet.last()
 	if last.Cancel {
 		return nil
 	}
-	reason, err := b.dryRun(ctx, eth.Hex(last.Input), last.Gas, last.Fees)
+	quote, err := b.node.Quote(ctx)
+	if err != nil {
+		return err
+	}
+	reason, err := b.dryRun(ctx, eth.Hex(last.Input), last.Gas, last.Fees, quote.Base)
 	if err != nil || reason == "" {
 		return err
 	}
 	// It may also have been mined a moment ago. Then the cancellation comes
 	// too late and changes nothing.
-	slog.Warn("cancelling a bundle that would revert", "tx", last.Hash, "reason", reason)
+	slog.Warn("cancelling a bundle", "tx", last.Hash, "reason", reason)
 	return b.wallet.Cancel(ctx)
 }
 
-// record notes what became of the wallet's last bundle. A wallet can return
-// an outcome again after a restart: by then the operation is no longer marked
-// as sent, and nothing changes.
+// record notes what became of the wallet's last bundle and what it lost. A
+// wallet can return an outcome again after a restart: by then the loss is known
+// and the operation no longer marked as sent, and nothing changes.
 func (b *Bundler) record(ctx context.Context, out *Outcome) error {
 	bundle, err := aa.DecodeHandleOps(eth.Hex(b.wallet.Input()))
 	if err != nil {
@@ -156,27 +184,37 @@ func (b *Bundler) record(ctx context.Context, out *Outcome) error {
 			to, reason, blamed = store.Failed, out.Reason, blame(op, out.Reason)
 		}
 	}
-	changed, err := b.db.MovePoolOp(ctx, hash, store.Sent, to, reason, blamed)
+	if out.Lost > 0 || blamed != "" {
+		if err := b.db.AddLoss(ctx, out.Hash, out.Lost, blamed); err != nil {
+			return err
+		}
+	}
+	changed, err := b.db.MovePoolOp(ctx, hash, store.Sent, to, reason)
 	if err != nil || !changed {
 		return err
 	}
 	if out.Status == Reverted {
-		slog.Error("bundle reverted", "tx", out.Hash, "op", hash, "reason", out.Reason, "blamed", blamed)
+		slog.Error("bundle reverted", "tx", out.Hash, "op", hash, "reason", out.Reason, "blamed", blamed, "lost", out.Lost)
 	} else {
-		slog.Info("bundle settled", "tx", out.Hash, "op", hash, "status", out.Status)
+		slog.Info("bundle settled", "tx", out.Hash, "op", hash, "status", out.Status, "lost", out.Lost)
 	}
 	return nil
 }
 
-// blame returns the address at fault for a reverted bundle, or "" when the
-// operation is not to blame, as for AA95: the transaction had too little gas.
+// blame returns the address at fault for a reverted bundle, or "" when somebody
+// else can cause the failure: by creating the account first (AA10), delaying
+// the bundle past a time limit (AA22, AA32) or using up the paymaster's deposit
+// (AA31). AA95 is ours: the transaction had too little gas.
 func blame(op aa.Op, reason string) string {
+	switch reason[:min(4, len(reason))] {
+	case "AA10", "AA22", "AA31", "AA32":
+		return ""
+	}
 	switch {
-	case strings.HasPrefix(reason, "AA10"), strings.HasPrefix(reason, "AA2"):
-		// AA10: the account was created by other means, not the factory's doing.
-		return op.Sender
 	case strings.HasPrefix(reason, "AA1"):
 		return op.Factory()
+	case strings.HasPrefix(reason, "AA2"):
+		return op.Sender
 	case strings.HasPrefix(reason, "AA3"):
 		return op.Paymaster()
 	}
@@ -217,12 +255,13 @@ func (b *Bundler) includedElsewhere(ctx context.Context, hash, reason string) (b
 	}), err
 }
 
-// try sends an operation if it is still good, and reports whether it did.
-func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bool, error) {
+// due reports whether an operation can be sent now. It drops one that never
+// can again.
+func (b *Bundler) due(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bool, error) {
 	if o.State == store.Sent {
 		// The wallet has nothing outstanding, so the process stopped before
 		// this one was signed.
-		if _, err := b.db.MovePoolOp(ctx, o.Hash, store.Sent, store.Pending, "", ""); err != nil {
+		if _, err := b.db.MovePoolOp(ctx, o.Hash, store.Sent, store.Pending, ""); err != nil {
 			return false, err
 		}
 	}
@@ -233,7 +272,7 @@ func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 	if o.ValidUntil != 0 && o.ValidUntil < uint64(now.Unix())+sendBefore {
 		return false, b.drop(ctx, o.Hash, "expires too soon")
 	}
-	if !quote.Within(o.Fees) {
+	if !quote.Within(o.Fees) || quote.Max > maxFee {
 		return false, nil // the price may come down again
 	}
 	banned, err := b.banned(ctx, o)
@@ -243,9 +282,14 @@ func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 	if banned != "" {
 		return false, b.drop(ctx, o.Hash, banned+" is banned")
 	}
+	return true, nil
+}
 
+// send runs an operation's bundle and sends it if that succeeds. It reports
+// whether it did.
+func (b *Bundler) send(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bool, error) {
 	full, err := b.db.PoolOp(ctx, o.Hash)
-	if err != nil || full == nil {
+	if err != nil || full == nil || full.State != store.Pending { // it may just have been replaced
 		return false, err
 	}
 	op, err := aa.ParseOp(full.UserOp)
@@ -257,19 +301,11 @@ func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 	if err != nil {
 		return false, err
 	}
-	reason, err := b.dryRun(ctx, input, gas, quote.Fees)
+	reason, err := b.dryRun(ctx, input, gas, quote.Fees, quote.Base)
 	if err != nil {
 		return false, err
 	}
-	if reason != "" {
-		elsewhere, err := b.includedElsewhere(ctx, o.Hash, reason)
-		if err != nil {
-			return false, err
-		}
-		if elsewhere {
-			_, err = b.db.MovePoolOp(ctx, o.Hash, store.Pending, store.Included, "", "")
-			return false, err
-		}
+	if reason != "" { // AA25 too, if another bundle included it: the index will show that
 		return false, b.drop(ctx, o.Hash, reason)
 	}
 
@@ -277,14 +313,19 @@ func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 	// transaction, the next run tries the operation again; if it stops after,
 	// the wallet still knows about it.
 	b.mu.Lock()
-	marked, err := b.db.MovePoolOp(ctx, o.Hash, store.Pending, store.Sent, "", "")
+	marked, err := b.db.MovePoolOp(ctx, o.Hash, store.Pending, store.Sent, "")
 	b.mu.Unlock()
 	if err != nil || !marked { // not marked if it was replaced meanwhile
 		return false, err
 	}
 	tx, err := b.wallet.Send(ctx, input, gas, o.Fees)
 	if err != nil {
-		_, undo := b.db.MovePoolOp(ctx, o.Hash, store.Sent, store.Pending, "", "")
+		to, reason := store.Pending, ""
+		var e *eth.Error
+		if errors.As(err, &e) && e.Method == "eth_sendRawTransaction" {
+			to, reason = store.Dropped, "the node refused its transaction: "+e.Message
+		}
+		_, undo := b.db.MovePoolOp(ctx, o.Hash, store.Sent, to, reason)
 		return false, errors.Join(err, undo)
 	}
 	slog.Info("operation sent", "op", o.Hash, "tx", tx)
@@ -293,13 +334,14 @@ func (b *Bundler) try(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 
 func (b *Bundler) drop(ctx context.Context, hash, reason string) error {
 	slog.Info("operation dropped", "op", hash, "reason", reason)
-	_, err := b.db.MovePoolOp(ctx, hash, store.Pending, store.Dropped, reason, "")
+	_, err := b.db.MovePoolOp(ctx, hash, store.Pending, store.Dropped, reason)
 	return err
 }
 
 // dryRun runs a bundle on the latest state exactly as its transaction would
-// run. It returns why the bundle reverts, or "" when it succeeds.
-func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, fees eth.Fees) (string, error) {
+// run. It returns why the bundle should not be sent, or "" when it succeeds and
+// pays for itself.
+func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, fees eth.Fees, base uint64) (string, error) {
 	var call eth.Call
 	err := b.node.Call(ctx, &call, "debug_traceCall", map[string]string{
 		"from":                 b.wallet.Address,
@@ -309,8 +351,26 @@ func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, fees eth
 		"maxFeePerGas":         hexGas(fees.Max),
 		"maxPriorityFeePerGas": hexGas(fees.Tip),
 	}, "latest", eth.Tracer)
-	if err != nil || call.Error == "" {
+	if err != nil {
 		return "", err
 	}
-	return whyReverted(&call), nil
+	if call.Error != "" {
+		return whyReverted(&call), nil
+	}
+	if call.Truncated { // the payment is among the calls left out
+		return tooManyCalls.Message, nil
+	}
+	// The EntryPoint's last call pays the wallet.
+	paid := new(big.Int)
+	if n := len(call.Calls); n > 0 && call.Calls[n-1].To == b.wallet.Address {
+		paid = hexInt(call.Calls[n-1].Value)
+	}
+	price := min(base+fees.Tip, fees.Max)
+	// An operation with the least preVerificationGas accepted can fall some 150
+	// gas short.
+	paid.Add(paid, new(big.Int).SetUint64(1_000*price))
+	if paid.Cmp(new(big.Int).SetUint64(uint64(call.GasUsed)*price)) < 0 {
+		return "the operation pays less than its bundle costs", nil
+	}
+	return "", nil
 }

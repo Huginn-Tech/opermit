@@ -1,12 +1,14 @@
 package bundle
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -19,16 +21,21 @@ import (
 var _ storage = (*store.DB)(nil)
 
 // memoryDB does in memory what store.DB does in PostgreSQL.
-type memoryDB struct{ txs []store.SentTx }
+type memoryDB struct {
+	txs  []store.SentTx
+	fail error // answer to a save, which is done all the same
+}
 
 func (db *memoryDB) Sent(context.Context, string) ([]store.SentTx, error) {
 	return slices.Clone(db.txs), nil
 }
 
 func (db *memoryDB) SaveSent(_ context.Context, _ string, tx store.SentTx) error {
-	db.txs = slices.DeleteFunc(db.txs, func(old store.SentTx) bool { return old.Nonce != tx.Nonce })
+	db.txs = slices.DeleteFunc(db.txs, func(old store.SentTx) bool {
+		return old.Nonce != tx.Nonce || old.Input != nil && tx.Input != nil && !bytes.Equal(old.Input, tx.Input)
+	})
 	db.txs = append(db.txs, tx)
-	return nil
+	return db.fail
 }
 
 func (db *memoryDB) DropSent(_ context.Context, hash string) error {
@@ -47,12 +54,17 @@ type walletNode struct {
 	refuse   string            // answer to a broadcast, if not empty
 	code     int               // of that answer
 	receipts map[string]string // status by hash
+	charged  string            // more members of every receipt
 	output   string            // of a traced transaction
 	got      []string          // every transaction broadcast
+	tip      uint64            // the node's suggestion
+	balance  string            // of the wallet
 
 	trace       json.RawMessage     // of any operation that is simulated
 	simulations int                 // how many were
 	invalid     map[string]string   // why bundles with an operation of this sender revert
+	failing     map[string]bool     // senders whose bundles the node cannot run
+	paid        uint64              // to the wallet by a bundle that uses 100,000 gas
 	dryRuns     []map[string]string // calls that ran a bundle
 }
 
@@ -62,7 +74,10 @@ var walletKey = secp256k1.PrivKeyFromBytes([]byte{1}) // the private key 1, know
 
 func newWallet(t *testing.T) (*Wallet, *walletNode) {
 	t.Helper()
-	n := &walletNode{t: t, block: 100, latest: testNonce, pending: testNonce, code: -32000, receipts: map[string]string{}}
+	n := &walletNode{
+		t: t, block: 100, latest: testNonce, pending: testNonce, code: -32000, receipts: map[string]string{},
+		tip: firstFees.Tip, balance: "0x6124fee993bc0000", paid: 1e18,
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var batch []request
 		if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
@@ -110,16 +125,23 @@ func (n *walletNode) answer(r request) string {
 			return `"result":` + string(n.trace)
 		}
 		n.dryRuns = append(n.dryRuns, call)
+		for sender := range n.failing {
+			if strings.Contains(call["input"], sender[2:]) {
+				return `"error":{"code":-32000,"message":"execution timeout"}`
+			}
+		}
 		for sender, reason := range n.invalid {
 			if strings.Contains(call["input"], sender[2:]) {
 				return fmt.Sprintf(`"result":{"output":%q,"error":"execution reverted"}`, failedOp(reason))
 			}
 		}
-		return `"result":{"output":"0x"}`
+		return fmt.Sprintf(`"result":{"output":"0x","gasUsed":"0x186a0","calls":[{"to":%q,"value":"0x%x"}]}`, call["from"], n.paid)
+	case "eth_getBalance":
+		return fmt.Sprintf(`"result":%q`, n.balance)
 	case "eth_getBlockByNumber":
 		return fmt.Sprintf(`"result":{"number":"0x%x","baseFeePerGas":"0x7"}`, n.block)
 	case "eth_maxPriorityFeePerGas":
-		return `"result":"0x5f5e106"`
+		return fmt.Sprintf(`"result":"0x%x"`, n.tip)
 	case "eth_getTransactionCount":
 		if param(1) == "pending" {
 			return fmt.Sprintf(`"result":"0x%x"`, n.pending)
@@ -137,7 +159,7 @@ func (n *walletNode) answer(r request) string {
 		return `"result":"0x00"`
 	case "eth_getTransactionReceipt":
 		if status := n.receipts[param(0)]; status != "" {
-			return fmt.Sprintf(`"result":{"status":%q}`, status)
+			return fmt.Sprintf(`"result":{"status":%q%s}`, status, n.charged)
 		}
 		return `"result":null`
 	case "debug_traceTransaction":
@@ -360,8 +382,97 @@ func TestWalletCeilingReached(t *testing.T) {
 		n.block += 2
 		checkOutcome(t, w, nil)
 	}
-	if tx := n.broadcasts(43); !tx.Cancel || tx.Max <= 2*firstFees.Max || tx.Max > 10*firstFees.Max {
+	if tx := n.broadcasts(43); !tx.Cancel || tx.Max <= 2*firstFees.Max || tx.Max > maxFee {
 		t.Errorf("cancellation raised to %+v", tx.Fees)
+	}
+}
+
+func TestWalletMaxFee(t *testing.T) {
+	w, n := newWallet(t)
+	most, unlimited := eth.Fees{Max: maxFee, Tip: maxFee}, eth.Fees{Max: 1e12, Tip: 1e12}
+	n.tip = maxFee // and the base fee on top
+	if _, err := w.Send(context.Background(), "0x", 1, unlimited); !errors.Is(err, ErrFees) || len(n.got) != 0 {
+		t.Errorf("got %v after %d broadcasts", err, len(n.got))
+	}
+
+	n.tip = 1_500_000_000
+	sendBundle(t, w, unlimited)
+	if tx := n.broadcasts(1); tx.Ceiling != most {
+		t.Errorf("ceiling %+v", tx.Ceiling)
+	}
+	if err := w.Cancel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if tx := n.broadcasts(2); !tx.Cancel || tx.Fees != most {
+		t.Errorf("cancelled with %+v", tx.Fees)
+	}
+
+	// No replacement can pay a tenth more, so the bundle stays.
+	w, n = newWallet(t)
+	n.tip = 1_900_000_000
+	sendBundle(t, w, unlimited)
+	if err := w.Cancel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if tx := n.broadcasts(2); tx.Cancel || len(n.db.txs) != 1 {
+		t.Errorf("%d stored, the last %+v", len(n.db.txs), tx.Fees)
+	}
+}
+
+// A mined bundle that used 1,206,358 gas and was paid 121018108471267 wei.
+func TestWalletLost(t *testing.T) {
+	raw, err := os.ReadFile("../aa/testdata/89522.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fx struct {
+		Input   string
+		Receipt struct{ Logs json.RawMessage }
+	}
+	if err := json.Unmarshal(raw, &fx); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, status string
+		cancel       bool
+		price        uint64
+		lost         uint64
+	}{
+		{"paid for itself", "0x1", false, 100_000_007, 0},
+		{"underpaid", "0x1", false, 200_000_007, 120_253_499_973_239},
+		{"reverted", "0x0", false, 100_000_007, 120_635_808_444_506},
+		{"cancelled", "0x1", true, 100_000_007, 120_635_808_444_506},
+	}
+	for _, c := range cases {
+		w, n := newWallet(t)
+		n.charged = fmt.Sprintf(`,"gasUsed":"0x126856","effectiveGasPrice":"0x%x","logs":%s`, c.price, fx.Receipt.Logs)
+		if _, err := w.Send(context.Background(), fx.Input, 2_000_000, testCeiling); err != nil {
+			t.Fatal(err)
+		}
+		if c.cancel {
+			if err := w.Cancel(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n.mine(w.last().Hash, c.status)
+		out, err := w.Check(context.Background())
+		if err != nil || out == nil || out.Lost != c.lost {
+			t.Errorf("%s: got %+v, %v", c.name, out, err)
+		}
+	}
+}
+
+// The database stored a transaction and reported an error all the same.
+func TestWalletSaveFails(t *testing.T) {
+	w, n := newWallet(t)
+	n.db.fail = errors.New("timeout")
+	if _, err := w.Send(context.Background(), "0x01", 1, testCeiling); !errors.Is(err, n.db.fail) || len(n.db.txs) != 1 {
+		t.Fatalf("got %v with %d stored", err, len(n.db.txs))
+	}
+	n.db.fail = nil
+	sendBundle(t, w, testCeiling)
+	if w = n.open(); eth.Hex(w.Input()) != "0x765e827f" || len(n.db.txs) != 1 {
+		t.Errorf("%d stored, the first with input %x", len(n.db.txs), w.Input())
 	}
 }
 

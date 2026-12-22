@@ -102,8 +102,63 @@ func TestRoundPassesOver(t *testing.T) {
 	}
 }
 
+func TestRoundPriceTooHigh(t *testing.T) {
+	b, n, db := newBundler(t)
+	hash := add(t, b, testOp(t, alice, 0, 5e9))
+	n.tip = maxFee
+	round(t, b)
+	db.checkState(t, hash, store.Pending, "")
+	if len(n.got) != 0 || len(n.dryRuns) != 0 {
+		t.Errorf("%d broadcasts, %d dry runs", len(n.got), len(n.dryRuns))
+	}
+	n.tip = maxFee / 2
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+}
+
+func TestRoundUnderpaid(t *testing.T) {
+	// 1,000 gas less than the 100,000 used, at the tip and a base fee of 7 wei.
+	const least = 99_000 * 100_000_013
+	b, n, db := newBundler(t)
+	n.paid = least - 1
+	hash := add(t, b, testOp(t, alice, 0, 2e8))
+	round(t, b)
+	db.checkState(t, hash, store.Dropped, "the operation pays less than its bundle costs")
+	if len(n.got) != 0 || len(db.blamed) != 0 {
+		t.Errorf("%d broadcasts, blamed %v", len(n.got), db.blamed)
+	}
+	n.paid = least
+	add(t, b, testOp(t, alice, 0, 2e8))
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+}
+
+// An operation the node cannot run does not hold up the others.
+func TestRoundSetsAside(t *testing.T) {
+	b, n, db := newBundler(t)
+	bad := add(t, b, testOp(t, alice, 0, 3e8))
+	good := add(t, b, testOp(t, bob, 0, 2e8))
+	n.failing = map[string]bool{alice: true}
+	round(t, b)
+	db.checkState(t, bad, store.Pending, "")
+	db.checkState(t, good, store.Sent, "")
+
+	b, n, _ = newBundler(t)
+	n.failing = map[string]bool{alice: true, bob: true, carol: true}
+	for i := range int64(maxPerSender) {
+		for _, sender := range []string{alice, bob, carol} {
+			add(t, b, testOp(t, sender, i, 2e8))
+		}
+	}
+	round(t, b)
+	if len(n.dryRuns) != maxDryRuns {
+		t.Errorf("%d dry runs", len(n.dryRuns))
+	}
+}
+
 func TestRoundReverted(t *testing.T) {
 	b, n, db := newBundler(t)
+	n.charged = `,"gasUsed":"0x186a0","effectiveGasPrice":"0x5f5e10d"`
 	hash := add(t, b, testOp(t, alice, 0, 3e8))
 	other := add(t, b, testOp(t, alice, 1, 2e8))
 	round(t, b)
@@ -111,10 +166,30 @@ func TestRoundReverted(t *testing.T) {
 	settled(t, b, n, "0x0")
 	db.checkState(t, hash, store.Failed, "AA23 reverted")
 	db.checkState(t, other, store.Dropped, alice+" is banned")
-	if !slices.Equal(db.blamed, []string{alice}) {
-		t.Errorf("blamed %v", db.blamed)
+	if !slices.Equal(db.blamed, []string{alice}) || db.lost != 100_000*100_000_013 {
+		t.Errorf("blamed %v, lost %d", db.blamed, db.lost)
 	}
 	refused(t, b, testOp(t, alice, 2, 3e8), -32504)
+}
+
+func TestRoundBansPaymaster(t *testing.T) {
+	const paymaster = "0xda5e000000000000000000000000000000000004"
+	b, n, _ := newBundler(t)
+	n.output = failedOp("AA33 reverted")
+	sponsored := func(nonce int64) aa.Op {
+		op := testOp(t, alice, nonce, 2e8)
+		withPaymaster(&op, paymaster)
+		return op
+	}
+	for nonce := range int64(3) {
+		add(t, b, sponsored(nonce))
+		round(t, b)
+		settled(t, b, n, "0x0")
+	}
+	if r := refused(t, b, sponsored(3), -32504); r.Data["paymaster"] != paymaster {
+		t.Errorf("data %v", r.Data)
+	}
+	add(t, b, testOp(t, alice, 3, 2e8)) // the sender was not to blame
 }
 
 func TestBlame(t *testing.T) {
@@ -122,8 +197,11 @@ func TestBlame(t *testing.T) {
 	op.InitCode, op.PaymasterAndData = eth.Bytes(bob), append(eth.Bytes(carol), make([]byte, 32)...)
 	for reason, want := range map[string]string{
 		"AA13 initCode failed or OOG":     bob,
-		"AA10 sender already constructed": alice,
+		"AA10 sender already constructed": "",
+		"AA22 expired or not due":         "",
 		"AA25 invalid account nonce":      alice,
+		"AA31 paymaster deposit too low":  "",
+		"AA32 paymaster expired":          "",
 		"AA33 reverted: deposit":          carol,
 		"AA95 out of gas":                 "",
 		"AA91 failed send to beneficiary": "",
@@ -144,21 +222,12 @@ func indexed(hash string) []store.Op {
 func TestRoundIncludedElsewhere(t *testing.T) {
 	const reason = "AA25 invalid account nonce"
 
-	// Before it was sent.
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
-	n.invalid[alice] = reason
-	db.indexed = indexed(hash)
-	round(t, b)
-	db.checkState(t, hash, store.Included, "")
-
-	// While it was on its way.
-	b, n, db = newBundler(t)
-	hash = add(t, b, testOp(t, alice, 0, 2e8))
 	round(t, b)
 	n.output = failedOp(reason)
 	db.indexed = indexed(hash)
-	settled(t, b, n, "0x0")
+	settled(t, b, n, "0x0") // while it was on its way
 	db.checkState(t, hash, store.Included, "")
 	if len(db.blamed) != 0 {
 		t.Errorf("blamed %v", db.blamed)
@@ -239,20 +308,35 @@ func TestRoundKeepsOutcome(t *testing.T) {
 func TestRoundSendRefused(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
-	n.refuse = "insufficient funds for gas * price + value: have 0 want 1"
+	n.refuse = "tx fee exceeds the configured cap"
+	round(t, b)
+	db.checkState(t, hash, store.Dropped, "the node refused its transaction: "+n.refuse)
+
+	n.refuse = ""
+	hash = add(t, b, testOp(t, bob, 0, 2e8))
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+}
+
+func TestRoundEmptyWallet(t *testing.T) {
+	b, n, db := newBundler(t)
+	hash := add(t, b, testOp(t, alice, 0, 2e8))
+	n.balance = "0x773593ffffffff" // one wei short of 2^24 gas at 2 gwei
 	if err := b.round(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	db.checkState(t, hash, store.Pending, "")
-	n.refuse = ""
+	refused(t, b, testOp(t, bob, 0, 2e8), -32603)
+	n.balance = "0x77359400000000"
 	round(t, b)
 	db.checkState(t, hash, store.Sent, "")
+	add(t, b, testOp(t, bob, 0, 2e8))
 }
 
 func TestRoundStopsAfterLosses(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
-	db.lost = maxGasLost
+	db.lost = maxLost
 	if err := b.round(context.Background()); err == nil {
 		t.Error("no error")
 	}
