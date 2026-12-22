@@ -46,8 +46,9 @@ type bundler struct {
 	slots  chan struct{} // one for each call running
 
 	mu     sync.Mutex
-	minute time.Time            // when the present minute began
-	spent  map[netip.Prefix]int // in it, by client
+	minute time.Time             // when the present minute began
+	spent  map[netip.Prefix]int  // in it, by client
+	active map[netip.Prefix]bool // clients with a call running or waiting
 }
 
 func newBundler(url string) *bundler {
@@ -56,6 +57,7 @@ func newBundler(url string) *bundler {
 		client: &http.Client{},
 		places: make(chan struct{}, maxRunning+maxWaiting),
 		slots:  make(chan struct{}, maxRunning),
+		active: map[netip.Prefix]bool{},
 	}
 }
 
@@ -112,9 +114,10 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	if q.Method == "eth_estimateUserOperationGas" {
 		cost = estimateCost
 	}
-	if !b.spend(c.addr, cost) {
+	if !b.enter(c.addr, cost) {
 		return nil, rpcError{Code: aa.Throttled, Message: "too many requests, try again in a minute"}
 	}
+	defer b.leave(c.addr)
 	select {
 	case b.slots <- struct{}{}:
 		defer func() { <-b.slots }()
@@ -156,18 +159,26 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	return reply.Result, nil
 }
 
-// spend takes cost from what a client may spend this minute. It reports false
-// when there is too little left.
-func (b *bundler) spend(client netip.Prefix, cost int) bool {
+// enter takes cost from what a client may spend this minute. It reports false
+// when there is too little left, and while the client's last call is not done:
+// one client could hold every place otherwise.
+func (b *bundler) enter(client netip.Prefix, cost int) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if now := time.Now(); now.Sub(b.minute) >= time.Minute {
 		b.minute, b.spent = now, map[netip.Prefix]int{}
 	}
 	spent, known := b.spent[client]
-	if spent+cost > clientBudget || !known && len(b.spent) >= maxClients {
+	if b.active[client] || spent+cost > clientBudget || !known && len(b.spent) >= maxClients {
 		return false
 	}
 	b.spent[client] = spent + cost
+	b.active[client] = true
 	return true
+}
+
+func (b *bundler) leave(client netip.Prefix) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.active, client)
 }

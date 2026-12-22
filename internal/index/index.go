@@ -17,7 +17,10 @@ import (
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
-const batch = 100 // blocks per request while catching up
+const (
+	batch      = 100     // blocks per request while catching up
+	maxReceipt = 1 << 20 // bytes of a receipt that is stored
+)
 
 type indexer struct {
 	rpc   *eth.Client
@@ -217,6 +220,11 @@ func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.
 		} else if o.Hash == "" && ix.standard[tx.To] {
 			o.Hash, o.Standard = o.Op.Hash(result.Version, tx.To, ix.chain), true
 		}
+	}
+	if len(receipt) > maxReceipt {
+		// Any request for one of its operations would return it. JSON null
+		// tells the RPC that it was left out.
+		receipt = json.RawMessage("null")
 	}
 	price, _ := new(big.Int).SetString(strings.TrimPrefix(rc.GasPrice, "0x"), 16)
 	if price == nil {

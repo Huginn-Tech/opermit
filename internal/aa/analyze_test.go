@@ -135,6 +135,48 @@ func TestLongReason(t *testing.T) {
 	}
 }
 
+func TestText(t *testing.T) {
+	for in, want := range map[string]string{
+		"Faucet: nothing to claim":      "Faucet: nothing to claim",
+		"Grüße, 你好":                     "Grüße, 你好",
+		"a\x00b\x1b[31m\r\nc\td\u00a0e": "ab[31m  c d e",
+		"pay \u202eevil\u2066 now":      "pay evil now",
+		"\ufeffzero\u200bwidth\u200d":   "zerowidth",
+		"blank\u3164\ufe0f":             "blank",
+		"\xffbad":                       "?bad",
+	} {
+		if got := text([]byte(in)); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Calls beyond the longest list are summed in one entry, so that nothing is
+// missing from the totals.
+func TestCallStats(t *testing.T) {
+	var c eth.Call
+	for i := range maxCallStats + 3 {
+		call := eth.Call{To: precompile(0x1000 + i), Input: "0x01020304", GasUsed: 5}
+		c.Calls = append(c.Calls, call, call)
+		if i == maxCallStats-1 {
+			if n := len(callStats(&c)); n != maxCallStats {
+				t.Errorf("%d entries for as many calls as fit", n)
+			}
+		}
+	}
+	c.Calls = append(c.Calls, c.Calls[0]) // one that is listed, after the list is full
+	stats := callStats(&c)
+	if len(stats) != maxCallStats+1 {
+		t.Fatalf("%d entries", len(stats))
+	}
+	if first := stats[0]; first.To != precompile(0x1000) || first.Count != 3 || first.Gas != 15 {
+		t.Errorf("first entry %+v", first)
+	}
+	if last := stats[maxCallStats]; last != (CallStat{Name: "Other calls", Count: 6, Gas: 30}) {
+		t.Errorf("last entry %+v", last)
+	}
+}
+
 // Operations that share bytes are refused.
 func TestOverlappingOps(t *testing.T) {
 	in := eth.Bytes(load(t, "154974").Input[10:])

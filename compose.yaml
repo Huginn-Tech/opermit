@@ -1,6 +1,10 @@
+x-logging: &logging
+  driver: local # rotates: anybody can cause log lines
+
 services:
   db:
     image: postgres:17
+    logging: *logging
     environment:
       POSTGRES_USER: cupel
       POSTGRES_PASSWORD: ${DB_PASSWORD:-cupel}
@@ -15,6 +19,7 @@ services:
   indexer:
     build: .
     command: index
+    logging: *logging
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
       DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel
@@ -26,6 +31,7 @@ services:
   web:
     build: .
     command: serve
+    logging: *logging
     environment:
       DATABASE_URL: postgres://cupel_web:cupel_web@db/cupel # read only, see schema.sql
       BUNDLER_URL: ${BUNDLER_URL:-} # http://bundler:8611 with the bundler
@@ -34,14 +40,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    logging:
-      driver: local # rotates: anybody can cause log lines
     restart: unless-stopped
 
   bundler:
     profiles: [bundler] # started only with --profile bundler
     build: .
     command: bundle
+    logging: *logging
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
       DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel

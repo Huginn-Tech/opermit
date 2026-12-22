@@ -27,7 +27,7 @@ RPC_URL=http://your-node:8545 docker compose --profile bundler up -d
 
 It accepts operations for the canonical EntryPoint v0.7 only. Each is simulated on the node before it is accepted and again before it is sent. A bundle holds one operation, and the next is sent once the last has settled. An operation not sent within ten minutes is dropped. The ERC-7562 rules are not enforced, so this is a testnet service.
 
-`/rpc` runs two of these calls at a time and lets eight wait. A client can make 30 sends or 6 estimates a minute. Clients are told apart by address. Behind a reverse proxy on the same host that is the last `X-Forwarded-For` entry, so the proxy must append the address it sees.
+`/rpc` runs two of these calls at a time and lets eight wait. A client can make 30 sends or 6 estimates a minute, one at a time. Clients are told apart by address. Behind a reverse proxy on the same host that is the last `X-Forwarded-For` entry, so the proxy must append the address it sees.
 
 ## API
 

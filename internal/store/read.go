@@ -17,6 +17,7 @@ type Op struct {
 	TxHash                 string          `db:"tx_hash"`
 	Index                  int             `db:"op_index"`
 	Hash                   string          `db:"hash"`
+	Standard               bool            `db:"standard"` // Hash follows the standard formula
 	Sender                 string          `db:"sender"`
 	Nonce                  string          `db:"nonce"`
 	Paymaster              string          `db:"paymaster"`
@@ -50,7 +51,7 @@ type Op struct {
 }
 
 const selectOps = `
-select o.tx_hash, o.op_index, coalesce(o.hash, '') hash, o.sender, o.nonce::text nonce,
+select o.tx_hash, o.op_index, coalesce(o.hash, '') hash, o.standard, o.sender, o.nonce::text nonce,
        coalesce(o.paymaster, '') paymaster, coalesce(o.factory, '') factory,
        o.outcome, coalesce(o.reason, '') reason,
        coalesce(o.gas_cost, 0)::text gas_cost, coalesce(o.gas_used, 0)::bigint gas_used,
@@ -143,7 +144,8 @@ func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
 	return db.ops(ctx, noDetails, fmt.Sprintf("%s order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $%d", where, len(args)), args...)
 }
 
-// Receipt returns the node's receipt of a bundle transaction.
+// Receipt returns the node's receipt of a bundle transaction, or JSON null for
+// one that was too large to store.
 func (db *DB) Receipt(ctx context.Context, tx string) (json.RawMessage, error) {
 	var receipt json.RawMessage
 	err := db.pool.QueryRow(ctx, `select receipt from bundles where tx_hash = $1`, tx).Scan(&receipt)

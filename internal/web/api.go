@@ -241,7 +241,7 @@ const (
 	maxBody  = maxCalls*maxCall + 64<<10 // bytes, room for a full batch
 	bodyTime = 10 * time.Second          // to receive them
 	rpcTime  = 30 * time.Second          // to answer, but for a forwarded call that is running then
-	maxRead  = 2 << 20                   // bytes of operations and receipts, after which a batch gets no more
+	maxRead  = 2 << 20                   // bytes of operations and receipts in a batch
 )
 
 // rpcStorage is the part of *store.DB the RPC needs.
@@ -344,9 +344,11 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
 		return nil, rpcError{Code: -32602, Message: "expected one 32-byte user operation hash"}
 	}
+	tooMuch := rpcError{Code: -32600, Message: fmt.Sprintf("the batch returns more than %d bytes, ask for the rest in another", maxRead)}
 	if c.read > maxRead {
-		return nil, rpcError{Code: -32600, Message: fmt.Sprintf("the batch already returns more than %d bytes, ask for the rest in another", maxRead)}
+		return nil, tooMuch
 	}
+	first := c.read == 0
 	hash := strings.ToLower(params[0])
 	ops, err := s.rpcDB.OpsByHash(ctx, hash)
 	if err != nil {
@@ -356,8 +358,10 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 		c.read += len(o.UserOp)
 	}
 	// An operation that only ever appeared in reverted bundles was never
-	// included, so it has no receipt.
-	if len(ops) == 0 || ops[0].Outcome == aa.Reverted {
+	// included, so it has no receipt. A hash that does not follow the standard
+	// formula proves nothing: any contract can emit the hash of an operation
+	// that never ran.
+	if len(ops) == 0 || !ops[0].Standard || ops[0].Outcome == aa.Reverted {
 		if s.bundler != nil && q.Method == "eth_getUserOperationByHash" {
 			return s.sent(ctx, hash)
 		}
@@ -375,7 +379,9 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	c.read += len(receipt)
+	if string(receipt) == "null" {
+		return nil, rpcError{Code: -32002, Message: "the receipt of this transaction is too large to serve", Data: map[string]string{"transactionHash": o.TxHash}}
+	}
 	var rc struct {
 		Logs []json.RawMessage `json:"logs"`
 	}
@@ -385,6 +391,13 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	logs := []json.RawMessage{}
 	if o.LogStart <= o.LogEnd && o.LogEnd <= len(rc.Logs) {
 		logs = rc.Logs[o.LogStart:o.LogEnd]
+	}
+	c.read += len(receipt)
+	for _, l := range logs { // returned on their own as well
+		c.read += len(l)
+	}
+	if c.read > maxRead && !first { // one reply alone may be a little larger
+		return nil, tooMuch
 	}
 	nonce, _ := new(big.Int).SetString(o.Nonce, 10)
 	cost, _ := new(big.Int).SetString(o.GasCost, 10)

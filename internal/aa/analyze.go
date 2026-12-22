@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"unicode"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
@@ -49,7 +50,8 @@ var (
 func precompile(n int) string { return fmt.Sprintf("0x%040x", n) }
 
 // CallStat sums the calls one validation made to one target. Gas includes
-// the target's own sub-calls.
+// the target's own sub-calls. An entry without a target sums the calls that
+// callStats had no room for.
 type CallStat struct {
 	To       string `json:"to"`
 	Name     string `json:"name,omitempty"`
@@ -146,7 +148,7 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 				r.FailedOp = -1
 			}
 			if r.Reason == "" {
-				r.Reason = trace.Error
+				r.Reason = text([]byte(trace.Error))
 			}
 		}
 		for i := range r.Ops {
@@ -247,9 +249,18 @@ func DecodeRevert(data []byte) (int, string) {
 // megabytes, which every page that lists the operation would repeat.
 const maxReason = 1000
 
+// text returns a reason as it is shown: cut, on one line, and without the
+// characters that are invisible or change the direction of the text.
 func text(b []byte) string {
-	b = b[:min(len(b), maxReason)]
-	return strings.ReplaceAll(strings.ToValidUTF8(string(b), "?"), "\x00", "")
+	return strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case !unicode.IsPrint(r), unicode.In(r, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(string(b[:min(len(b), maxReason)]), "?"))
 }
 
 func walk(c *eth.Call, visit func(*eth.Call) bool) {
@@ -288,6 +299,10 @@ func pending(ops []OpResult, sender string, nonce *big.Int) *OpResult {
 	return nil
 }
 
+// maxCallStats is how many different calls of one validation are listed. A
+// contract can make thousands, which every reader of the operation would load.
+const maxCallStats = 32
+
 func callStats(c *eth.Call) []CallStat {
 	var stats []CallStat
 	seen := map[string]int{}
@@ -297,6 +312,10 @@ func callStats(c *eth.Call) []CallStat {
 			s.Selector = callSelector(x)
 		}
 		i, ok := seen[s.To+s.Selector]
+		if !ok && len(stats) >= maxCallStats {
+			s = CallStat{Name: "Other calls"}
+			i, ok = seen[""]
+		}
 		if !ok {
 			i = len(stats)
 			seen[s.To+s.Selector] = i
@@ -316,7 +335,7 @@ func firstError(c *eth.Call) string {
 		if reason != "" || x.Error == "" {
 			return reason == ""
 		}
-		reason = x.Error
+		reason = text([]byte(x.Error))
 		if _, why := DecodeRevert(eth.Bytes(x.Output)); why != "" {
 			reason = why
 		}

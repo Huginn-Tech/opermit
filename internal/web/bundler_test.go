@@ -281,6 +281,36 @@ func TestForwardQueue(t *testing.T) {
 	}
 }
 
+// A client has one call at a time. A second one is refused and costs nothing.
+func TestForwardOneEach(t *testing.T) {
+	entered, release := make(chan struct{}, 3), make(chan struct{})
+	s, _ := newServer(t, func(string) string {
+		entered <- struct{}{}
+		<-release
+		return accept("")
+	})
+	var wg sync.WaitGroup
+	for _, from := range []string{client, "192.0.2.2:1000"} {
+		wg.Go(func() {
+			if a := ask(t, s, from, send); a.Error != nil {
+				t.Errorf("%s: got %+v", from, a.Error)
+			}
+		})
+		<-entered
+	}
+	if a := ask(t, s, client, send); a.code() != aa.Throttled || !strings.HasPrefix(a.Error.Message, "too many requests") {
+		t.Errorf("a second call: got %+v", a.Error)
+	}
+	close(release)
+	wg.Wait()
+	if a := ask(t, s, client, send); a.Error != nil {
+		t.Errorf("after the first: got %+v", a.Error)
+	}
+	if n := s.bundler.spent[clientOf(request(client, ""))]; n != 2*sendCost {
+		t.Errorf("spent %d", n)
+	}
+}
+
 func TestForwardHangUp(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	s, _ := newServer(t, func(string) string {
@@ -351,16 +381,20 @@ func TestBudgetClients(t *testing.T) {
 	nth := func(i int) netip.Prefix {
 		return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32)
 	}
+	enter := func(i int) bool {
+		defer b.leave(nth(i))
+		return b.enter(nth(i), 1)
+	}
 	for i := range maxClients {
-		if !b.spend(nth(i), 1) {
+		if !enter(i) {
 			t.Fatalf("client %d refused", i)
 		}
 	}
-	if b.spend(nth(maxClients), 1) || !b.spend(nth(0), 1) || len(b.spent) != maxClients {
+	if enter(maxClients) || !enter(0) || len(b.spent) != maxClients {
 		t.Errorf("%d clients", len(b.spent))
 	}
 	b.minute = b.minute.Add(-time.Minute)
-	if !b.spend(nth(maxClients), 1) || len(b.spent) != 1 {
+	if !enter(maxClients) || len(b.spent) != 1 {
 		t.Errorf("a minute later: %d clients", len(b.spent))
 	}
 }
@@ -379,6 +413,11 @@ func TestClientOf(t *testing.T) {
 		if got := clientOf(r).String(); got != want {
 			t.Errorf("%s: got %s, want %s", from, got, want)
 		}
+	}
+	r := request("127.0.0.1:1000", "")
+	r.Header.Set("X-Forwarded-For", "2001:db8:0:1:2::3")
+	if got := clientOf(r).String(); got != "2001:db8:0:1::/64" {
+		t.Errorf("IPv6 from our proxy: got %s", got)
 	}
 }
 
@@ -448,12 +487,18 @@ func TestOperationInPool(t *testing.T) {
 
 	// Sent again after a bundle that reverted.
 	db.pool[0].State = store.Sent
-	db.indexed = []store.Op{{Hash: opHash, Outcome: aa.Reverted}}
+	db.indexed = []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Reverted}}
 	check("reverted before", shown)
+
+	// Emitted by a contract that is not the operation's EntryPoint.
+	db.indexed = []store.Op{{Hash: opHash, Outcome: aa.Success, TxHash: "0xc", Nonce: "1", GasCost: "1"}}
+	check("false event", shown)
+	db.pool = nil
+	check("false event only", "null")
 
 	// Once indexed, the index answers.
 	db.indexed = []store.Op{{
-		Hash: opHash, Outcome: aa.Success, TxHash: "0xc", Block: 5, BlockHash: "0xd", EntryPoint: bundle.EntryPoint,
+		Hash: opHash, Standard: true, Outcome: aa.Success, TxHash: "0xc", Block: 5, BlockHash: "0xd", EntryPoint: bundle.EntryPoint,
 		Nonce: "1", GasCost: "1", UserOp: json.RawMessage(`{"nonce":"0x1"}`),
 	}}
 	if a := ask(t, s, client, byHash("eth_getUserOperationByHash")); !strings.Contains(string(a.Result), `"blockNumber":"0x5"`) {
@@ -464,9 +509,10 @@ func TestOperationInPool(t *testing.T) {
 	}
 }
 
-// A batch of receipts ends once they are large together.
+// A batch of receipts ends before they are too large together. The logs of the
+// operation count twice, as the reply holds them twice.
 func TestReadLimit(t *testing.T) {
-	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Outcome: aa.Success, Nonce: "1", GasCost: "1", UserOp: json.RawMessage(`{}`)}}}
+	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Success, TxHash: "0xc", Nonce: "1", GasCost: "1", LogEnd: 1, UserOp: json.RawMessage(`{}`)}}}
 	s := &server{rpcDB: db}
 	receipt := byHash("eth_getUserOperationReceipt")
 	batch := "[" + strings.Repeat(receipt+",", 49) + receipt + "]"
@@ -475,10 +521,71 @@ func TestReadLimit(t *testing.T) {
 			t.Errorf("small receipt %d: got %+v", i, a.Error)
 		}
 	}
-	db.receipt = `{"logs":[],"logsBloom":"` + strings.Repeat("0", maxRead/2) + `"}`
+	db.receipt = `{"logs":["` + strings.Repeat("0", maxRead/4) + `"]}`
 	for i, a := range askBatch(t, s, batch) {
-		if i < 2 && a.Error != nil || i >= 2 && a.code() != -32600 {
+		if i < 1 && a.Error != nil || i >= 1 && a.code() != -32600 {
 			t.Errorf("large receipt %d: got %+v", i, a.Error)
+		}
+	}
+	db.receipt = "null"
+	if a := ask(t, s, client, receipt); a.code() != -32002 || a.Error.Data["transactionHash"] != "0xc" {
+		t.Errorf("receipt that was not stored: got %+v", a.Error)
+	}
+	if a := ask(t, s, client, byHash("eth_getUserOperationByHash")); a.Error != nil || string(a.Result) == "null" {
+		t.Errorf("its operation: got %s, %+v", a.Result, a.Error)
+	}
+}
+
+func TestHandler(t *testing.T) {
+	s := &server{rpcDB: &memoryDB{}}
+	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{}, nil })
+	h := s.handler()
+	for path, code := range map[string]int{
+		"/developers":                          200,
+		"/none":                                404,
+		"/api/v1/none":                         404,
+		"/static/style.css":                    200,
+		"/static/site.js":                      200,
+		"/static/fonts/geist.woff2":            200,
+		"/static/fonts/":                       404,
+		"/static/%2e%2e/templates/layout.html": 404,
+		"/static/%2e%2e/static/style.css":      404,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != code {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+		for name, want := range map[string]string{
+			"Content-Security-Policy": policy,
+			"X-Content-Type-Options":  "nosniff",
+			"X-Frame-Options":         "DENY",
+			"Referrer-Policy":         "strict-origin-when-cross-origin",
+		} {
+			if got := rec.Header().Get(name); got != want {
+				t.Errorf("%s: %s %q", path, name, got)
+			}
+		}
+		if strings.HasPrefix(path, "/api/") && rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+			t.Errorf("%s: closed to other origins", path)
+		}
+		// The policy stops inline scripts.
+		if strings.Contains(rec.Body.String(), "<script>") {
+			t.Errorf("%s: inline script", path)
+		}
+	}
+}
+
+func TestOtherCalls(t *testing.T) {
+	op := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/op.html"))
+	v := view(store.Op{ValidationCalls: []aa.CallStat{{To: "0x02", Name: "sha256", Count: 1}, {Name: "Other calls", Count: 7}}})
+	var buf bytes.Buffer
+	if err := op.ExecuteTemplate(&buf, "layout", page{Data: map[string]any{"Op": v}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`sha256 <span class="faint">precompile</span>`, `Other calls <span class="soft">×7</span>`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("no %s", want)
 		}
 	}
 }

@@ -9,7 +9,7 @@
 <link rel="preload" href="/static/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
-<script>try { if (localStorage.theme) document.documentElement.dataset.theme = localStorage.theme } catch (e) {}</script>
+<script src="/static/site.js"></script>
 </head>
 <body>
 <svg hidden>
@@ -33,22 +33,6 @@
   <span>Cupel · ERC-4337 user operations on QMS Testnet</span>
   <span>Block {{num .Status.Head}} · finalized {{num .Status.Finalized}} · <a href="https://huginn.tech">Huginn Tech</a></span>
 </div></footer>
-<script>
-document.addEventListener("click", function (e) {
-  var root = document.documentElement, b = e.target.closest("[data-copy]");
-  if (b) {
-    navigator.clipboard.writeText(b.dataset.copy).then(function () {
-      var icon = b.querySelector("use");
-      icon.setAttribute("href", "#i-ok");
-      setTimeout(function () { icon.setAttribute("href", "#i-copy") }, 1200);
-    });
-  } else if (e.target.closest(".theme")) {
-    var dark = root.dataset.theme ? root.dataset.theme == "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
-    root.dataset.theme = dark ? "light" : "dark";
-    try { localStorage.theme = root.dataset.theme } catch (e) {}
-  }
-});
-</script>
 </body>
 </html>{{end}}
 

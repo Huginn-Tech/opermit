@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -34,10 +35,32 @@ type server struct {
 // bundlerURL unless that is empty.
 func Serve(ctx context.Context, addr, explorerURL, bundlerURL string, db *store.DB) error {
 	explorer = strings.TrimRight(explorerURL, "/")
-	s := &server{db: db, rpcDB: db, pages: map[string]*template.Template{}}
+	s := &server{db: db, rpcDB: db}
 	if bundlerURL != "" {
 		s.bundler = newBundler(bundlerURL)
 	}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       bodyTime,
+		WriteTimeout:      bodyTime + rpcTime + callTime + 15*time.Second, // the longest RPC request, and its reply
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    32 << 10,
+	}
+	go func() {
+		<-ctx.Done()
+		srv.Shutdown(context.Background())
+	}()
+	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// handler serves every route.
+func (s *server) handler() http.Handler {
+	s.pages = map[string]*template.Template{}
 	for _, name := range []string{"home", "op", "tx", "account", "list", "developers", "missing"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(files,
 			"templates/layout.html", "templates/"+name+".html"))
@@ -56,7 +79,8 @@ func Serve(ctx context.Context, addr, explorerURL, bundlerURL string, db *store.
 	mux.HandleFunc("GET /developers", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, "developers", "API · Cupel", "https://"+r.Host)
 	})
-	static := http.FileServerFS(files)
+	dir, _ := fs.Sub(files, "static")
+	static := http.StripPrefix("/static/", http.FileServerFS(dir))
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/") {
 			s.notFound(w, r)
@@ -71,24 +95,23 @@ func Serve(ctx context.Context, addr, explorerURL, bundlerURL string, db *store.
 	})
 	s.api(mux)
 	mux.HandleFunc("/", s.notFound)
+	return headers(mux)
+}
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       bodyTime,
-		WriteTimeout:      bodyTime + rpcTime + callTime + 15*time.Second, // the longest RPC request, and its reply
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    32 << 10,
-	}
-	go func() {
-		<-ctx.Done()
-		srv.Shutdown(context.Background())
-	}()
-	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		return err
-	}
-	return nil
+// policy lets a page load only our own files. Inline styles are allowed for
+// the widths of the bars and for the style element in mark.svg.
+const policy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; font-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+
+// headers adds the security headers to every response.
+func headers(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", policy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
 }
 
 type page struct {

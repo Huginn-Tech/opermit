@@ -49,7 +49,7 @@
     {{if .ValidationCalls}}<div>
       <h3>Validation calls</h3>
       <table class="list tight">
-      {{range .ValidationCalls}}<tr><td>{{if .Name}}{{.Name}} <span class="faint">precompile</span>{{else if eq .To $.Data.Op.EntryPoint}}EntryPoint{{else}}<span class="mono">{{short .To}}</span>{{end}}{{if .Selector}} <span class="mono faint">{{.Selector}}</span>{{end}}{{if gt .Count 1}} <span class="soft">×{{.Count}}</span>{{end}}</td><td class="r">{{num .Gas}}</td></tr>
+      {{range .ValidationCalls}}<tr><td>{{if not .To}}{{.Name}}{{else if .Name}}{{.Name}} <span class="faint">precompile</span>{{else if eq .To $.Data.Op.EntryPoint}}EntryPoint{{else}}<span class="mono">{{short .To}}</span>{{end}}{{if .Selector}} <span class="mono faint">{{.Selector}}</span>{{end}}{{if gt .Count 1}} <span class="soft">×{{.Count}}</span>{{end}}</td><td class="r">{{num .Gas}}</td></tr>
       {{end}}</table>
     </div>{{end}}
     {{with .Limits}}<div>
