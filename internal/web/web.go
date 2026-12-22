@@ -26,6 +26,7 @@ type server struct {
 	rpcDB   rpcStorage // db, as far as the RPC uses it
 	bundler *bundler   // nil without one
 	pages   map[string]*template.Template
+	cache   cache
 }
 
 // Serve runs the HTTP server until ctx ends. Address links point to the
@@ -71,7 +72,15 @@ func Serve(ctx context.Context, addr, explorerURL, bundlerURL string, db *store.
 	s.api(mux)
 	mux.HandleFunc("/", s.notFound)
 
-	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       bodyTime,
+		WriteTimeout:      bodyTime + rpcTime + callTime + 15*time.Second, // the longest RPC request, and its reply
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    32 << 10,
+	}
 	go func() {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())
@@ -90,8 +99,12 @@ type page struct {
 	Data    any
 }
 
+func (s *server) status(ctx context.Context) (store.Status, error) {
+	return cached(ctx, &s.cache, "status", s.db.Status)
+}
+
 func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name, title string, data any) {
-	status, err := s.db.Status(r.Context())
+	status, err := s.status(r.Context())
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -203,16 +216,23 @@ type cost struct {
 }
 
 func (s *server) home(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	tallies, err := s.tallies(ctx, true)
+	data, err := cached(r.Context(), &s.cache, "home", s.overview)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 user operations on QMS", data)
+}
+
+// overview loads what the home page shows.
+func (s *server) overview(ctx context.Context) (map[string]any, error) {
+	tallies, err := s.tallies(ctx, true)
+	if err != nil {
+		return nil, err
+	}
 	days, err := s.db.Daily(ctx, 14)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	peak := 1
 	for _, d := range days {
@@ -224,8 +244,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	sigs, err := s.db.Signatures(ctx, 5)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	costs := make([]cost, len(sigs))
 	for i, g := range sigs {
@@ -233,18 +252,16 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 	}
 	entryPoints, err := s.db.EntryPointStats(ctx)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
 	latest, err := s.db.List(ctx, store.Filter{}, 12)
 	if err != nil {
-		s.fail(w, err)
-		return
+		return nil, err
 	}
-	s.render(w, r, http.StatusOK, "home", "Cupel · ERC-4337 user operations on QMS", map[string]any{
+	return map[string]any{
 		"Outcomes": tallies, "Days": bars, "Peak": peak, "Costs": costs, "EntryPoints": entryPoints, "Latest": views(latest),
 		"Range": days[0].Date.Format("2 Jan") + " – " + days[len(days)-1].Date.Format("2 Jan"),
-	})
+	}, nil
 }
 
 // older returns the link to the next page of a list, if there is one.
@@ -266,7 +283,9 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		s.missing(w, r, "This list does not exist.")
 		return
 	}
-	tallies, err := s.tallies(r.Context(), false)
+	tallies, err := cached(r.Context(), &s.cache, "tallies", func(ctx context.Context) ([]tally, error) {
+		return s.tallies(ctx, false)
+	})
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -291,17 +310,13 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	var ops []store.Op
 	var err error
 	if at := r.PathValue("index"); at != "" {
-		i, _ := strconv.Atoi(at)
-		if ops, err = s.db.OpsByTx(r.Context(), hash); err == nil && i >= 0 && i < len(ops) {
-			ops = ops[i : i+1]
-			if ops[0].Hash != "" {
-				var all []store.Op
-				if all, err = s.db.OpsByHash(r.Context(), ops[0].Hash); err == nil {
-					ops = append(ops, others(all, ops[0])...)
-				}
+		i, _ := strconv.ParseInt(at, 10, 32)
+		ops, err = s.db.OpAt(r.Context(), hash, int32(i))
+		if err == nil && len(ops) > 0 && ops[0].Hash != "" {
+			var all []store.Op
+			if all, err = s.db.OpsByHash(r.Context(), ops[0].Hash); err == nil {
+				ops = append(ops, others(all, ops[0])...)
 			}
-		} else {
-			ops = nil
 		}
 	} else {
 		ops, err = s.db.OpsByHash(r.Context(), hash)
@@ -368,7 +383,10 @@ func (s *server) account(w http.ResponseWriter, r *http.Request) {
 	case "bundler":
 		kind, f = "Bundler", store.Filter{Bundler: address}
 	}
-	stats, err := s.db.Totals(r.Context(), f)
+	// For an EntryPoint this can read most of the index.
+	stats, err := cached(r.Context(), &s.cache, kind+" "+address, func(ctx context.Context) (store.Totals, error) {
+		return s.db.Totals(ctx, f)
+	})
 	if err != nil {
 		s.fail(w, err)
 		return

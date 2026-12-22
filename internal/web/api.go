@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -97,7 +98,7 @@ func operations(ops []store.Op, finalized int64, full bool) []operation {
 }
 
 func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
-	st, err := s.db.Status(r.Context())
+	st, err := s.status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -107,7 +108,7 @@ func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	entryPoints, err := s.db.EntryPoints(r.Context())
+	entryPoints, err := cached(r.Context(), &s.cache, "entrypoints", s.db.EntryPoints)
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -135,7 +136,7 @@ func (s *server) apiBlocks(w http.ResponseWriter, r *http.Request) {
 		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
 		return
 	}
-	st, err := s.db.Status(r.Context())
+	st, err := s.status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -167,7 +168,7 @@ func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
 		return
 	}
-	st, err := s.db.Status(r.Context())
+	st, err := s.status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -191,7 +192,7 @@ func (s *server) found(w http.ResponseWriter, r *http.Request, load func(context
 		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid hash"})
 		return nil, 0
 	}
-	st, err := s.db.Status(r.Context())
+	st, err := s.status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
 		return nil, 0
@@ -240,6 +241,7 @@ const (
 	maxBody  = maxCalls*maxCall + 64<<10 // bytes, room for a full batch
 	bodyTime = 10 * time.Second          // to receive them
 	rpcTime  = 30 * time.Second          // to answer, but for a forwarded call that is running then
+	maxRead  = 2 << 20                   // bytes of operations and receipts, after which a batch gets no more
 )
 
 // rpcStorage is the part of *store.DB the RPC needs.
@@ -332,7 +334,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	case "eth_chainId":
 		return s.rpcDB.Meta(ctx, store.Chain)
 	case "eth_supportedEntryPoints":
-		return s.rpcDB.EntryPoints(ctx)
+		return cached(ctx, &s.cache, "entrypoints", s.rpcDB.EntryPoints)
 	case "eth_getUserOperationByHash", "eth_getUserOperationReceipt":
 	default:
 		return nil, rpcError{Code: -32601, Message: "method not available: this endpoint serves " + methods}
@@ -342,10 +344,16 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
 		return nil, rpcError{Code: -32602, Message: "expected one 32-byte user operation hash"}
 	}
+	if c.read > maxRead {
+		return nil, rpcError{Code: -32600, Message: fmt.Sprintf("the batch already returns more than %d bytes, ask for the rest in another", maxRead)}
+	}
 	hash := strings.ToLower(params[0])
 	ops, err := s.rpcDB.OpsByHash(ctx, hash)
 	if err != nil {
 		return nil, err
+	}
+	for _, o := range ops {
+		c.read += len(o.UserOp)
 	}
 	// An operation that only ever appeared in reverted bundles was never
 	// included, so it has no receipt.
@@ -367,6 +375,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	c.read += len(receipt)
 	var rc struct {
 		Logs []json.RawMessage `json:"logs"`
 	}

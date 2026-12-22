@@ -24,7 +24,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	db, err := store.Open(ctx, env("DATABASE_URL", "postgres://cupel:cupel@localhost/cupel"))
+	open := store.Open
+	if os.Args[1] == "serve" {
+		open = store.OpenReader
+	}
+	db, err := open(ctx, env("DATABASE_URL", "postgres://cupel:cupel@localhost/cupel"))
 	if err == nil {
 		defer db.Close()
 		node := eth.New(env("RPC_URL", "http://localhost:8545"))

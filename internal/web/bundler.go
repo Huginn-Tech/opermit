@@ -63,6 +63,7 @@ func newBundler(url string) *bundler {
 type caller struct {
 	addr  netip.Prefix
 	calls int // of this request that were for the bundler
+	read  int // bytes of operations and receipts, for this request
 }
 
 // clientOf returns the address a request comes from, or its /64 for IPv6. The
@@ -98,6 +99,9 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	}
 
 	busy := rpcError{Code: aa.Throttled, Message: "the bundler is busy, try again shortly"}
+	if ctx.Err() != nil { // the select on a free slot below might not notice
+		return nil, busy
+	}
 	select {
 	case b.places <- struct{}{}:
 		defer func() { <-b.places }()

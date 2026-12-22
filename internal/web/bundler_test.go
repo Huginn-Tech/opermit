@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,7 @@ import (
 type memoryDB struct {
 	pool    []store.PoolOp
 	indexed []store.Op
+	receipt string
 }
 
 func (db *memoryDB) Meta(context.Context, string) (string, error) { return "0x4c18", nil }
@@ -44,7 +46,7 @@ func (db *memoryDB) OpsByHash(_ context.Context, hash string) ([]store.Op, error
 }
 
 func (db *memoryDB) Receipt(context.Context, string) (json.RawMessage, error) {
-	return json.RawMessage(`{"logs":[]}`), nil
+	return json.RawMessage(cmp.Or(db.receipt, `{"logs":[]}`)), nil
 }
 
 func (db *memoryDB) PoolOp(_ context.Context, hash string) (*store.PoolOp, error) {
@@ -303,6 +305,19 @@ func TestForwardHangUp(t *testing.T) {
 	<-done
 }
 
+// Nothing is forwarded for a request that has run out of time.
+func TestForwardLate(t *testing.T) {
+	s, got := newServer(t, accept)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for range 20 {
+		s.rpc(httptest.NewRecorder(), request(client, send).WithContext(ctx))
+	}
+	if n := len(got.all()); n != 0 {
+		t.Errorf("%d calls forwarded", n)
+	}
+}
+
 func TestClientBudget(t *testing.T) {
 	s, got := newServer(t, accept)
 	const most = clientBudget / estimateCost
@@ -446,6 +461,25 @@ func TestOperationInPool(t *testing.T) {
 	}
 	if a := ask(t, s, client, byHash("eth_getUserOperationReceipt")); !strings.Contains(string(a.Result), `"success":true`) {
 		t.Errorf("indexed: receipt %s", a.Result)
+	}
+}
+
+// A batch of receipts ends once they are large together.
+func TestReadLimit(t *testing.T) {
+	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Outcome: aa.Success, Nonce: "1", GasCost: "1", UserOp: json.RawMessage(`{}`)}}}
+	s := &server{rpcDB: db}
+	receipt := byHash("eth_getUserOperationReceipt")
+	batch := "[" + strings.Repeat(receipt+",", 49) + receipt + "]"
+	for i, a := range askBatch(t, s, batch) {
+		if a.Error != nil {
+			t.Errorf("small receipt %d: got %+v", i, a.Error)
+		}
+	}
+	db.receipt = `{"logs":[],"logsBloom":"` + strings.Repeat("0", maxRead/2) + `"}`
+	for i, a := range askBatch(t, s, batch) {
+		if i < 2 && a.Error != nil || i >= 2 && a.code() != -32600 {
+			t.Errorf("large receipt %d: got %+v", i, a.Error)
+		}
 	}
 }
 

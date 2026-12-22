@@ -12,6 +12,8 @@ RPC_URL=http://your-node:8545 docker compose up -d
 
 The node must expose the `debug` namespace. Indexing the testnet from genesis takes about three minutes. The site listens on `127.0.0.1:8610`; change it with `PORT`.
 
+For a public site, set `DB_PASSWORD` in `.env` before the first start, to letters and digits. The web process has a read-only login, but it shares a network with the database and could log in as the owner, whose password is `cupel` by default.
+
 ## Bundler
 
 The bundler is a separate process that takes user operations and sends them from its own wallet. It is off by default. Set two variables in the environment or in `.env`:

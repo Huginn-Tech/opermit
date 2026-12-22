@@ -20,6 +20,7 @@ var schema string
 
 type DB struct{ pool *pgxpool.Pool }
 
+// Open is for the processes that write. It brings the schema up to date.
 func Open(ctx context.Context, url string) (*DB, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {
@@ -27,6 +28,23 @@ func Open(ctx context.Context, url string) (*DB, error) {
 	}
 	if _, err := pool.Exec(ctx, schema); err != nil {
 		pool.Close()
+		return nil, err
+	}
+	return &DB{pool}, nil
+}
+
+// OpenReader is for the public web process, whose login cannot change the
+// schema. PostgreSQL stops its queries after five seconds and runs four at a
+// time.
+func OpenReader(ctx context.Context, url string) (*DB, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, err
+	}
+	config.MaxConns = 4
+	config.ConnConfig.RuntimeParams["statement_timeout"] = "5000" // ms
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
 		return nil, err
 	}
 	return &DB{pool}, nil

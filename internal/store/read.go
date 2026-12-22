@@ -56,31 +56,43 @@ select o.tx_hash, o.op_index, coalesce(o.hash, '') hash, o.sender, o.nonce::text
        coalesce(o.gas_cost, 0)::text gas_cost, coalesce(o.gas_used, 0)::bigint gas_used,
        coalesce(o.validation_gas, 0) validation_gas,
        coalesce(o.paymaster_validation_gas, 0) paymaster_validation_gas,
-       o.validation_calls, o.signature_bytes, o.userop,
+       o.signature_bytes,
        coalesce(o.log_start, 0) log_start, coalesce(o.log_end, 0) log_end,
        b.block_number, b.block_hash, b.block_time, b.entry_point, b.version, b.bundler, b.beneficiary,
        b.success bundle_ok, b.gas_used bundle_gas, b.gas_price::text gas_price,
        coalesce(b.failed_op, -1) failed_op, coalesce(b.reason, '') bundle_reason,
-       (select count(*) from ops x where x.tx_hash = o.tx_hash)::int bundle_ops
-from ops o join bundles b using (tx_hash) `
+       (select max(x.op_index) + 1 from ops x where x.tx_hash = o.tx_hash) bundle_ops, `
 
-func (db *DB) ops(ctx context.Context, rest string, args ...any) ([]Op, error) {
-	rows, err := db.pool.Query(ctx, selectOps+rest, args...)
+// The columns of an operation that can be large. Lists leave them empty.
+const (
+	details   = `o.validation_calls, o.userop`
+	noDetails = `null::jsonb validation_calls, 'null'::jsonb userop`
+)
+
+func (db *DB) ops(ctx context.Context, details, rest string, args ...any) ([]Op, error) {
+	rows, err := db.pool.Query(ctx, selectOps+details+` from ops o join bundles b using (tx_hash) `+rest, args...)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Op])
 }
 
-// OpsByHash returns every inclusion of a user operation. One whose hash
-// follows the standard formula comes first, so a contract that emits another
-// operation's hash cannot take its place; then one that was not rolled back.
+// OpsByHash returns the inclusions of a user operation, at most 50. One whose
+// hash follows the standard formula comes first, so a contract that emits
+// another operation's hash cannot take its place; then one that was not rolled
+// back.
 func (db *DB) OpsByHash(ctx context.Context, hash string) ([]Op, error) {
-	return db.ops(ctx, `where o.hash = $1 order by o.standard desc, o.outcome = 'reverted', b.block_number`, hash)
+	return db.ops(ctx, details, `where o.hash = $1 order by o.standard desc, o.outcome = 'reverted', b.block_number limit 50`, hash)
 }
 
+// OpAt returns the operation at an index of a bundle, or none.
+func (db *DB) OpAt(ctx context.Context, tx string, index int32) ([]Op, error) {
+	return db.ops(ctx, details, `where o.tx_hash = $1 and o.op_index = $2`, tx, index)
+}
+
+// OpsByTx returns the operations of a bundle, without details.
 func (db *DB) OpsByTx(ctx context.Context, tx string) ([]Op, error) {
-	return db.ops(ctx, `where o.tx_hash = $1 order by o.op_index`, tx)
+	return db.ops(ctx, noDetails, `where o.tx_hash = $1 order by o.op_index`, tx)
 }
 
 // Cursor marks this operation's place in a list.
@@ -94,25 +106,41 @@ type Filter struct {
 	Sender, EntryPoint, Paymaster, Bundler, Outcome, Before string
 }
 
+// where has a condition for each field that is set, and none for the others:
+// a condition that also allows an empty parameter can keep PostgreSQL from
+// using the index.
 func (f Filter) where() (string, []any) {
-	return `where ($1 = '' or o.sender = $1) and ($2 = '' or b.entry_point = $2)
-	and ($3 = '' or o.paymaster = $3) and ($4 = '' or b.bundler = $4) and ($5 = '' or o.outcome = $5)`,
-		[]any{f.Sender, f.EntryPoint, f.Paymaster, f.Bundler, f.Outcome}
+	where, args := "where true", []any{}
+	for _, c := range []struct{ column, value string }{
+		{"o.sender", f.Sender},
+		{"b.entry_point", f.EntryPoint},
+		{"o.paymaster", f.Paymaster},
+		{"b.bundler", f.Bundler},
+		{"o.outcome", f.Outcome},
+	} {
+		if c.value != "" {
+			args = append(args, c.value)
+			where += fmt.Sprintf(" and %s = $%d", c.column, len(args))
+		}
+	}
+	return where, args
 }
 
-// List returns operations, newest first.
+// List returns operations, newest first, without details.
 func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
 	where, args := f.where()
 	if c := strings.Split(f.Before, "."); len(c) == 3 {
 		block, err1 := strconv.ParseInt(c[0], 10, 64)
 		index, err2 := strconv.ParseInt(c[2], 10, 32)
 		if err1 == nil && err2 == nil {
-			where += " and (b.block_number, o.tx_hash, o.op_index) < ($6, $7, $8)"
+			// The first condition lets the scan begin at the cursor's block.
+			n := len(args)
+			where += fmt.Sprintf(" and b.block_number <= $%d and (b.block_number, o.tx_hash, o.op_index) < ($%d, $%d, $%d)", n+1, n+1, n+2, n+3)
 			args = append(args, block, c[1], int32(index))
 		}
 	}
 	args = append(args, limit)
-	return db.ops(ctx, fmt.Sprintf("%s order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $%d", where, len(args)), args...)
+	return db.ops(ctx, noDetails, fmt.Sprintf("%s order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $%d", where, len(args)), args...)
 }
 
 // Receipt returns the node's receipt of a bundle transaction.
@@ -180,8 +208,10 @@ func (db *DB) Bundlers(ctx context.Context, limit int) ([]Party, error) {
 	return db.parties(ctx, "b.bundler", limit)
 }
 
+// EntryPoints lists the EntryPoints, oldest first. Anybody can add one, so
+// this and the lists below end at 100.
 func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
-	rows, err := db.pool.Query(ctx, `select entry_point from bundles group by 1 order by min(block_number)`)
+	rows, err := db.pool.Query(ctx, `select entry_point from bundles group by 1 order by min(block_number) limit 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +238,7 @@ select b.entry_point as address, min(b.version) as version, count(*)::int as ops
        coalesce(percentile_cont(0.5) within group (order by o.validation_gas)
                 filter (where o.validation_gas > 0), 0)::float8 as gas,
        max(b.block_time) as last
-from ops o join bundles b using (tx_hash) group by 1 order by ops desc, last desc`)
+from ops o join bundles b using (tx_hash) group by 1 order by ops desc, last desc limit 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -318,7 +348,7 @@ select signature_bytes as bytes, count(*)::int as ops, count(distinct sender)::i
        coalesce(percentile_cont(0.5) within group (order by validation_gas::float8 / gas_used * 100)
                 filter (where gas_used > 0), 0) as share
 from ops where validation_gas > 0
-group by 1 having count(*) >= $1 order by gas desc`, min)
+group by 1 having count(*) >= $1 order by gas desc limit 100`, min)
 	if err != nil {
 		return nil, err
 	}

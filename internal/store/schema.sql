@@ -1,3 +1,6 @@
+-- Two processes may apply this at once. It all runs in one transaction.
+select pg_advisory_xact_lock(4337);
+
 create table if not exists meta (
   key   text primary key,
   value text not null
@@ -53,7 +56,9 @@ create table if not exists ops (
 create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
 create index if not exists ops_paymaster on ops (paymaster);
+create index if not exists ops_outcome on ops (outcome);
 create index if not exists bundles_bundler on bundles (bundler);
+create index if not exists bundles_entry_point on bundles (entry_point, block_number);
 
 -- Every transaction the bundler's wallet signed with its last nonce, written
 -- before it is broadcast. The next nonce replaces them.
@@ -91,3 +96,12 @@ create table if not exists pool (
 create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
 create index if not exists pool_blamed on pool (blamed) where blamed is not null;
 create index if not exists ops_factory on ops (factory);
+
+-- The login of the public web process. It can only read, and not the wallet's
+-- transactions.
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'cupel_web') then
+    create role cupel_web login password 'cupel_web';
+  end if;
+end $$;
+grant select on meta, blocks, bundles, ops, pool to cupel_web;

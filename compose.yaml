@@ -3,7 +3,7 @@ services:
     image: postgres:17
     environment:
       POSTGRES_USER: cupel
-      POSTGRES_PASSWORD: cupel
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-cupel}
       POSTGRES_DB: cupel
     volumes:
       - db:/var/lib/postgresql/data
@@ -17,7 +17,7 @@ services:
     command: index
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
-      DATABASE_URL: postgres://cupel:cupel@db/cupel
+      DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel
     depends_on:
       db:
         condition: service_healthy
@@ -27,13 +27,15 @@ services:
     build: .
     command: serve
     environment:
-      DATABASE_URL: postgres://cupel:cupel@db/cupel
+      DATABASE_URL: postgres://cupel_web:cupel_web@db/cupel # read only, see schema.sql
       BUNDLER_URL: ${BUNDLER_URL:-} # http://bundler:8611 with the bundler
     ports:
       - 127.0.0.1:${PORT:-8610}:8080
     depends_on:
       db:
         condition: service_healthy
+    logging:
+      driver: local # rotates: anybody can cause log lines
     restart: unless-stopped
 
   bundler:
@@ -42,7 +44,7 @@ services:
     command: bundle
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
-      DATABASE_URL: postgres://cupel:cupel@db/cupel
+      DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel
       BUNDLE_ADDR: ":8611" # reachable by the other services only
       BUNDLER_KEY: # from the environment
     depends_on:

@@ -231,7 +231,7 @@ func DecodeRevert(data []byte) (int, string) {
 			if _, why := DecodeRevert(inner); why != "" {
 				reason += ": " + why
 			}
-			return i, reason
+			return i, text([]byte(reason))
 		}
 	case errString:
 		if s := d.bytes(d.num(0)); !d.bad {
@@ -243,7 +243,12 @@ func DecodeRevert(data []byte) (int, string) {
 	return -1, "custom error " + eth.Hex(data[:4])
 }
 
+// maxReason is where a reason is cut, in bytes. A contract can revert with
+// megabytes, which every page that lists the operation would repeat.
+const maxReason = 1000
+
 func text(b []byte) string {
+	b = b[:min(len(b), maxReason)]
 	return strings.ReplaceAll(strings.ToValidUTF8(string(b), "?"), "\x00", "")
 }
 

@@ -117,6 +117,24 @@ func TestFailedOpOutOfRange(t *testing.T) {
 	}
 }
 
+func TestLongReason(t *testing.T) {
+	encode := func(s string) string {
+		return eth.Hex(word(big.NewInt(int64(len(s)))))[2:] + eth.Hex([]byte(s))[2:]
+	}
+	at := func(n int64) string { return eth.Hex(word(big.NewInt(n)))[2:] }
+	long := strings.Repeat("a", 1<<20)
+	inner := errString + at(32) + encode(long)
+	for name, data := range map[string]string{
+		"Error":              inner,
+		"FailedOp":           errFailedOp + at(0) + at(64) + encode(long),
+		"FailedOpWithRevert": errFailedOpWithRevert + at(0) + at(96) + at(160) + encode("AA23 reverted"+strings.Repeat(" ", 19)) + encode(string(eth.Bytes(inner))),
+	} {
+		if _, reason := DecodeRevert(eth.Bytes(data)); len(reason) != maxReason {
+			t.Errorf("%s: %d bytes", name, len(reason))
+		}
+	}
+}
+
 // Operations that share bytes are refused.
 func TestOverlappingOps(t *testing.T) {
 	in := eth.Bytes(load(t, "154974").Input[10:])
