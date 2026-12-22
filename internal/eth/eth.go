@@ -38,9 +38,9 @@ type Error struct {
 
 func (e *Error) Error() string { return "rpc " + e.Method + ": " + e.Message }
 
-// maxReply bounds one reply, so a transaction built to have a huge trace
-// cannot exhaust memory.
-const maxReply = 256 << 20
+// maxReply bounds one reply, so that a block built to be huge cannot exhaust
+// memory.
+const maxReply = 32 << 20
 
 // Batch sends the requests in one HTTP call and returns their results in order.
 func (c *Client) Batch(ctx context.Context, reqs []Request) ([]json.RawMessage, error) {
@@ -152,16 +152,70 @@ type Log struct {
 	Data    string   `json:"data"`
 }
 
-// Call is one frame of a callTracer trace.
+// Call is one frame of a trace made with Tracer.
 type Call struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Input   string `json:"input"`
 	Output  string `json:"output"`
+	Value   string `json:"value"` // set when the call carries value
 	Error   string `json:"error"`
 	GasUsed Uint   `json:"gasUsed"`
 	Calls   []Call `json:"calls"`
+
+	// Truncated is set on the top call when the trace left calls out.
+	Truncated bool `json:"truncated"`
 }
+
+// Tracer is the configuration every trace is asked with. The node's own
+// callTracer keeps the whole input of every call, so a transaction that
+// repeats one large call makes the node hold gigabytes. This tracer has the
+// same shape and keeps what Cupel reads: 10,000 calls, the first 68 bytes of
+// an input (all of it for the calls the top call makes), 4,096 bytes of an
+// output, and one megabyte of inputs and outputs in all. The top call's own
+// input is left out. The node stops a trace at the timeout.
+var Tracer = map[string]string{"tracer": tracer, "timeout": "2s"}
+
+const tracer = `{
+root: {calls: []}, open: null, n: 0, left: 1 << 20,
+enter: function(f) {
+	if (!this.open) this.open = [this.root];
+	var up = this.open[this.open.length - 1], c = null;
+	if (up && this.n < 10000) {
+		this.n++;
+		var i = f.getInput();
+		i = this.open.length > 1 && i.length > 68 ? i.slice(0, 68) : this.keep(i, i.length);
+		c = {from: toHex(f.getFrom()), to: toHex(f.getTo()), input: toHex(i), calls: []};
+		var v = f.getValue();
+		if (v && v.toString() !== '0') c.value = '0x' + v.toString(16);
+		up.calls.push(c);
+	} else if (up) this.root.truncated = true;
+	this.open.push(c);
+},
+exit: function(r) {
+	var c = this.open.pop();
+	if (!c) return;
+	c.gasUsed = '0x' + r.getGasUsed().toString(16);
+	c.output = toHex(this.keep(r.getOutput(), 4096));
+	if (r.getError()) c.error = r.getError();
+},
+keep: function(b, most) {
+	if (b.length > most) b = b.slice(0, most);
+	if (b.length <= 68) return b;
+	if (b.length > this.left) return b.slice(0, 68);
+	this.left -= b.length;
+	return b;
+},
+fault: function() {},
+result: function(ctx) {
+	var r = this.root;
+	r.from = toHex(ctx.from);
+	r.to = toHex(ctx.to);
+	r.gasUsed = '0x' + ctx.gasUsed.toString(16);
+	r.output = toHex(this.keep(ctx.output, 4096));
+	if (ctx.error) r.error = ctx.error;
+	return r;
+}}`
 
 func Bytes(s string) []byte {
 	b, _ := hex.DecodeString(strings.TrimPrefix(s, "0x"))

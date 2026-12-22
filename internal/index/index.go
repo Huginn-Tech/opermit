@@ -28,7 +28,7 @@ type indexer struct {
 	// EntryPoints seen to use the standard hash formula. For these, the
 	// hash of an operation the chain never revealed can be computed.
 	standard map[string]bool
-	noTrace  map[string]int // failed trace requests by transaction
+	noTrace  map[string]int // failed trace requests by transaction, until a step is stored
 }
 
 // Run indexes until ctx is cancelled. Errors are logged and retried.
@@ -163,7 +163,11 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 		}
 		blocks = append(blocks, sb)
 	}
-	return len(blocks), ix.db.Save(ctx, blocks)
+	if err := ix.db.Save(ctx, blocks); err != nil {
+		return 0, err
+	}
+	clear(ix.noTrace)
+	return len(blocks), nil
 }
 
 func isHandleOps(input string) bool {
@@ -187,17 +191,19 @@ func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.
 		return nil, errors.New("receipt is from another block")
 	}
 	// A trace the node cannot produce must not stop the index: after three
-	// attempts the bundle is stored without one.
+	// attempts the bundle is stored without one. The count is kept until the
+	// step is stored, or each further such transaction in the step would
+	// triple the attempts.
 	var trace *eth.Call
-	err := ix.rpc.Call(ctx, &trace, "debug_traceTransaction", tx.Hash, map[string]string{"tracer": "callTracer"})
-	if err != nil {
-		if ix.noTrace[tx.Hash]++; ix.noTrace[tx.Hash] < 3 {
-			return nil, err
+	if ix.noTrace[tx.Hash] < 3 {
+		if err := ix.rpc.Call(ctx, &trace, "debug_traceTransaction", tx.Hash, eth.Tracer); err != nil {
+			if ix.noTrace[tx.Hash]++; ix.noTrace[tx.Hash] < 3 {
+				return nil, err
+			}
+			slog.Warn("stored without trace", "tx", tx.Hash, "err", err)
+			trace = nil
 		}
-		slog.Warn("stored without trace", "tx", tx.Hash, "err", err)
-		trace = nil
 	}
-	delete(ix.noTrace, tx.Hash)
 
 	result, err := aa.Analyze(tx.To, ix.chain, tx.Input, &rc, trace)
 	if err != nil {

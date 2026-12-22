@@ -101,13 +101,13 @@ func (n *walletNode) answer(r request) string {
 	case "eth_blockNumber":
 		return fmt.Sprintf(`"result":"0x%x"`, n.block)
 	case "debug_traceCall":
-		if !strings.Contains(string(r.Params[2]), "onlyTopCall") {
-			n.simulations++
-			return `"result":` + string(n.trace)
-		}
 		var call map[string]string
 		if err := json.Unmarshal(r.Params[0], &call); err != nil {
 			n.t.Error(err)
+		}
+		if call["from"] == zeroAddress { // a validation; a dry run is from the wallet
+			n.simulations++
+			return `"result":` + string(n.trace)
 		}
 		n.dryRuns = append(n.dryRuns, call)
 		for sender, reason := range n.invalid {

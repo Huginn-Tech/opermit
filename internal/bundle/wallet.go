@@ -310,9 +310,7 @@ func (w *Wallet) settle(ctx context.Context) (*Outcome, error) {
 
 func (w *Wallet) revertReason(ctx context.Context, hash string) (string, error) {
 	var call eth.Call
-	err := w.node.Call(ctx, &call, "debug_traceTransaction", hash, map[string]any{
-		"tracer": "callTracer", "tracerConfig": map[string]bool{"onlyTopCall": true},
-	})
+	err := w.node.Call(ctx, &call, "debug_traceTransaction", hash, eth.Tracer)
 	var e *eth.Error
 	if errors.As(err, &e) {
 		slog.Warn("reverted bundle not traced", "tx", hash, "err", err)

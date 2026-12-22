@@ -44,6 +44,8 @@ var tooMuchValidation = &aa.Rejection{
 	Message: fmt.Sprintf("verification gas limits add up to more than %d", maxValidationGas),
 }
 
+var tooManyCalls = &aa.Rejection{Code: aa.InvalidFields, Message: "the operation makes more calls than can be simulated"}
+
 // traceHandleOps traces handleOps([op], 0x0) on the state after a block, with
 // gas for the operation to use the given amount.
 func traceHandleOps(ctx context.Context, node *eth.Client, op aa.Op, use uint64, block string) (*eth.Call, error) {
@@ -62,6 +64,9 @@ func traceHandleOps(ctx context.Context, node *eth.Client, op aa.Op, use uint64,
 		"gas":                  "0x" + strconv.FormatUint(gas, 16),
 		"maxFeePerGas":         "0x" + op.MaxFeePerGas.Text(16),
 		"maxPriorityFeePerGas": "0x" + op.MaxPriorityFeePerGas.Text(16),
-	}, block, map[string]string{"tracer": "callTracer"})
+	}, block, eth.Tracer)
+	if err == nil && trace.Truncated {
+		err = tooManyCalls
+	}
 	return trace, err
 }

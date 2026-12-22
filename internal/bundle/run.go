@@ -308,7 +308,7 @@ func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, fees eth
 		"gas":                  hexGas(gas),
 		"maxFeePerGas":         hexGas(fees.Max),
 		"maxPriorityFeePerGas": hexGas(fees.Tip),
-	}, "latest", map[string]any{"tracer": "callTracer", "tracerConfig": map[string]bool{"onlyTopCall": true}})
+	}, "latest", eth.Tracer)
 	if err != nil || call.Error == "" {
 		return "", err
 	}

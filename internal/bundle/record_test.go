@@ -103,7 +103,7 @@ func minedBundle(t *testing.T, node *eth.Client, hash string) (recording, aa.Op)
 	res, err := node.Batch(context.Background(), []eth.Request{
 		{Method: "eth_getTransactionByHash", Params: []any{hash}},
 		{Method: "eth_getTransactionReceipt", Params: []any{hash}},
-		{Method: "debug_traceTransaction", Params: []any{hash, map[string]string{"tracer": "callTracer"}}},
+		{Method: "debug_traceTransaction", Params: []any{hash, eth.Tracer}},
 	})
 	if err != nil {
 		t.Fatal(err)
