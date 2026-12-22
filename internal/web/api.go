@@ -62,7 +62,7 @@ type operation struct {
 	Factory                string          `json:"factory,omitempty"`
 	ActualGasCost          string          `json:"actualGasCost,omitempty"`
 	ActualGasUsed          int64           `json:"actualGasUsed,omitempty"`
-	ValidationGas          int64           `json:"validationGas"`
+	ValidationGas          int64           `json:"validationGas,omitempty"`
 	PaymasterValidationGas int64           `json:"paymasterValidationGas,omitempty"`
 	ValidationCalls        []aa.CallStat   `json:"validationCalls,omitempty"`
 	SignatureBytes         int             `json:"signatureBytes"`
@@ -373,6 +373,9 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 			"userOperation": o.UserOp, "entryPoint": o.EntryPoint,
 			"blockNumber": quantity(o.Block), "blockHash": o.BlockHash, "transactionHash": o.TxHash,
 		}, nil
+	}
+	if o.Outcome == aa.NotExecuted { // no event, so nothing a receipt could say
+		return nil, nil
 	}
 
 	receipt, err := s.rpcDB.Receipt(ctx, o.TxHash)

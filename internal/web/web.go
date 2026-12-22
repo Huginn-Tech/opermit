@@ -333,7 +333,11 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	var ops []store.Op
 	var err error
 	if at := r.PathValue("index"); at != "" {
-		i, _ := strconv.ParseInt(at, 10, 32)
+		i, bad := strconv.ParseUint(at, 10, 31)
+		if bad != nil {
+			s.missing(w, r, "This transaction has no user operation at that index.")
+			return
+		}
 		ops, err = s.db.OpAt(r.Context(), hash, int32(i))
 		if err == nil && len(ops) > 0 && ops[0].Hash != "" {
 			var all []store.Op

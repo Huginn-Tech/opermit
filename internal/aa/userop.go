@@ -167,9 +167,13 @@ func (o Op) Fields(version string) map[string]any {
 		m["paymasterAndData"] = eth.Hex(o.PaymasterAndData)
 		return m
 	}
+	// A field too short to split stays packed, so that the fields still give
+	// the operation's hash.
 	if f := o.InitCode; len(f) >= 20 {
 		m["factory"] = eth.Hex(f[:20])
 		m["factoryData"] = eth.Hex(f[20:])
+	} else if len(f) > 0 {
+		m["initCode"] = eth.Hex(f)
 	}
 	if p := o.PaymasterAndData; len(p) >= 52 {
 		verification, postOp := o.PaymasterGas()
@@ -177,6 +181,8 @@ func (o Op) Fields(version string) map[string]any {
 		m["paymasterVerificationGasLimit"] = q(verification)
 		m["paymasterPostOpGasLimit"] = q(postOp)
 		m["paymasterData"] = eth.Hex(p[52:])
+	} else if len(p) > 0 {
+		m["paymasterAndData"] = eth.Hex(p)
 	}
 	return m
 }

@@ -167,3 +167,13 @@ func TestParseOpNoPaymasterData(t *testing.T) {
 		t.Errorf("paymasterAndData %x", got.PaymasterAndData)
 	}
 }
+
+// A v0.7 field too short to split is returned packed.
+func TestFieldsShort(t *testing.T) {
+	op, _ := decodeOne(t, load(t, "simulations/valid-paymaster"))
+	op.PaymasterAndData, op.InitCode = op.PaymasterAndData[:20], []byte{1}
+	m := op.Fields("0.7")
+	if m["paymasterAndData"] != eth.Hex(op.PaymasterAndData) || m["initCode"] != "0x01" || m["paymaster"] != nil {
+		t.Errorf("got %v", m)
+	}
+}
