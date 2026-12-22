@@ -170,10 +170,11 @@ type Call struct {
 // Tracer is the configuration every trace is asked with. The node's own
 // callTracer keeps the whole input of every call, so a transaction that
 // repeats one large call makes the node hold gigabytes. This tracer has the
-// same shape and keeps what Cupel reads: 10,000 calls, the first 68 bytes of
-// an input (all of it for the calls the top call makes), 4,096 bytes of an
-// output, and one megabyte of inputs and outputs in all. The top call's own
-// input is left out. The node stops a trace at the timeout.
+// same shape and keeps what Cupel reads: 10,000 calls no more than 50 deep,
+// the first 68 bytes of an input (all of it for the calls the top call makes),
+// 4,096 bytes of an output, and one megabyte of inputs and outputs in all. The
+// top call's own input is left out. The node stops a trace at the timeout, and
+// cannot return one nested much deeper.
 var Tracer = map[string]string{"tracer": tracer, "timeout": "2s"}
 
 const tracer = `{
@@ -181,7 +182,7 @@ root: {calls: []}, open: null, n: 0, left: 1 << 20,
 enter: function(f) {
 	if (!this.open) this.open = [this.root];
 	var up = this.open[this.open.length - 1], c = null;
-	if (up && this.n < 10000) {
+	if (up && this.n < 10000 && this.open.length <= 50) {
 		this.n++;
 		var i = f.getInput();
 		i = this.open.length > 1 && i.length > 68 ? i.slice(0, 68) : this.keep(i, i.length);
@@ -212,7 +213,7 @@ result: function(ctx) {
 	r.from = toHex(ctx.from);
 	r.to = toHex(ctx.to);
 	r.gasUsed = '0x' + ctx.gasUsed.toString(16);
-	r.output = toHex(this.keep(ctx.output, 4096));
+	r.output = toHex(ctx.output.length > 4096 ? ctx.output.slice(0, 4096) : ctx.output);
 	if (ctx.error) r.error = ctx.error;
 	return r;
 }}`

@@ -193,16 +193,18 @@ func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.
 	if rc.BlockHash != block {
 		return nil, errors.New("receipt is from another block")
 	}
-	// A trace the node cannot produce must not stop the index: after three
-	// attempts the bundle is stored without one. The count is kept until the
-	// step is stored, or each further such transaction in the step would
-	// triple the attempts.
+	// A trace the node cannot produce must not stop the index: the bundle is
+	// stored without one when the node refuses, as at the trace timeout, or
+	// after three failed requests. The count is kept until the step is stored,
+	// or each further such transaction in the step would triple the attempts.
 	var trace *eth.Call
 	if ix.noTrace[tx.Hash] < 3 {
 		if err := ix.rpc.Call(ctx, &trace, "debug_traceTransaction", tx.Hash, eth.Tracer); err != nil {
-			if ix.noTrace[tx.Hash]++; ix.noTrace[tx.Hash] < 3 {
+			var refused *eth.Error
+			if ix.noTrace[tx.Hash]++; !errors.As(err, &refused) && ix.noTrace[tx.Hash] < 3 {
 				return nil, err
 			}
+			ix.noTrace[tx.Hash] = 3
 			slog.Warn("stored without trace", "tx", tx.Hash, "err", err)
 			trace = nil
 		}

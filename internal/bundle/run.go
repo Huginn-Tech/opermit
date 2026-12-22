@@ -176,12 +176,18 @@ func (b *Bundler) record(ctx context.Context, out *Outcome) error {
 	case Cancelled:
 		to = store.Pending // to be sent again, or dropped if it has become invalid
 	case Reverted:
+		// With the index behind, nobody is blamed: the operation may have
+		// been included elsewhere, and waiting longer would stop every bundle.
 		elsewhere, err := b.includedElsewhere(ctx, hash, out.Reason)
-		if err != nil {
+		behind := errors.Is(err, errBehind)
+		if err != nil && !behind {
 			return err
 		}
 		if !elsewhere {
-			to, reason, blamed = store.Failed, out.Reason, blame(op, out.Reason)
+			to, reason = store.Failed, out.Reason
+			if !behind {
+				blamed = blame(op, out.Reason)
+			}
 		}
 	}
 	if out.Lost > 0 || blamed != "" {
@@ -221,6 +227,8 @@ func blame(op aa.Op, reason string) string {
 	return ""
 }
 
+var errBehind = errors.New("the index is behind the chain")
+
 // includedElsewhere reports whether an operation fails for this reason because
 // another bundle already included it. It waits up to 10 seconds for the index
 // to reach the latest block.
@@ -241,7 +249,7 @@ func (b *Bundler) includedElsewhere(ctx context.Context, hash, reason string) (b
 			break
 		}
 		if try == 10 {
-			return false, errors.New("the index is behind the chain")
+			return false, errBehind
 		}
 		select {
 		case <-ctx.Done():
