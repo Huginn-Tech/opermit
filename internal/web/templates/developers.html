@@ -12,8 +12,15 @@
     <dd>Receipt of an included user operation: success, reason, actual gas cost and gas used, its logs and the transaction receipt. <code>null</code> when the operation was never included.</dd>
     <dt><code>eth_getUserOperationByHash</code></dt>
     <dd>The user operation with its EntryPoint, block and transaction hash.</dd>
-    <dt><code>eth_supportedEntryPoints</code></dt>
+    {{if .Bundler}}<dt><code>eth_supportedEntryPoints</code></dt>
+    <dd>The EntryPoint that operations can be sent to: the canonical version 0.7.</dd>
+    <dt><code>eth_sendUserOperation</code></dt>
+    <dd>Takes a v0.7 user operation and the EntryPoint address. Returns the hash of the operation. Once it is sent, <code>eth_getUserOperationByHash</code> returns it with <code>null</code> block fields until it is indexed. ERC-7562 rules are not enforced: this is a testnet service.</dd>
+    <dt><code>eth_estimateUserOperationGas</code></dt>
+    <dd>Takes the same parameters, with gas and fee fields optional, and returns the gas fields. The signature may be a placeholder of the right length. State overrides are not supported. A batch may hold at most 5 sends and estimates. Error <code>-32504</code> means too many requests, or a sender, factory or paymaster that is banned or at its limit.</dd>
+    {{else}}<dt><code>eth_supportedEntryPoints</code></dt>
     <dd>EntryPoint addresses with indexed operations, versions 0.6 and 0.7.</dd>
+    {{end}}
     <dt><code>eth_chainId</code></dt>
     <dd>Chain id of QMS Testnet.</dd>
   </dl>

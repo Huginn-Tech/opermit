@@ -32,7 +32,7 @@ func main() {
 		case "index":
 			err = index.Run(ctx, node, db)
 		case "serve":
-			err = web.Serve(ctx, env("LISTEN", ":8080"), env("EXPLORER_URL", "https://testnet.qmsscan.io"), db)
+			err = web.Serve(ctx, env("LISTEN", ":8080"), env("EXPLORER_URL", "https://testnet.qmsscan.io"), os.Getenv("BUNDLER_URL"), db)
 		case "bundle":
 			err = runBundler(ctx, node, db)
 		}

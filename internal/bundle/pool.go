@@ -35,6 +35,7 @@ type poolStorage interface {
 	AddPoolOp(ctx context.Context, op store.PoolOp, replaces string) error
 	MovePoolOp(ctx context.Context, hash, from, to, reason, blamed string) (bool, error)
 	Banned(ctx context.Context, addresses []string) (string, error)
+	PrunePool(ctx context.Context) error
 
 	// The index.
 	GasLost(ctx context.Context, bundler string) (uint64, error)

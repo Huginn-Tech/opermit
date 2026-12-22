@@ -101,6 +101,14 @@ func (db *DB) MovePoolOp(ctx context.Context, hash, from, to, reason, blamed str
 	return tag.RowsAffected() == 1, err
 }
 
+// PrunePool deletes operations that were finished three days ago. Bans are
+// read from these rows, so they must stay for more than a day.
+func (db *DB) PrunePool(ctx context.Context) error {
+	_, err := db.pool.Exec(ctx, `
+		delete from pool where state not in ('pending', 'sent') and updated < now() - interval '3 days'`)
+	return err
+}
+
 // Banned returns the first of the addresses found to be banned, or "".
 func (db *DB) Banned(ctx context.Context, addresses []string) (string, error) {
 	var banned string

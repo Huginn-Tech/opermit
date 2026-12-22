@@ -1,4 +1,4 @@
-// Package web serves the site, the REST API and the read RPC.
+// Package web serves the site, the REST API and the RPC.
 package web
 
 import (
@@ -22,15 +22,21 @@ import (
 var files embed.FS
 
 type server struct {
-	db    *store.DB
-	pages map[string]*template.Template
+	db      *store.DB
+	rpcDB   rpcStorage // db, as far as the RPC uses it
+	bundler *bundler   // nil without one
+	pages   map[string]*template.Template
 }
 
 // Serve runs the HTTP server until ctx ends. Address links point to the
-// block explorer at explorerURL.
-func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
+// block explorer at explorerURL. The RPC forwards to the bundle process at
+// bundlerURL unless that is empty.
+func Serve(ctx context.Context, addr, explorerURL, bundlerURL string, db *store.DB) error {
 	explorer = strings.TrimRight(explorerURL, "/")
-	s := &server{db: db, pages: map[string]*template.Template{}}
+	s := &server{db: db, rpcDB: db, pages: map[string]*template.Template{}}
+	if bundlerURL != "" {
+		s.bundler = newBundler(bundlerURL)
+	}
 	for _, name := range []string{"home", "op", "tx", "account", "list", "developers", "missing"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(files,
 			"templates/layout.html", "templates/"+name+".html"))
@@ -77,10 +83,11 @@ func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
 }
 
 type page struct {
-	Title  string
-	Query  string
-	Status store.Status
-	Data   any
+	Title   string
+	Query   string
+	Status  store.Status
+	Bundler bool // the RPC accepts operations
+	Data    any
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name, title string, data any) {
@@ -90,7 +97,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name, 
 		return
 	}
 	var buf bytes.Buffer
-	p := page{Title: title, Query: r.URL.Query().Get("q"), Status: status, Data: data}
+	p := page{Title: title, Query: r.URL.Query().Get("q"), Status: status, Bundler: s.bundler != nil, Data: data}
 	if err := s.pages[name].ExecuteTemplate(&buf, "layout", p); err != nil {
 		s.fail(w, err)
 		return

@@ -71,7 +71,7 @@ create table if not exists wallet_txs (
   cancel      boolean not null
 );
 
--- User operations the bundler accepted. A finished one stays.
+-- User operations the bundler accepted. A finished one stays for three days.
 create table if not exists pool (
   hash        text primary key,
   sender      text not null,

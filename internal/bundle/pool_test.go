@@ -87,6 +87,8 @@ func (p *memoryPool) Banned(_ context.Context, addresses []string) (string, erro
 	return "", nil
 }
 
+func (p *memoryPool) PrunePool(context.Context) error { return nil }
+
 func (p *memoryPool) GasLost(context.Context, string) (uint64, error) { return p.lost, nil }
 
 func (p *memoryPool) KnownGas(_ context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error) {

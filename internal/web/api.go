@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/bundle"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -232,7 +233,23 @@ func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
 	s.json(w, http.StatusOK, res)
 }
 
-// The read RPC answers the ERC-4337 methods that need no mempool.
+// The RPC answers the ERC-4337 methods that read, and hands the two that send
+// and estimate to the bundler if there is one.
+
+const (
+	maxBody  = maxCalls*maxCall + 64<<10 // bytes, room for a full batch
+	bodyTime = 10 * time.Second          // to receive them
+	rpcTime  = 30 * time.Second          // to answer, but for a forwarded call that is running then
+)
+
+// rpcStorage is the part of *store.DB the RPC needs.
+type rpcStorage interface {
+	Meta(ctx context.Context, key string) (string, error)
+	EntryPoints(ctx context.Context) ([]string, error)
+	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
+	Receipt(ctx context.Context, tx string) (json.RawMessage, error)
+	PoolOp(ctx context.Context, hash string) (*store.PoolOp, error)
+}
 
 type rpcRequest struct {
 	ID     json.RawMessage `json:"id"`
@@ -241,21 +258,30 @@ type rpcRequest struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int               `json:"code"`
+	Message string            `json:"message"`
+	Data    map[string]string `json:"data,omitempty"`
 }
 
 func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	conn := http.NewResponseController(w)
+	conn.SetReadDeadline(time.Now().Add(bodyTime))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err == nil {
+		conn.SetReadDeadline(time.Time{})
+	}
 	body = bytes.TrimSpace(body)
+	ctx, cancel := context.WithTimeout(r.Context(), rpcTime)
+	defer cancel()
+	c := &caller{addr: clientOf(r)}
 	refuse := func(code int, message string) {
-		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{code, message}})
+		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{Code: code, Message: message}})
 	}
 	switch {
 	case err != nil || !json.Valid(body):
 		refuse(-32700, "parse error")
 	case body[0] != '[':
-		s.json(w, http.StatusOK, s.answer(r.Context(), body))
+		s.json(w, http.StatusOK, s.answer(ctx, c, body))
 	default:
 		var batch []json.RawMessage
 		if json.Unmarshal(body, &batch); len(batch) == 0 || len(batch) > 50 {
@@ -264,19 +290,19 @@ func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
 		}
 		out := make([]map[string]any, len(batch))
 		for i, q := range batch {
-			out[i] = s.answer(r.Context(), q)
+			out[i] = s.answer(ctx, c, q)
 		}
 		s.json(w, http.StatusOK, out)
 	}
 }
 
-func (s *server) answer(ctx context.Context, raw json.RawMessage) map[string]any {
+func (s *server) answer(ctx context.Context, c *caller, raw json.RawMessage) map[string]any {
 	var q rpcRequest
 	if json.Unmarshal(raw, &q) != nil || q.Method == "" {
-		return map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{-32600, "invalid request"}}
+		return map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{Code: -32600, Message: "invalid request"}}
 	}
 	res := map[string]any{"jsonrpc": "2.0", "id": q.ID}
-	result, err := s.call(ctx, q)
+	result, err := s.call(ctx, c, q)
 	switch e := err.(type) {
 	case nil:
 		res["result"] = result
@@ -284,35 +310,49 @@ func (s *server) answer(ctx context.Context, raw json.RawMessage) map[string]any
 		res["error"] = e
 	default:
 		slog.Error("rpc", "method", q.Method, "err", err)
-		res["error"] = rpcError{-32603, "internal error"}
+		res["error"] = rpcError{Code: -32603, Message: "internal error"}
 	}
 	return res
 }
 
 func (e rpcError) Error() string { return e.Message }
 
-func (s *server) call(ctx context.Context, q rpcRequest) (any, error) {
+func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error) {
+	methods := "eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"
+	if s.bundler != nil {
+		switch q.Method {
+		case "eth_sendUserOperation", "eth_estimateUserOperationGas":
+			return s.bundler.forward(ctx, c, q)
+		case "eth_supportedEntryPoints":
+			return []string{entryPoint}, nil
+		}
+		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, " + methods
+	}
 	switch q.Method {
 	case "eth_chainId":
-		return s.db.Meta(ctx, store.Chain)
+		return s.rpcDB.Meta(ctx, store.Chain)
 	case "eth_supportedEntryPoints":
-		return s.db.EntryPoints(ctx)
+		return s.rpcDB.EntryPoints(ctx)
 	case "eth_getUserOperationByHash", "eth_getUserOperationReceipt":
 	default:
-		return nil, rpcError{-32601, "method not available: this endpoint serves eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"}
+		return nil, rpcError{Code: -32601, Message: "method not available: this endpoint serves " + methods}
 	}
 
 	var params []string
 	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
-		return nil, rpcError{-32602, "expected one 32-byte user operation hash"}
+		return nil, rpcError{Code: -32602, Message: "expected one 32-byte user operation hash"}
 	}
-	ops, err := s.db.OpsByHash(ctx, strings.ToLower(params[0]))
+	hash := strings.ToLower(params[0])
+	ops, err := s.rpcDB.OpsByHash(ctx, hash)
 	if err != nil {
 		return nil, err
 	}
 	// An operation that only ever appeared in reverted bundles was never
 	// included, so it has no receipt.
 	if len(ops) == 0 || ops[0].Outcome == aa.Reverted {
+		if s.bundler != nil && q.Method == "eth_getUserOperationByHash" {
+			return s.sent(ctx, hash)
+		}
 		return nil, nil
 	}
 	o := ops[0]
@@ -323,7 +363,7 @@ func (s *server) call(ctx context.Context, q rpcRequest) (any, error) {
 		}, nil
 	}
 
-	receipt, err := s.db.Receipt(ctx, o.TxHash)
+	receipt, err := s.rpcDB.Receipt(ctx, o.TxHash)
 	if err != nil {
 		return nil, err
 	}
@@ -352,6 +392,20 @@ func (s *server) call(ctx context.Context, q rpcRequest) (any, error) {
 		res["reason"] = o.Reason
 	}
 	return res, nil
+}
+
+// sent returns an operation the bundler has sent and the index has yet to see.
+// The rest of the pool is not shown: somebody else could get a pending
+// operation included first, and the bundler would pay for a reverted bundle.
+func (s *server) sent(ctx context.Context, hash string) (any, error) {
+	o, err := s.rpcDB.PoolOp(ctx, hash)
+	if err != nil || o == nil || o.State != store.Sent && o.State != store.Included {
+		return nil, err
+	}
+	return map[string]any{
+		"userOperation": o.UserOp, "entryPoint": bundle.EntryPoint,
+		"blockNumber": nil, "blockHash": nil, "transactionHash": nil,
+	}, nil
 }
 
 func quantity(n int64) string { return "0x" + strconv.FormatInt(n, 16) }

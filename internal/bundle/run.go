@@ -43,7 +43,14 @@ func (b *Bundler) Run(ctx context.Context, addr string) error {
 	slog.Info("bundler started", "wallet", b.wallet.Address, "addr", addr)
 
 	var last eth.Uint
+	var pruned time.Time
 	for {
+		if time.Since(pruned) > time.Hour {
+			pruned = time.Now()
+			if err := b.db.PrunePool(ctx); err != nil && ctx.Err() == nil {
+				slog.Error("prune the pool", "err", err)
+			}
+		}
 		wait := time.Second
 		var head eth.Uint
 		err := b.node.Call(ctx, &head, "eth_blockNumber")
