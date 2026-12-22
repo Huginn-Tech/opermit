@@ -25,8 +25,8 @@ const (
 	// simulation does not enforce it.
 	maxTransactionGas = 1 << 24
 
-	// maxLost is the loss in a day, in wei, that stops the bundler: 0.5 QMS.
-	maxLost = 500_000_000_000_000_000
+	// maxLost is the loss in a day, in wei, that stops the bundler: 5 QMS.
+	maxLost = 5_000_000_000_000_000_000
 )
 
 // poolStorage is the part of *store.DB the pool and the loop need.
