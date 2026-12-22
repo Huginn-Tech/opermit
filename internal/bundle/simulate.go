@@ -1,4 +1,4 @@
-// Package bundle checks user operations against a node before they are sent.
+// Package bundle accepts user operations and sends them to the EntryPoint.
 package bundle
 
 import (

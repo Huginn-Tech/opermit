@@ -106,6 +106,15 @@ func OpenWallet(ctx context.Context, node *eth.Client, db storage, key *secp256k
 // a restart it is true until Check has returned the outcome, possibly again.
 func (w *Wallet) Outstanding() bool { return len(w.sent) > 0 && !w.settled }
 
+// Input returns the calldata of the bundle the last nonce was signed for, or
+// nil if the wallet has sent none.
+func (w *Wallet) Input() []byte {
+	if len(w.sent) == 0 {
+		return nil
+	}
+	return w.sent[0].Input // later attempts are the same bundle or a cancellation
+}
+
 // Send signs, stores and broadcasts a bundle at the network's price, which may
 // later be raised up to the ceiling. After an error nothing is outstanding,
 // unless a reorg brought the previous transaction back. Without one the bundle
@@ -155,8 +164,8 @@ func (w *Wallet) Send(ctx context.Context, input string, gas uint64, ceiling eth
 
 // Check is called once per block while a transaction is outstanding. It
 // returns the outcome once there is one. Until then it returns nil and
-// replaces a transaction that waits too long. A caller that finds the bundle
-// no longer valid calls Cancel first.
+// replaces a transaction that waits too long. A caller that then finds the
+// bundle no longer valid calls Cancel.
 func (w *Wallet) Check(ctx context.Context) (*Outcome, error) {
 	if len(w.sent) == 0 {
 		return nil, nil
@@ -312,9 +321,13 @@ func (w *Wallet) revertReason(ctx context.Context, hash string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	_, reason := aa.DecodeRevert(eth.Bytes(call.Output))
-	if reason == "" {
-		reason = call.Error // such as "out of gas"
+	return whyReverted(&call), nil
+}
+
+// whyReverted reads the top call of a trace.
+func whyReverted(call *eth.Call) string {
+	if _, reason := aa.DecodeRevert(eth.Bytes(call.Output)); reason != "" {
+		return reason
 	}
-	return reason, nil
+	return call.Error // such as "out of gas"
 }

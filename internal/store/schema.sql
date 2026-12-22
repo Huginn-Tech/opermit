@@ -70,3 +70,24 @@ create table if not exists wallet_txs (
   ceiling_tip bigint not null,
   cancel      boolean not null
 );
+
+-- User operations the bundler accepted. A finished one stays.
+create table if not exists pool (
+  hash        text primary key,
+  sender      text not null,
+  nonce       numeric not null,
+  factory     text,
+  paymaster   text,
+  max_fee     bigint not null,
+  tip         bigint not null,
+  valid_until bigint not null, -- unix time, 0 for no limit
+  received    timestamptz not null,
+  state       text not null,   -- pending, sent, included, failed or dropped
+  reason      text,
+  blamed      text,            -- the address at fault for a reverted bundle
+  updated     timestamptz not null default now(),
+  userop      jsonb not null
+);
+create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
+create index if not exists pool_blamed on pool (blamed) where blamed is not null;
+create index if not exists ops_factory on ops (factory);

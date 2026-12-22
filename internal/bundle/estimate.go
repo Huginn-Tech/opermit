@@ -36,7 +36,10 @@ const (
 	preVerificationMargin = 1_000
 )
 
-var errOutOfGas = errors.New("validation runs out of gas within the estimated limits")
+var errOutOfGas error = &aa.Rejection{
+	Code:    aa.InvalidFields,
+	Message: "validation runs out of gas within the estimated limits",
+}
 
 // EstimateGas returns the gas fields for an operation on the state after a
 // block, such as "latest". An operation that fails is reported as an

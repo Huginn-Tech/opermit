@@ -15,7 +15,9 @@ const (
 	InvalidFields         = -32602
 	rejected              = -32500 // by the EntryPoint or the account
 	rejectedByPaymaster   = -32501
+	RoleConflict          = -32502 // a sender that is another operation's factory or paymaster
 	outOfTimeRange        = -32503
+	Throttled             = -32504 // banned, or at its limit
 	unsupportedAggregator = -32506
 	invalidSignature      = -32507
 	paymasterDepositLow   = -32508

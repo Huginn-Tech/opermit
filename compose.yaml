@@ -35,5 +35,19 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  bundler:
+    profiles: [bundler] # started only with --profile bundler
+    build: .
+    command: bundle
+    environment:
+      RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
+      DATABASE_URL: postgres://cupel:cupel@db/cupel
+      BUNDLE_ADDR: ":8611" # reachable by the other services only
+      BUNDLER_KEY: # from the environment
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   db:

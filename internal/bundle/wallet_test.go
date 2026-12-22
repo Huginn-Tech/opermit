@@ -36,7 +36,7 @@ func (db *memoryDB) DropSent(_ context.Context, hash string) error {
 	return nil
 }
 
-// walletNode is a node as the wallet sees it.
+// walletNode is a node as the wallet and the loop see it.
 type walletNode struct {
 	t        *testing.T
 	client   *eth.Client
@@ -49,6 +49,11 @@ type walletNode struct {
 	receipts map[string]string // status by hash
 	output   string            // of a traced transaction
 	got      []string          // every transaction broadcast
+
+	trace       json.RawMessage     // of any operation that is simulated
+	simulations int                 // how many were
+	invalid     map[string]string   // why bundles with an operation of this sender revert
+	dryRuns     []map[string]string // calls that ran a bundle
 }
 
 const testNonce = 17
@@ -93,6 +98,24 @@ func (n *walletNode) answer(r request) string {
 	switch r.Method {
 	case "eth_chainId":
 		return `"result":"0x4c18"`
+	case "eth_blockNumber":
+		return fmt.Sprintf(`"result":"0x%x"`, n.block)
+	case "debug_traceCall":
+		if !strings.Contains(string(r.Params[2]), "onlyTopCall") {
+			n.simulations++
+			return `"result":` + string(n.trace)
+		}
+		var call map[string]string
+		if err := json.Unmarshal(r.Params[0], &call); err != nil {
+			n.t.Error(err)
+		}
+		n.dryRuns = append(n.dryRuns, call)
+		for sender, reason := range n.invalid {
+			if strings.Contains(call["input"], sender[2:]) {
+				return fmt.Sprintf(`"result":{"output":%q,"error":"execution reverted"}`, failedOp(reason))
+			}
+		}
+		return `"result":{"output":"0x"}`
 	case "eth_getBlockByNumber":
 		return fmt.Sprintf(`"result":{"number":"0x%x","baseFeePerGas":"0x7"}`, n.block)
 	case "eth_maxPriorityFeePerGas":
@@ -122,6 +145,11 @@ func (n *walletNode) answer(r request) string {
 	}
 	n.t.Errorf("unexpected %s", r.Method)
 	return `"result":null`
+}
+
+// failedOp is the revert data of FailedOp(0, reason).
+func failedOp(reason string) string {
+	return fmt.Sprintf("0x220266b6%064x%064x%064x%x%s", 0, 64, len(reason), reason, strings.Repeat("00", -len(reason)&31))
 }
 
 // mine puts the transaction with the given hash in a block.
@@ -291,8 +319,7 @@ func TestWalletForeignTransaction(t *testing.T) {
 func TestWalletReverted(t *testing.T) {
 	w, n := newWallet(t)
 	hash := sendBundle(t, w, testCeiling)
-	n.output = "0x220266b6" + strings.Repeat("0", 64) + strings.Repeat("0", 62) + "40" + strings.Repeat("0", 62) + "1a" +
-		"4141323520696e76616c6964206163636f756e74206e6f6e6365000000000000"
+	n.output = failedOp("AA25 invalid account nonce")
 	n.mine(hash, "0x0")
 	checkOutcome(t, w, &Outcome{Hash: hash, Status: Reverted, Reason: "AA25 invalid account nonce"})
 }
