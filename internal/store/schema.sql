@@ -54,3 +54,19 @@ create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
 create index if not exists ops_paymaster on ops (paymaster);
 create index if not exists bundles_bundler on bundles (bundler);
+
+-- Every transaction the bundler's wallet signed with its last nonce, written
+-- before it is broadcast. The next nonce replaces them.
+create table if not exists wallet_txs (
+  hash        text primary key,
+  sender      text not null,
+  nonce       bigint not null,
+  raw         bytea not null,
+  input       bytea, -- null for a cancellation
+  gas         bigint not null,
+  max_fee     bigint not null,
+  tip         bigint not null,
+  ceiling_max bigint not null, -- fees a replacement may not pass
+  ceiling_tip bigint not null,
+  cancel      boolean not null
+);
