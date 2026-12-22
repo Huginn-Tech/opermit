@@ -78,12 +78,12 @@ func (db *DB) ops(ctx context.Context, details, rest string, args ...any) ([]Op,
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Op])
 }
 
-// OpsByHash returns the inclusions of a user operation, at most 50. One whose
+// OpsByHash returns the inclusions of a user operation, at most 10. One whose
 // hash follows the standard formula comes first, so a contract that emits
 // another operation's hash cannot take its place; then one that was not rolled
 // back.
 func (db *DB) OpsByHash(ctx context.Context, hash string) ([]Op, error) {
-	return db.ops(ctx, details, `where o.hash = $1 order by o.standard desc, o.outcome = 'reverted', b.block_number limit 50`, hash)
+	return db.ops(ctx, details, `where o.hash = $1 order by o.standard desc, o.outcome = 'reverted', b.block_number limit 10`, hash)
 }
 
 // OpAt returns the operation at an index of a bundle, or none.

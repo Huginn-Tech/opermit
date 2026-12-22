@@ -302,6 +302,12 @@ func (b *Bundler) send(ctx context.Context, o store.PoolOp, quote *eth.Quote) (b
 		return false, err
 	}
 	reason, err := b.dryRun(ctx, input, gas, quote.Fees, quote.Base)
+	var gaveUp *eth.Error
+	if errors.As(err, &gaveUp) {
+		// As at the trace timeout. Kept, the operation would take one of
+		// every round's dry runs until it expires.
+		reason, err = "the node could not run its bundle: "+gaveUp.Message, nil
+	}
 	if err != nil {
 		return false, err
 	}

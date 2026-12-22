@@ -134,13 +134,13 @@ func TestRoundUnderpaid(t *testing.T) {
 }
 
 // An operation the node cannot run does not hold up the others.
-func TestRoundSetsAside(t *testing.T) {
+func TestRoundNodeGivesUp(t *testing.T) {
 	b, n, db := newBundler(t)
 	bad := add(t, b, testOp(t, alice, 0, 3e8))
 	good := add(t, b, testOp(t, bob, 0, 2e8))
 	n.failing = map[string]bool{alice: true}
 	round(t, b)
-	db.checkState(t, bad, store.Pending, "")
+	db.checkState(t, bad, store.Dropped, "the node could not run its bundle: execution timeout")
 	db.checkState(t, good, store.Sent, "")
 
 	b, n, _ = newBundler(t)
