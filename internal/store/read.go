@@ -215,6 +215,26 @@ from ops o join bundles b using (tx_hash) group by 1 order by ops desc, last des
 	return pgx.CollectRows(rows, pgx.RowToStructByName[EntryPoint])
 }
 
+// RecentBlock is one of the latest blocks and how many user operations it holds.
+type RecentBlock struct {
+	Number int64     `db:"number"`
+	Hash   string    `db:"hash"`
+	Time   time.Time `db:"time"`
+	Ops    int       `db:"ops"`
+}
+
+// Blocks returns the latest blocks, newest first.
+func (db *DB) Blocks(ctx context.Context, limit int) ([]RecentBlock, error) {
+	rows, err := db.pool.Query(ctx, `
+select b.number, b.hash, b.time,
+       (select count(*) from ops o join bundles u using (tx_hash) where u.block_number = b.number)::int as ops
+from blocks b order by b.number desc limit $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[RecentBlock])
+}
+
 // Status is where the index stands.
 type Status struct {
 	Head, Finalized            int64

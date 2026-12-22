@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 func (s *server) api(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
+	mux.HandleFunc("GET /api/v1/blocks", s.apiBlocks)
 	mux.HandleFunc("GET /api/v1/operations", s.apiList)
 	mux.HandleFunc("GET /api/v1/operations/{hash}", s.apiOp)
 	mux.HandleFunc("GET /api/v1/bundles/{hash}", s.apiBundle)
@@ -116,15 +118,51 @@ func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// pageSize reads the limit parameter: 25 when absent, at most 100.
+func pageSize(q url.Values) (int, bool) {
+	v := q.Get("limit")
+	if v == "" {
+		return 25, true
+	}
+	n, err := strconv.Atoi(v)
+	return min(n, 100), err == nil && n > 0
+}
+
+func (s *server) apiBlocks(w http.ResponseWriter, r *http.Request) {
+	limit, ok := pageSize(r.URL.Query())
+	if !ok {
+		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
+		return
+	}
+	st, err := s.db.Status(r.Context())
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	blocks, err := s.db.Blocks(r.Context(), limit)
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	type block struct {
+		Number     int64     `json:"number"`
+		Hash       string    `json:"hash"`
+		Time       time.Time `json:"time"`
+		Operations int       `json:"operations"`
+		Finalized  bool      `json:"finalized"`
+	}
+	out := make([]block, len(blocks))
+	for i, b := range blocks {
+		out[i] = block{b.Number, b.Hash, b.Time.UTC(), b.Ops, b.Number <= st.Finalized}
+	}
+	s.json(w, http.StatusOK, map[string]any{"blocks": out})
+}
+
 func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	f, ok := filter(q)
-	limit := 25
-	if v := q.Get("limit"); v != "" {
-		n, err := strconv.Atoi(v)
-		limit, ok = min(n, 100), ok && err == nil && n > 0
-	}
-	if !ok {
+	limit, valid := pageSize(q)
+	if !ok || !valid {
 		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
 		return
 	}
