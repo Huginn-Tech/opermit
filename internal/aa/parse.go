@@ -1,0 +1,146 @@
+package aa
+
+import (
+	"encoding/json"
+	"fmt"
+	"math/big"
+	"regexp"
+	"strings"
+
+	"github.com/Huginn-Tech/cupel/internal/eth"
+)
+
+// ERC-7769 error codes.
+const (
+	InvalidFields         = -32602
+	rejected              = -32500 // by the EntryPoint or the account
+	rejectedByPaymaster   = -32501
+	outOfTimeRange        = -32503
+	unsupportedAggregator = -32506
+	invalidSignature      = -32507
+	paymasterDepositLow   = -32508
+)
+
+// Rejection is the JSON-RPC error a bundler answers with when it refuses an
+// operation.
+type Rejection struct {
+	Code    int               `json:"code"`
+	Message string            `json:"message"`
+	Data    map[string]string `json:"data,omitempty"`
+}
+
+func (r *Rejection) Error() string { return r.Message }
+
+// ParseOp reads a v0.7 user operation as eth_sendUserOperation receives it,
+// the reverse of Op.Fields. Its errors are Rejections.
+func ParseOp(raw json.RawMessage) (Op, error) {
+	f := &fields{}
+	if json.Unmarshal(raw, &f.m) != nil || f.m == nil {
+		f.fail("expected a user operation object")
+		return Op{}, f.err
+	}
+	// Dropping one of these would change what the account signed.
+	for _, name := range []string{"initCode", "paymasterAndData", "eip7702Auth"} {
+		if f.has(name) {
+			f.fail("field %s is not supported", name)
+		}
+	}
+	op := Op{
+		Sender:               eth.Hex(f.bytes("sender", isAddress)),
+		Nonce:                f.num("nonce", 256),
+		CallData:             f.bytes("callData", isBytes),
+		CallGasLimit:         f.num("callGasLimit", 120),
+		VerificationGasLimit: f.num("verificationGasLimit", 120),
+		PreVerificationGas:   f.num("preVerificationGas", 120),
+		MaxFeePerGas:         f.num("maxFeePerGas", 120),
+		MaxPriorityFeePerGas: f.num("maxPriorityFeePerGas", 120),
+		Signature:            f.bytes("signature", isBytes),
+	}
+	if f.with("factory", "factoryData") {
+		op.InitCode = append(f.bytes("factory", isAddress), f.bytes("factoryData", isBytes)...)
+	}
+	if f.with("paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData") {
+		limits := pair(f.num("paymasterVerificationGasLimit", 120), f.num("paymasterPostOpGasLimit", 120))
+		op.PaymasterAndData = append(f.bytes("paymaster", isAddress), limits...)
+		if f.has("paymasterData") {
+			op.PaymasterAndData = append(op.PaymasterAndData, f.bytes("paymasterData", isBytes)...)
+		}
+	}
+	if op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 {
+		f.fail("maxPriorityFeePerGas is higher than maxFeePerGas")
+	}
+	if f.err != nil {
+		return Op{}, f.err
+	}
+	return op, nil
+}
+
+var (
+	isAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
+	isBytes   = regexp.MustCompile(`^0x([0-9a-fA-F]{2})*$`)
+	isNumber  = regexp.MustCompile(`^0x[0-9a-fA-F]+$`)
+)
+
+// fields reads the members of an operation. The first bad one sets err and
+// reads return empty values, so callers read straight through and check err
+// once.
+type fields struct {
+	m   map[string]json.RawMessage
+	err error
+}
+
+func (f *fields) fail(format string, args ...any) {
+	if f.err == nil {
+		f.err = &Rejection{Code: InvalidFields, Message: fmt.Sprintf(format, args...)}
+	}
+}
+
+// has treats null as missing.
+func (f *fields) has(name string) bool {
+	v := f.m[name]
+	return len(v) > 0 && string(v) != "null"
+}
+
+// with reports whether the operation has the named member. The others may
+// not appear without it.
+func (f *fields) with(name string, others ...string) bool {
+	if f.has(name) {
+		return true
+	}
+	for _, o := range others {
+		if f.has(o) {
+			f.fail("field %s without %s", o, name)
+		}
+	}
+	return false
+}
+
+func (f *fields) hex(name string, form *regexp.Regexp) string {
+	if !f.has(name) {
+		f.fail("missing field %s", name)
+		return ""
+	}
+	var s string
+	if json.Unmarshal(f.m[name], &s) != nil || !form.MatchString(s) {
+		f.fail("invalid field %s", name)
+		return ""
+	}
+	return s
+}
+
+func (f *fields) bytes(name string, form *regexp.Regexp) []byte {
+	return eth.Bytes(f.hex(name, form))
+}
+
+// num reads a number. The EntryPoint takes gas and fees of up to 120 bits.
+func (f *fields) num(name string, bits int) *big.Int {
+	n, ok := new(big.Int).SetString(strings.TrimPrefix(f.hex(name, isNumber), "0x"), 16)
+	if !ok {
+		return new(big.Int)
+	}
+	if n.BitLen() > bits {
+		f.fail("field %s is too large", name)
+		return new(big.Int)
+	}
+	return n
+}

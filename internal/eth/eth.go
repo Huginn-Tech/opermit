@@ -28,6 +28,16 @@ type Request struct {
 	Params []any
 }
 
+// Error is an error object the node answered with.
+type Error struct {
+	Method  string          `json:"-"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data"` // revert data, for a call that reverted
+}
+
+func (e *Error) Error() string { return "rpc " + e.Method + ": " + e.Message }
+
 // maxReply bounds one reply, so a transaction built to have a huge trace
 // cannot exhaust memory.
 const maxReply = 256 << 20
@@ -65,9 +75,7 @@ func (c *Client) Batch(ctx context.Context, reqs []Request) ([]json.RawMessage, 
 	var replies []struct {
 		ID     int             `json:"id"`
 		Result json.RawMessage `json:"result"`
-		Error  *struct {
-			Message string `json:"message"`
-		} `json:"error"`
+		Error  *Error          `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxReply)).Decode(&replies); err != nil {
 		return nil, fmt.Errorf("rpc: %w", err)
@@ -78,7 +86,8 @@ func (c *Client) Batch(ctx context.Context, reqs []Request) ([]json.RawMessage, 
 			continue
 		}
 		if r.Error != nil {
-			return nil, fmt.Errorf("rpc %s: %s", reqs[r.ID].Method, r.Error.Message)
+			r.Error.Method = reqs[r.ID].Method
+			return nil, r.Error
 		}
 		out[r.ID] = r.Result
 	}

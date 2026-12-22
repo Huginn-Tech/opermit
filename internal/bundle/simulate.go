@@ -1,0 +1,58 @@
+// Package bundle checks user operations against a node before they are sent.
+package bundle
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+	"strconv"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
+)
+
+// EntryPoint is the canonical v0.7 EntryPoint, the only one supported.
+const EntryPoint = "0x0000000071727de22e5e9d8baf0edac6f37da032"
+
+const (
+	zeroAddress = "0x0000000000000000000000000000000000000000"
+
+	// maxValidationGas bounds what one request can make the node run.
+	// Accounts with post-quantum signatures use up to 5.9M.
+	maxValidationGas = 7_500_000
+)
+
+// Simulate validates an operation on the latest state. An operation that
+// fails is reported as an *aa.Rejection; other errors are the node's.
+func Simulate(ctx context.Context, node *eth.Client, op aa.Op) (*aa.Validation, error) {
+	limit, _ := op.PaymasterGas()
+	limit.Add(limit, op.VerificationGasLimit)
+	if limit.Cmp(big.NewInt(maxValidationGas)) > 0 {
+		return nil, &aa.Rejection{
+			Code:    aa.InvalidFields,
+			Message: fmt.Sprintf("verification gas limits add up to more than %d", maxValidationGas),
+		}
+	}
+	input := aa.EncodeHandleOps([]aa.Op{op}, zeroAddress)
+
+	// Enough for validation, not for a large execution. A call passes on at
+	// most 63/64 of the gas left, a calldata byte costs at most 40 (EIP-7623),
+	// and the rest is the transaction's 21,000 and the EntryPoint's own work.
+	gas := limit.Uint64()
+	gas += gas/32 + 40*uint64(len(input)/2) + 81_000
+
+	var trace eth.Call
+	err := node.Call(ctx, &trace, "debug_traceCall", map[string]string{
+		"from":                 zeroAddress,
+		"to":                   EntryPoint,
+		"input":                input,
+		"gas":                  "0x" + strconv.FormatUint(gas, 16),
+		"maxFeePerGas":         "0x" + op.MaxFeePerGas.Text(16),
+		"maxPriorityFeePerGas": "0x" + op.MaxPriorityFeePerGas.Text(16),
+	}, "latest", map[string]string{"tracer": "callTracer"})
+	if err != nil {
+		return nil, err
+	}
+	return aa.ReadValidation(op, &trace, uint64(time.Now().Unix()))
+}

@@ -1,0 +1,169 @@
+package aa
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+
+	"github.com/Huginn-Tech/cupel/internal/eth"
+)
+
+var validOps = []string{"simulations/valid", "simulations/valid-factory-paymaster", "simulations/valid-paymaster"}
+
+// decodeOne returns the only operation of a recorded bundle.
+func decodeOne(t *testing.T, fx fixture) (Op, *Bundle) {
+	t.Helper()
+	b, err := DecodeHandleOps(fx.Input)
+	if err != nil || len(b.Ops) != 1 {
+		t.Fatalf("decode: %v", err)
+	}
+	return b.Ops[0], b
+}
+
+// Mined bundles decode, pass through the JSON form and encode to the same bytes.
+func TestEncodeHandleOps(t *testing.T) {
+	for _, name := range validOps {
+		t.Run(name, func(t *testing.T) {
+			fx := load(t, name)
+			op, b := decodeOne(t, fx)
+			if EncodeHandleOps(b.Ops, b.Beneficiary) != fx.Input {
+				t.Error("encoded input differs")
+			}
+			raw, err := json.Marshal(op.Fields("0.7"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := ParseOp(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if EncodeHandleOps([]Op{parsed}, b.Beneficiary) != fx.Input {
+				t.Error("input encoded from JSON differs")
+			}
+		})
+	}
+}
+
+func TestEncodeTwoOps(t *testing.T) {
+	first, _ := decodeOne(t, load(t, validOps[0]))
+	second, _ := decodeOne(t, load(t, validOps[1]))
+	b, err := DecodeHandleOps(EncodeHandleOps([]Op{first, second}, first.Sender))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Ops) != 2 || b.Beneficiary != first.Sender {
+		t.Fatalf("%d ops for %s", len(b.Ops), b.Beneficiary)
+	}
+	for i, op := range []Op{first, second} {
+		if b.Ops[i].Hash("0.7", "", chain) != op.Hash("0.7", "", chain) {
+			t.Errorf("operation %d differs", i)
+		}
+	}
+}
+
+// The canonical EntryPoint passes its hash of the operation to the account.
+func TestCanonicalHash(t *testing.T) {
+	for _, name := range validOps {
+		fx := load(t, name)
+		op, _ := decodeOne(t, fx)
+		var got string
+		for i := range fx.Trace.Calls {
+			if c := &fx.Trace.Calls[i]; validateUserOp[callSelector(c)] {
+				got = eth.Hex(eth.Bytes(c.Input)[36:68])
+			}
+		}
+		if want := op.Hash("0.7", fx.EntryPoint, chain); got != want {
+			t.Errorf("%s: the chain has %q, computed %s", name, got, want)
+		}
+	}
+}
+
+// Expected values were computed apart from this code. With no validation gas
+// the EIP-7623 floor decides.
+func TestMinPreVerificationGas(t *testing.T) {
+	cases := []struct {
+		validation, want, floor uint64
+	}{
+		{3902211, 83398, 130313},
+		{2384768, 90741, 127460},
+		{1318583, 88770, 122580},
+	}
+	for i, c := range cases {
+		op, _ := decodeOne(t, load(t, validOps[i]))
+		if got := op.MinPreVerificationGas(c.validation); got != c.want {
+			t.Errorf("%s: %d, want %d", validOps[i], got, c.want)
+		}
+		if got := op.MinPreVerificationGas(0); got != c.floor {
+			t.Errorf("%s: floor %d, want %d", validOps[i], got, c.floor)
+		}
+	}
+	if s := eth.Hex(executeUserOp); s != "0x8dd7712f" {
+		t.Errorf("executeUserOp selector %s", s)
+	}
+}
+
+func TestParseOpRefuses(t *testing.T) {
+	const address = "0x00000000000000000000000000000000000000aa"
+	cases := []struct {
+		field   string
+		value   any // nil removes the field
+		message string
+	}{
+		{"sender", nil, "missing field sender"},
+		{"sender", "0xaa", "invalid field sender"},
+		{"signature", nil, "missing field signature"},
+		{"callData", "", "invalid field callData"},
+		{"callData", "0xabc", "invalid field callData"},
+		{"nonce", 1, "invalid field nonce"},
+		{"nonce", "0x", "invalid field nonce"},
+		{"nonce", "0x-1", "invalid field nonce"},
+		{"nonce", "0x1" + address[2:] + address[2:], "field nonce is too large"},
+		{"callGasLimit", "0x1" + address[2:32], "field callGasLimit is too large"},
+		{"maxFeePerGas", "0x1", "maxPriorityFeePerGas is higher than maxFeePerGas"},
+		{"factory", nil, "field factoryData without factory"},
+		{"factoryData", nil, "missing field factoryData"},
+		{"factory", "0x7702", "invalid field factory"},
+		{"paymaster", nil, "field paymasterVerificationGasLimit without paymaster"},
+		{"paymasterPostOpGasLimit", nil, "missing field paymasterPostOpGasLimit"},
+		{"paymasterAndData", address, "field paymasterAndData is not supported"},
+		{"eip7702Auth", map[string]any{}, "field eip7702Auth is not supported"},
+	}
+	op, _ := decodeOne(t, load(t, "simulations/valid-factory-paymaster"))
+	for _, c := range cases {
+		m := op.Fields("0.7")
+		m[c.field] = c.value
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = ParseOp(raw)
+		var r *Rejection
+		if !errors.As(err, &r) || r.Code != -32602 || r.Message != c.message {
+			t.Errorf("%s = %v: got %v, want %q", c.field, c.value, err, c.message)
+		}
+	}
+	for _, raw := range []string{"null", "[]", `"0x"`, ""} {
+		var r *Rejection
+		if _, err := ParseOp(json.RawMessage(raw)); !errors.As(err, &r) || r.Code != -32602 {
+			t.Errorf("%q: got %v", raw, err)
+		}
+	}
+}
+
+// paymasterData may be left out.
+func TestParseOpNoPaymasterData(t *testing.T) {
+	op, _ := decodeOne(t, load(t, "simulations/valid-paymaster"))
+	m := op.Fields("0.7")
+	delete(m, "paymasterData")
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseOp(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if eth.Hex(got.PaymasterAndData) != eth.Hex(op.PaymasterAndData[:52]) {
+		t.Errorf("paymasterAndData %x", got.PaymasterAndData)
+	}
+}

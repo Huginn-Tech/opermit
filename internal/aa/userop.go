@@ -109,10 +109,6 @@ func DecodeHandleOps(input string) (*Bundle, error) {
 
 // Hash is the operation's hash as the standard EntryPoints compute it.
 func (o Op) Hash(version, entryPoint string, chain *big.Int) string {
-	word := func(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }
-	pair := func(hi, lo *big.Int) []byte {
-		return append(hi.FillBytes(make([]byte, 16)), lo.FillBytes(make([]byte, 16))...)
-	}
 	b := append(make([]byte, 12), eth.Bytes(o.Sender)...)
 	b = append(b, word(o.Nonce)...)
 	b = append(b, keccak(o.InitCode)...)
@@ -142,6 +138,16 @@ func leadingAddress(b []byte) string {
 	return eth.Hex(b[:20])
 }
 
+// PaymasterGas returns the gas limits a v0.7 operation gives its paymaster,
+// or zeros when it has none.
+func (o Op) PaymasterGas() (verification, postOp *big.Int) {
+	p := o.PaymasterAndData
+	if len(p) < 52 {
+		return new(big.Int), new(big.Int)
+	}
+	return new(big.Int).SetBytes(p[20:36]), new(big.Int).SetBytes(p[36:52])
+}
+
 // Fields returns the operation as bundler RPC methods present it.
 func (o Op) Fields(version string) map[string]any {
 	q := func(n *big.Int) string { return "0x" + n.Text(16) }
@@ -166,9 +172,10 @@ func (o Op) Fields(version string) map[string]any {
 		m["factoryData"] = eth.Hex(f[20:])
 	}
 	if p := o.PaymasterAndData; len(p) >= 52 {
+		verification, postOp := o.PaymasterGas()
 		m["paymaster"] = eth.Hex(p[:20])
-		m["paymasterVerificationGasLimit"] = q(new(big.Int).SetBytes(p[20:36]))
-		m["paymasterPostOpGasLimit"] = q(new(big.Int).SetBytes(p[36:52]))
+		m["paymasterVerificationGasLimit"] = q(verification)
+		m["paymasterPostOpGasLimit"] = q(postOp)
 		m["paymasterData"] = eth.Hex(p[52:])
 	}
 	return m

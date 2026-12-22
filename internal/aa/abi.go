@@ -17,6 +17,14 @@ func keccak(b []byte) []byte {
 func selector(sig string) string { return eth.Hex(keccak([]byte(sig))[:4]) }
 func topic(sig string) string    { return eth.Hex(keccak([]byte(sig))) }
 
+// word encodes n, of at most 256 bits.
+func word(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }
+
+// pair packs two numbers of at most 128 bits into one word.
+func pair(hi, lo *big.Int) []byte {
+	return append(hi.FillBytes(make([]byte, 16)), lo.FillBytes(make([]byte, 16))...)
+}
+
 // dec reads ABI words from untrusted bytes. An out-of-range read sets bad
 // and returns zero, so callers decode straight through and check bad once.
 type dec struct {
