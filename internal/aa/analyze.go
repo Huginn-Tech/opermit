@@ -1,6 +1,7 @@
 package aa
 
 import (
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -12,7 +13,7 @@ import (
 const (
 	Success     = "success"      // executed
 	Failed      = "failed"       // included and charged, its call reverted
-	NotExecuted = "not_executed" // bundle succeeded, the EntryPoint skipped it
+	NotExecuted = "not_executed" // bundle succeeded with no event for it
 	Reverted    = "reverted"     // the whole bundle reverted
 )
 
@@ -60,6 +61,7 @@ type CallStat struct {
 type OpResult struct {
 	Op
 	Hash                   string // empty when the chain never revealed it
+	Standard               bool   // Hash follows the standard formula
 	Outcome                string
 	Reason                 string
 	GasCost                *big.Int // charged to the account or paymaster
@@ -79,9 +81,25 @@ type Result struct {
 	Ops      []OpResult
 }
 
+// ErrNoEntryPoint is a call that succeeded without a single EntryPoint
+// event, as one sent to an address with no contract does.
+var ErrNoEntryPoint = errors.New("no EntryPoint at this address")
+
 // Analyze combines a handleOps call with its receipt and call trace.
 // trace may be nil; validation cost and some reasons are then missing.
-func Analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Result, error) {
+func Analyze(entryPoint string, chain *big.Int, input string, rc *eth.Receipt, trace *eth.Call) (*Result, error) {
+	r, err := analyze(entryPoint, input, rc, trace)
+	if err != nil {
+		return nil, err
+	}
+	for i := range r.Ops {
+		o := &r.Ops[i]
+		o.Standard = o.Hash != "" && o.Hash == o.Op.Hash(r.Version, entryPoint, chain)
+	}
+	return r, nil
+}
+
+func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Result, error) {
 	b, err := DecodeHandleOps(input)
 	if err != nil {
 		return nil, err
@@ -124,6 +142,9 @@ func Analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 	if !r.Success {
 		if trace != nil {
 			r.FailedOp, r.Reason = DecodeRevert(eth.Bytes(trace.Output))
+			if r.FailedOp >= len(r.Ops) {
+				r.FailedOp = -1
+			}
 			if r.Reason == "" {
 				r.Reason = trace.Error
 			}
@@ -139,11 +160,12 @@ func Analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 
 	reasons := map[string]string{}
 	var executed []*OpResult
-	start := 0
+	start, events := 0, 0
 	for i, l := range rc.Logs {
 		if l.Address != entryPoint || len(l.Topics) == 0 {
 			continue
 		}
+		events++
 		switch l.Topics[0] {
 		case evBeforeExecution:
 			start = i + 1
@@ -159,7 +181,7 @@ func Analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 			d := &dec{b: eth.Bytes(l.Data)}
 			nonce, ok, cost, used := d.big(0), d.big(32).Sign() != 0, d.big(64), d.big(96)
 			o := pending(r.Ops, "0x"+l.Topics[2][26:], nonce)
-			if d.bad || o == nil {
+			if d.bad || o == nil || !used.IsInt64() {
 				continue
 			}
 			o.Hash, o.GasCost, o.GasUsed = l.Topics[1], cost, used
@@ -171,6 +193,9 @@ func Analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 			}
 			executed = append(executed, o)
 		}
+	}
+	if events == 0 {
+		return nil, ErrNoEntryPoint
 	}
 	for i, o := range executed {
 		// A failed call that left no reason log, such as one that ran out of gas.

@@ -184,7 +184,10 @@ func (v opView) Steps(finalized int64) []step {
 			if v.ValidationGas == 0 {
 				val.Tone, val.Text = "skip", "Not reached"
 			}
-		case strings.HasPrefix(v.Cause, "AA9"):
+		case strings.HasPrefix(v.Cause, "AA5"):
+			// The paymaster's step after execution reverted.
+			exec.Tone, exec.Text, tx.Tone = "", "Ran", "bad"
+		case strings.HasPrefix(v.Cause, "AA9"), v.Cause == "", v.Cause == "out of gas":
 			tx.Tone = "bad"
 		default:
 			val.Tone, val.Text = "bad", "Rejected"

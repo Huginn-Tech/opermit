@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -26,6 +27,10 @@ type Request struct {
 	Method string
 	Params []any
 }
+
+// maxReply bounds one reply, so a transaction built to have a huge trace
+// cannot exhaust memory.
+const maxReply = 256 << 20
 
 // Batch sends the requests in one HTTP call and returns their results in order.
 func (c *Client) Batch(ctx context.Context, reqs []Request) ([]json.RawMessage, error) {
@@ -64,7 +69,7 @@ func (c *Client) Batch(ctx context.Context, reqs []Request) ([]json.RawMessage, 
 			Message string `json:"message"`
 		} `json:"error"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&replies); err != nil {
+	if err := json.NewDecoder(io.LimitReader(res.Body, maxReply)).Decode(&replies); err != nil {
 		return nil, fmt.Errorf("rpc: %w", err)
 	}
 	out := make([]json.RawMessage, len(reqs))
@@ -125,10 +130,11 @@ type Tx struct {
 }
 
 type Receipt struct {
-	Status   Uint   `json:"status"`
-	GasUsed  Uint   `json:"gasUsed"`
-	GasPrice string `json:"effectiveGasPrice"`
-	Logs     []Log  `json:"logs"`
+	BlockHash string `json:"blockHash"`
+	Status    Uint   `json:"status"`
+	GasUsed   Uint   `json:"gasUsed"`
+	GasPrice  string `json:"effectiveGasPrice"`
+	Logs      []Log  `json:"logs"`
 }
 
 type Log struct {

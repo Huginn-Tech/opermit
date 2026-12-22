@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,16 +27,9 @@ type server struct {
 }
 
 // Serve runs the HTTP server until ctx ends. Address links point to the
-// block explorer at explorerURL, or nowhere when it is empty. Requests from
-// the addresses in team are counted apart in the usage figures.
-func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) error {
+// block explorer at explorerURL.
+func Serve(ctx context.Context, addr, explorerURL string, db *store.DB) error {
 	explorer = strings.TrimRight(explorerURL, "/")
-	u, err := newUsage(ctx, db, team)
-	if err != nil {
-		return err
-	}
-	go u.run(ctx)
-	defer u.flush()
 	s := &server{db: db, pages: map[string]*template.Template{}}
 	for _, name := range []string{"home", "op", "tx", "account", "list", "developers", "missing"} {
 		s.pages[name] = template.Must(template.New("").Funcs(funcs).ParseFS(files,
@@ -50,6 +42,8 @@ func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) er
 	mux.HandleFunc("GET /tx/{hash}/{index}", s.op)
 	mux.HandleFunc("GET /account/{address}", s.account)
 	mux.HandleFunc("GET /entrypoint/{address}", s.account)
+	mux.HandleFunc("GET /paymaster/{address}", s.account)
+	mux.HandleFunc("GET /bundler/{address}", s.account)
 	mux.HandleFunc("GET /operations", s.list)
 	mux.HandleFunc("GET /search", s.search)
 	mux.HandleFunc("GET /developers", func(w http.ResponseWriter, r *http.Request) {
@@ -57,6 +51,10 @@ func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) er
 	})
 	static := http.FileServerFS(files)
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/") {
+			s.notFound(w, r)
+			return
+		}
 		age := "300"
 		if strings.HasPrefix(r.URL.Path, "/static/fonts/") {
 			age = "31536000, immutable"
@@ -65,8 +63,9 @@ func Serve(ctx context.Context, addr, explorerURL, team string, db *store.DB) er
 		static.ServeHTTP(w, r)
 	})
 	s.api(mux)
+	mux.HandleFunc("/", s.notFound)
 
-	srv := &http.Server{Addr: addr, Handler: u.count(mux), ReadHeaderTimeout: 5 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
 		srv.Shutdown(context.Background())
@@ -110,10 +109,39 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request, what string) {
 	s.render(w, r, http.StatusNotFound, "missing", "Not found · Cupel", what)
 }
 
+func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		s.json(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		return
+	}
+	s.missing(w, r, "This page does not exist.")
+}
+
 var (
 	isHash    = regexp.MustCompile(`^0x[0-9a-f]{64}$`)
 	isAddress = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
+	isCursor  = regexp.MustCompile(`^[0-9]{1,12}\.0x[0-9a-f]{64}\.[0-9]{1,6}$`)
 )
+
+// filter reads the list parameters of a request. It reports false when one
+// of them is malformed.
+func filter(q url.Values) (store.Filter, bool) {
+	f := store.Filter{
+		Sender: strings.ToLower(q.Get("sender")), EntryPoint: strings.ToLower(q.Get("entryPoint")),
+		Paymaster: strings.ToLower(q.Get("paymaster")), Bundler: strings.ToLower(q.Get("bundler")),
+		Outcome: q.Get("outcome"), Before: q.Get("before"),
+	}
+	for _, a := range []string{f.Sender, f.EntryPoint, f.Paymaster, f.Bundler} {
+		if a != "" && !isAddress.MatchString(a) {
+			return f, false
+		}
+	}
+	known := f.Outcome == ""
+	for _, o := range outcomes {
+		known = known || o.Key == f.Outcome
+	}
+	return f, known && (f.Before == "" || isCursor.MatchString(f.Before))
+}
 
 // tally is one outcome with how often it happened and its latest example.
 type tally struct {
@@ -226,12 +254,17 @@ func older(r *http.Request, ops []store.Op, limit int) string {
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
+	f, ok := filter(url.Values{"outcome": q["outcome"], "before": q["before"]})
+	if !ok {
+		s.missing(w, r, "This list does not exist.")
+		return
+	}
 	tallies, err := s.tallies(r.Context(), false)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	ops, err := s.db.List(r.Context(), store.Filter{Outcome: q.Get("outcome"), Before: q.Get("before")}, 50)
+	ops, err := s.db.List(r.Context(), f, 50)
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -292,6 +325,10 @@ func others(all []store.Op, this store.Op) []store.Op {
 
 func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 	hash := strings.ToLower(r.PathValue("hash"))
+	if !isHash.MatchString(hash) {
+		s.missing(w, r, "That is not a valid hash.")
+		return
+	}
 	ops, err := s.db.OpsByTx(r.Context(), hash)
 	if err != nil {
 		s.fail(w, err)
@@ -306,12 +343,23 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// account serves /account/{address} and /entrypoint/{address}.
+// account serves the page of an account, an EntryPoint, a paymaster or a
+// bundler: the operations it took part in.
 func (s *server) account(w http.ResponseWriter, r *http.Request) {
 	address := strings.ToLower(r.PathValue("address"))
+	before := r.URL.Query().Get("before")
+	if !isAddress.MatchString(address) || before != "" && !isCursor.MatchString(before) {
+		s.missing(w, r, "That is not a valid address.")
+		return
+	}
 	kind, f := "Account", store.Filter{Sender: address}
-	if strings.HasPrefix(r.URL.Path, "/entrypoint/") {
+	switch strings.SplitN(r.URL.Path, "/", 3)[1] {
+	case "entrypoint":
 		kind, f = "EntryPoint", store.Filter{EntryPoint: address}
+	case "paymaster":
+		kind, f = "Paymaster", store.Filter{Paymaster: address}
+	case "bundler":
+		kind, f = "Bundler", store.Filter{Bundler: address}
 	}
 	stats, err := s.db.Totals(r.Context(), f)
 	if err != nil {
@@ -322,7 +370,7 @@ func (s *server) account(w http.ResponseWriter, r *http.Request) {
 		s.missing(w, r, "No user operations for this address were found.")
 		return
 	}
-	f.Before = r.URL.Query().Get("before")
+	f.Before = before
 	ops, err := s.db.List(r.Context(), f, 50)
 	if err != nil {
 		s.fail(w, err)
@@ -338,16 +386,15 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	switch {
 	case isAddress.MatchString(q):
-		entryPoints, err := s.db.EntryPoints(r.Context())
+		role, err := s.db.Role(r.Context(), q)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		if slices.Contains(entryPoints, q) {
-			http.Redirect(w, r, "/entrypoint/"+q, http.StatusFound)
-			return
+		if role == "" {
+			role = "account"
 		}
-		http.Redirect(w, r, "/account/"+q, http.StatusFound)
+		http.Redirect(w, r, "/"+role+"/"+q, http.StatusFound)
 	case isHash.MatchString(q):
 		ops, err := s.db.OpsByHash(r.Context(), q)
 		if err != nil {

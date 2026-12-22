@@ -2,12 +2,15 @@ package aa
 
 import (
 	"encoding/json"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
+
+var chain = big.NewInt(19480)
 
 type fixture struct {
 	EntryPoint string
@@ -48,7 +51,6 @@ func TestAnalyze(t *testing.T) {
 		validation uint64
 	}{
 		{"89522", "0.7", Success, "", "0x8651959e", 2508, 131348},
-		{"95091", "0.6", NotExecuted, "", "", 65, 0},
 		{"98419", "0.7", Success, "", "0xef0c14f1", 2340, 150870},
 		{"137156", "0.6", Success, "", "0x4ffce2c8", 65, 15527},
 		{"154974", "0.7", Failed, "Faucet: nothing to claim", "0x7e7ed98e", 2485, 5867764},
@@ -61,7 +63,7 @@ func TestAnalyze(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.block, func(t *testing.T) {
 			fx := load(t, c.block)
-			r, err := Analyze(fx.EntryPoint, fx.Input, &fx.Receipt, &fx.Trace)
+			r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,10 +88,51 @@ func TestAnalyze(t *testing.T) {
 	}
 }
 
+// Block 95091: a call to an address that had no contract yet.
+func TestNoEntryPoint(t *testing.T) {
+	fx := load(t, "95091")
+	if _, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace); err != ErrNoEntryPoint {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// The hash the chain reveals equals the standard formula, for both versions.
+func TestStandardHash(t *testing.T) {
+	for _, block := range []string{"137156", "154974"} {
+		fx := load(t, block)
+		r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+		if err != nil || !r.Ops[0].Standard {
+			t.Errorf("block %s: %v, hash %s", block, err, r.Ops[0].Hash)
+		}
+	}
+}
+
+// A revert may name any operation index; one outside the bundle is ignored.
+func TestFailedOpOutOfRange(t *testing.T) {
+	fx := load(t, "155450")
+	fx.Trace.Output = errFailedOp + strings.Repeat("0", 56) + "ffffffff" + strings.Repeat("0", 62) + "40" + strings.Repeat("0", 64)
+	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+	if err != nil || r.FailedOp != -1 {
+		t.Fatalf("failed op %d, %v", r.FailedOp, err)
+	}
+}
+
+// Operations that share bytes are refused.
+func TestOverlappingOps(t *testing.T) {
+	in := eth.Bytes(load(t, "154974").Input[10:])
+	// Claim two operations and point both offsets at the only one.
+	in[95] = 2
+	two := append(append(append([]byte{}, in[:96]...), in[96:128]...), in[96:]...)
+	two[127], two[159] = 0x40, 0x40
+	if _, err := DecodeHandleOps(HandleOps07 + eth.Hex(two)[2:]); err == nil {
+		t.Fatal("decoded")
+	}
+}
+
 // Block 98419: the values the EntryPoint's own event reports.
 func TestCharged(t *testing.T) {
 	fx := load(t, "98419")
-	r, err := Analyze(fx.EntryPoint, fx.Input, &fx.Receipt, &fx.Trace)
+	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
 	if err != nil {
 		t.Fatal(err)
 	}

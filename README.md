@@ -2,7 +2,7 @@
 
 ERC-4337 read infrastructure for QMS.
 
-Cupel indexes every `handleOps` transaction from a QMS node and records, for each user operation, its outcome, failure reason, payer, validation cost and finality. It serves them as a site, a REST API and the read methods of the ERC-4337 RPC.
+Cupel indexes every `handleOps` transaction on QMS Testnet and records, for each user operation, its outcome, failure reason, payer, validation cost and finality. It serves them as a site, a REST API and the read methods of the ERC-4337 RPC.
 
 ## Run
 
@@ -19,7 +19,6 @@ The node must expose the `debug` namespace. Indexing the testnet from genesis ta
 - `GET /api/v1/operations?sender=&entryPoint=&outcome=&limit=&before=`
 - `GET /api/v1/bundles/{transactionHash}`
 - `GET /api/v1/status`
-- `GET /api/v1/usage`
 
 ## Layout
 

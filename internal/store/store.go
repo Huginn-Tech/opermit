@@ -58,7 +58,6 @@ const (
 	Genesis   = "genesis"   // hash of block 0 the data belongs to
 	Next      = "next"      // next block to index
 	Finalized = "finalized" // latest finalized block number
-	Salt      = "salt"      // salt of the client hashes in the usage table
 )
 
 func (db *DB) Meta(ctx context.Context, key string) (string, error) {
@@ -79,10 +78,7 @@ const setMeta = `insert into meta values ($1, $2) on conflict (key) do update se
 
 // Reset drops all indexed data, for a chain that restarted from a new genesis.
 func (db *DB) Reset(ctx context.Context) error {
-	if _, err := db.pool.Exec(ctx, `truncate blocks, bundles, ops`); err != nil {
-		return err
-	}
-	_, err := db.pool.Exec(ctx, `delete from meta where key <> $1`, Salt)
+	_, err := db.pool.Exec(ctx, `truncate blocks, bundles, ops, meta`)
 	return err
 }
 
@@ -107,8 +103,9 @@ func (db *DB) Save(ctx context.Context, blocks []Block) error {
 	defer tx.Rollback(ctx)
 
 	for _, b := range blocks {
-		if _, err := tx.Exec(ctx, `insert into blocks values ($1, $2)
-			on conflict (number) do update set hash = excluded.hash`, int64(b.Number), b.Hash); err != nil {
+		if _, err := tx.Exec(ctx, `insert into blocks values ($1, $2, $3)
+			on conflict (number) do update set hash = excluded.hash, time = excluded.time`,
+			int64(b.Number), b.Hash, b.Time); err != nil {
 			return err
 		}
 		for _, bu := range b.Bundles {
@@ -152,12 +149,12 @@ func saveBundle(ctx context.Context, tx pgx.Tx, b Block, bu Bundle) error {
 		}
 		if _, err := tx.Exec(ctx, `insert into ops values
 			($1, $2, $3, $4, ($5::text)::numeric, $6, $7, $8, $9, ($10::text)::numeric,
-			 ($11::text)::numeric, $12, $13, $14, $15, $16, $17, $18)
+			 ($11::text)::numeric, $12, $13, $14, $15, $16, $17, $18, $19)
 			on conflict (tx_hash, op_index) do nothing`,
 			bu.TxHash, i, null(o.Hash), o.Sender, o.Nonce.String(), null(o.Paymaster()),
 			null(o.Factory()), o.Outcome, null(o.Reason), number(o.GasCost), number(o.GasUsed),
 			gas(o.ValidationGas), gas(o.PaymasterValidationGas), calls, len(o.Signature),
-			logStart, logEnd, userop); err != nil {
+			logStart, logEnd, userop, o.Standard); err != nil {
 			return err
 		}
 	}
@@ -204,23 +201,4 @@ func gas(n uint64) *int64 {
 	}
 	v := int64(n)
 	return &v
-}
-
-// Hit is a client's requests on one day, to the pages or to the API.
-type Hit struct {
-	Day    time.Time
-	Client string
-	API    bool
-	Team   bool
-}
-
-// AddUsage adds request counts to the usage table.
-func (db *DB) AddUsage(ctx context.Context, hits map[Hit]int) error {
-	b := &pgx.Batch{}
-	for h, n := range hits {
-		b.Queue(`insert into usage values ($1, $2, $3, $4, $5)
-			on conflict (day, client, api) do update set hits = usage.hits + excluded.hits`,
-			h.Day, h.Client, h.API, h.Team, n)
-	}
-	return db.pool.SendBatch(ctx, b).Close()
 }

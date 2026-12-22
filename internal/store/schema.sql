@@ -6,7 +6,8 @@ create table if not exists meta (
 -- Hashes of recent blocks, kept to detect reorgs.
 create table if not exists blocks (
   number bigint primary key,
-  hash   text not null
+  hash   text not null,
+  time   timestamptz not null
 );
 
 create table if not exists bundles (
@@ -46,17 +47,10 @@ create table if not exists ops (
   log_start                int,
   log_end                  int,
   userop                   jsonb not null,
+  standard                 boolean not null, -- hash follows the standard formula
   primary key (tx_hash, op_index)
 );
 create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
-
--- Requests per day and client. A client is a salted hash, not an address.
-create table if not exists usage (
-  day    date not null,
-  client text not null,
-  api    boolean not null,
-  team   boolean not null,
-  hits   bigint not null,
-  primary key (day, client, api)
-);
+create index if not exists ops_paymaster on ops (paymaster);
+create index if not exists bundles_bundler on bundles (bundler);

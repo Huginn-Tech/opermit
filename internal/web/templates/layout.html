@@ -76,12 +76,13 @@ document.addEventListener("click", function (e) {
   <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why">{{.Cause}}</span>{{end}}</td>
   <td class="mono"><a href="{{.Link}}">{{if .Hash}}{{short .Hash}}{{else}}{{short .TxHash}} #{{.Position}}{{end}}</a></td>
   <td class="mono c2"><a href="/account/{{.Sender}}">{{short .Sender}}</a></td>
-  <td class="c3">{{if not .GasUsed}}<span class="faint">—</span>{{else if .Paymaster}}<span class="mono">{{short .Paymaster}}</span>{{else}}Sender{{end}}</td>
+  <td class="c3">{{if not .GasUsed}}<span class="faint">—</span>{{else if .Paymaster}}<a class="mono" href="/paymaster/{{.Paymaster}}">{{short .Paymaster}}</a>{{else}}Sender{{end}}</td>
   <td class="r c3">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r c2">{{if .GasUsed}}{{num .GasUsed}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r c2">{{if .GasUsed}}{{fee .GasCost}}{{else}}<span class="faint">—</span>{{end}}</td>
   <td class="r soft c1" title="{{utc .Time}}">{{ago .Time}}</td>
 </tr>
+{{else}}<tr><td colspan="8" class="soft">No user operations.</td></tr>
 {{end}}</tbody>
 </table></div>{{end}}
 

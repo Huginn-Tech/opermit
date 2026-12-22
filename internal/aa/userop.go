@@ -62,8 +62,18 @@ func DecodeHandleOps(input string) (*Bundle, error) {
 	if d.bad || n > len(d.b)/32 {
 		return nil, errors.New("malformed handleOps input")
 	}
+	// Each operation must have its own bytes, so the input bounds how many
+	// operations and how much data one call can carry.
+	head, end, size := 352, 0, 0
+	if b.Version == "0.7" {
+		head = 288
+	}
 	for i := 0; i < n; i++ {
 		at := arr + 32 + d.num(arr+32+32*i)
+		if at < end {
+			return nil, errors.New("malformed handleOps input")
+		}
+		end = at + head
 		op := Op{
 			Sender:   d.addr(at),
 			Nonce:    d.big(at + 32),
@@ -88,12 +98,38 @@ func DecodeHandleOps(input string) (*Bundle, error) {
 			op.PaymasterAndData = d.bytes(at + d.num(at+288))
 			op.Signature = d.bytes(at + d.num(at+320))
 		}
+		size += len(op.InitCode) + len(op.CallData) + len(op.PaymasterAndData) + len(op.Signature)
 		b.Ops = append(b.Ops, op)
 	}
-	if d.bad {
+	if d.bad || size > len(d.b) {
 		return nil, errors.New("malformed handleOps input")
 	}
 	return b, nil
+}
+
+// Hash is the operation's hash as the standard EntryPoints compute it.
+func (o Op) Hash(version, entryPoint string, chain *big.Int) string {
+	word := func(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }
+	pair := func(hi, lo *big.Int) []byte {
+		return append(hi.FillBytes(make([]byte, 16)), lo.FillBytes(make([]byte, 16))...)
+	}
+	b := append(make([]byte, 12), eth.Bytes(o.Sender)...)
+	b = append(b, word(o.Nonce)...)
+	b = append(b, keccak(o.InitCode)...)
+	b = append(b, keccak(o.CallData)...)
+	if version == "0.7" {
+		b = append(b, pair(o.VerificationGasLimit, o.CallGasLimit)...)
+		b = append(b, word(o.PreVerificationGas)...)
+		b = append(b, pair(o.MaxPriorityFeePerGas, o.MaxFeePerGas)...)
+	} else {
+		for _, n := range []*big.Int{o.CallGasLimit, o.VerificationGasLimit, o.PreVerificationGas, o.MaxFeePerGas, o.MaxPriorityFeePerGas} {
+			b = append(b, word(n)...)
+		}
+	}
+	b = append(b, keccak(o.PaymasterAndData)...)
+	b = append(keccak(b), make([]byte, 12)...)
+	b = append(b, eth.Bytes(entryPoint)...)
+	return eth.Hex(keccak(append(b, word(chain)...)))
 }
 
 func (o Op) Paymaster() string { return leadingAddress(o.PaymasterAndData) }

@@ -72,10 +72,11 @@ func (db *DB) ops(ctx context.Context, rest string, args ...any) ([]Op, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Op])
 }
 
-// OpsByHash returns every inclusion of a user operation. The one that was
-// not rolled back, if any, comes first.
+// OpsByHash returns every inclusion of a user operation. One whose hash
+// follows the standard formula comes first, so a contract that emits another
+// operation's hash cannot take its place; then one that was not rolled back.
 func (db *DB) OpsByHash(ctx context.Context, hash string) ([]Op, error) {
-	return db.ops(ctx, `where o.hash = $1 order by o.outcome = 'reverted', b.block_number desc`, hash)
+	return db.ops(ctx, `where o.hash = $1 order by o.standard desc, o.outcome = 'reverted', b.block_number`, hash)
 }
 
 func (db *DB) OpsByTx(ctx context.Context, tx string) ([]Op, error) {
@@ -90,22 +91,28 @@ func (o Op) Cursor() string {
 // Filter narrows a list. Empty fields match everything; Before is the
 // cursor of the last operation already shown.
 type Filter struct {
-	Sender, EntryPoint, Outcome, Before string
+	Sender, EntryPoint, Paymaster, Bundler, Outcome, Before string
+}
+
+func (f Filter) where() (string, []any) {
+	return `where ($1 = '' or o.sender = $1) and ($2 = '' or b.entry_point = $2)
+	and ($3 = '' or o.paymaster = $3) and ($4 = '' or b.bundler = $4) and ($5 = '' or o.outcome = $5)`,
+		[]any{f.Sender, f.EntryPoint, f.Paymaster, f.Bundler, f.Outcome}
 }
 
 // List returns operations, newest first.
 func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
-	where := "where ($1 = '' or o.sender = $1) and ($2 = '' or o.outcome = $2) and ($4 = '' or b.entry_point = $4)"
-	args := []any{f.Sender, f.Outcome, limit, f.EntryPoint}
+	where, args := f.where()
 	if c := strings.Split(f.Before, "."); len(c) == 3 {
 		block, err1 := strconv.ParseInt(c[0], 10, 64)
-		index, err2 := strconv.Atoi(c[2])
+		index, err2 := strconv.ParseInt(c[2], 10, 32)
 		if err1 == nil && err2 == nil {
-			where += " and (b.block_number, o.tx_hash, o.op_index) < ($5, $6, $7)"
-			args = append(args, block, c[1], index)
+			where += " and (b.block_number, o.tx_hash, o.op_index) < ($6, $7, $8)"
+			args = append(args, block, c[1], int32(index))
 		}
 	}
-	return db.ops(ctx, where+" order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $3", args...)
+	args = append(args, limit)
+	return db.ops(ctx, fmt.Sprintf("%s order by b.block_number desc, o.tx_hash desc, o.op_index desc limit $%d", where, len(args)), args...)
 }
 
 // Receipt returns the node's receipt of a bundle transaction.
@@ -113,6 +120,64 @@ func (db *DB) Receipt(ctx context.Context, tx string) (json.RawMessage, error) {
 	var receipt json.RawMessage
 	err := db.pool.QueryRow(ctx, `select receipt from bundles where tx_hash = $1`, tx).Scan(&receipt)
 	return receipt, err
+}
+
+// StandardEntryPoints lists the EntryPoints that have an operation whose
+// hash follows the standard formula.
+func (db *DB) StandardEntryPoints(ctx context.Context) ([]string, error) {
+	rows, err := db.pool.Query(ctx, `select distinct b.entry_point from ops o join bundles b using (tx_hash) where o.standard`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+// Role says what an address is in the index: "entrypoint", "account",
+// "paymaster", "bundler", or "" when it does not appear.
+func (db *DB) Role(ctx context.Context, address string) (string, error) {
+	var role string
+	err := db.pool.QueryRow(ctx, `select case
+	when exists (select 1 from bundles where entry_point = $1) then 'entrypoint'
+	when exists (select 1 from ops where sender = $1) then 'account'
+	when exists (select 1 from ops where paymaster = $1) then 'paymaster'
+	when exists (select 1 from bundles where bundler = $1) then 'bundler'
+	else '' end`, address).Scan(&role)
+	return role, err
+}
+
+// Party is a paymaster or a bundler with the operations that went through it.
+type Party struct {
+	Address     string    `db:"address"`
+	Ops         int       `db:"ops"`
+	Success     int       `db:"success"`
+	Accounts    int       `db:"accounts"`
+	EntryPoints int       `db:"entry_points"`
+	Fees        string    `db:"fees"` // charged for these operations, in wei
+	Last        time.Time `db:"last"`
+}
+
+func (db *DB) parties(ctx context.Context, column string, limit int) ([]Party, error) {
+	rows, err := db.pool.Query(ctx, `
+select `+column+` as address, count(*)::int as ops,
+       count(*) filter (where o.outcome = 'success')::int as success,
+       count(distinct o.sender)::int as accounts, count(distinct b.entry_point)::int as entry_points,
+       coalesce(sum(o.gas_cost), 0)::text as fees, max(b.block_time) as last
+from ops o join bundles b using (tx_hash) where `+column+` is not null
+group by 1 order by ops desc, last desc limit $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByName[Party])
+}
+
+// Paymasters lists the paymasters, busiest first.
+func (db *DB) Paymasters(ctx context.Context, limit int) ([]Party, error) {
+	return db.parties(ctx, "o.paymaster", limit)
+}
+
+// Bundlers lists the bundlers, busiest first.
+func (db *DB) Bundlers(ctx context.Context, limit int) ([]Party, error) {
+	return db.parties(ctx, "b.bundler", limit)
 }
 
 func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
@@ -153,6 +218,7 @@ from ops o join bundles b using (tx_hash) group by 1 order by ops desc, last des
 // Status is where the index stands.
 type Status struct {
 	Head, Finalized            int64
+	Time                       time.Time // of the last indexed block
 	Ops, Accounts, EntryPoints int
 }
 
@@ -171,7 +237,8 @@ func (db *DB) Status(ctx context.Context) (Status, error) {
 	s.Finalized, _ = strconv.ParseInt(finalized, 10, 64)
 	err = db.pool.QueryRow(ctx, `select (select count(*) from ops),
 		(select count(distinct sender) from ops),
-		(select count(distinct entry_point) from bundles)`).Scan(&s.Ops, &s.Accounts, &s.EntryPoints)
+		(select count(distinct entry_point) from bundles),
+		coalesce((select max(time) from blocks), 'epoch')`).Scan(&s.Ops, &s.Accounts, &s.EntryPoints, &s.Time)
 	return s, err
 }
 
@@ -238,63 +305,27 @@ group by 1 having count(*) >= $1 order by gas desc`, min)
 	return pgx.CollectRows(rows, pgx.RowToStructByName[Signature])
 }
 
-// Totals sums up the operations of one sender or one EntryPoint.
+// Totals sums up the operations a filter matches.
 type Totals struct {
-	Ops      int       `db:"ops"`
-	Success  int       `db:"success"`
-	Accounts int       `db:"accounts"`
-	Fees     string    `db:"fees"`
-	Last     time.Time `db:"last"`
+	Ops       int       `db:"ops"`
+	Success   int       `db:"success"`
+	Accounts  int       `db:"accounts"`
+	Fees      string    `db:"fees"`      // paid by the accounts themselves, in wei
+	Sponsored string    `db:"sponsored"` // paid by paymasters, in wei
+	Last      time.Time `db:"last"`
 }
 
 func (db *DB) Totals(ctx context.Context, f Filter) (Totals, error) {
+	where, args := f.where()
 	rows, err := db.pool.Query(ctx, `
 select count(*)::int as ops, count(*) filter (where o.outcome = 'success')::int as success,
-       count(distinct o.sender)::int as accounts, coalesce(sum(o.gas_cost), 0)::text as fees,
+       count(distinct o.sender)::int as accounts,
+       coalesce(sum(o.gas_cost) filter (where o.paymaster is null), 0)::text as fees,
+       coalesce(sum(o.gas_cost) filter (where o.paymaster is not null), 0)::text as sponsored,
        coalesce(max(b.block_time), now()) as last
-from ops o join bundles b using (tx_hash)
-where ($1 = '' or o.sender = $1) and ($2 = '' or b.entry_point = $2)`, f.Sender, f.EntryPoint)
+from ops o join bundles b using (tx_hash) `+where, args...)
 	if err != nil {
 		return Totals{}, err
 	}
 	return pgx.CollectOneRow(rows, pgx.RowToStructByName[Totals])
-}
-
-// Usage is the traffic of the last days. The operator's own requests are
-// left out of every figure except TeamRequests.
-type Usage struct {
-	Days       int        `json:"days"`
-	Visitors   int        `json:"visitors"`   // distinct clients of the pages
-	APIClients int        `json:"apiClients"` // distinct clients of the API
-	Daily      []UsageDay `json:"daily"`
-}
-
-type UsageDay struct {
-	Date         string `db:"date" json:"date"`
-	Visitors     int    `db:"visitors" json:"visitors"`
-	APIClients   int    `db:"api_clients" json:"apiClients"`
-	Requests     int64  `db:"requests" json:"requests"`
-	TeamRequests int64  `db:"team_requests" json:"teamRequests"`
-}
-
-func (db *DB) Usage(ctx context.Context, days int) (Usage, error) {
-	u := Usage{Days: days}
-	err := db.pool.QueryRow(ctx, `
-select count(distinct client) filter (where not api), count(distinct client) filter (where api)
-from usage where not team and day > current_date - $1::int`, days).Scan(&u.Visitors, &u.APIClients)
-	if err != nil {
-		return u, err
-	}
-	rows, err := db.pool.Query(ctx, `
-select day::text as date,
-       count(*) filter (where not api and not team)::int as visitors,
-       count(*) filter (where api and not team)::int as api_clients,
-       coalesce(sum(hits) filter (where not team), 0)::bigint as requests,
-       coalesce(sum(hits) filter (where team), 0)::bigint as team_requests
-from usage where day > current_date - $1::int group by day order by day desc`, days)
-	if err != nil {
-		return u, err
-	}
-	u.Daily, err = pgx.CollectRows(rows, pgx.RowToStructByName[UsageDay])
-	return u, err
 }

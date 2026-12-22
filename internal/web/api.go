@@ -18,7 +18,6 @@ import (
 
 func (s *server) api(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
-	mux.HandleFunc("GET /api/v1/usage", s.apiUsage)
 	mux.HandleFunc("GET /api/v1/operations", s.apiList)
 	mux.HandleFunc("GET /api/v1/operations/{hash}", s.apiOp)
 	mux.HandleFunc("GET /api/v1/bundles/{hash}", s.apiBundle)
@@ -94,15 +93,6 @@ func operations(ops []store.Op, finalized int64, full bool) []operation {
 	return out
 }
 
-func (s *server) apiUsage(w http.ResponseWriter, r *http.Request) {
-	u, err := s.db.Usage(r.Context(), 30)
-	if err != nil {
-		s.apiFail(w, err)
-		return
-	}
-	s.json(w, http.StatusOK, u)
-}
-
 func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	st, err := s.db.Status(r.Context())
 	if err != nil {
@@ -121,26 +111,29 @@ func (s *server) apiStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	id, _ := strconv.ParseInt(strings.TrimPrefix(chain, "0x"), 16, 64)
 	s.json(w, http.StatusOK, map[string]any{
-		"chainId": id, "block": st.Head, "finalizedBlock": st.Finalized,
+		"chainId": id, "block": st.Head, "blockTime": st.Time.UTC(), "finalizedBlock": st.Finalized,
 		"operations": st.Ops, "accounts": st.Accounts, "entryPoints": entryPoints,
 	})
 }
 
 func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	if limit < 1 || limit > 100 {
-		limit = 25
+	f, ok := filter(q)
+	limit := 25
+	if v := q.Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		limit, ok = min(n, 100), ok && err == nil && n > 0
+	}
+	if !ok {
+		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
+		return
 	}
 	st, err := s.db.Status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
 		return
 	}
-	ops, err := s.db.List(r.Context(), store.Filter{
-		Sender: strings.ToLower(q.Get("sender")), EntryPoint: strings.ToLower(q.Get("entryPoint")),
-		Outcome: q.Get("outcome"), Before: q.Get("before"),
-	}, limit)
+	ops, err := s.db.List(r.Context(), f, limit)
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -152,37 +145,38 @@ func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 	s.json(w, http.StatusOK, res)
 }
 
-func (s *server) apiOp(w http.ResponseWriter, r *http.Request) {
+// found loads what a hash in the path names, or reports why it cannot.
+func (s *server) found(w http.ResponseWriter, r *http.Request, load func(context.Context, string) ([]store.Op, error)) ([]store.Op, int64) {
+	hash := strings.ToLower(r.PathValue("hash"))
+	if !isHash.MatchString(hash) {
+		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid hash"})
+		return nil, 0
+	}
 	st, err := s.db.Status(r.Context())
 	if err != nil {
 		s.apiFail(w, err)
-		return
+		return nil, 0
 	}
-	ops, err := s.db.OpsByHash(r.Context(), strings.ToLower(r.PathValue("hash")))
+	ops, err := load(r.Context(), hash)
 	if err != nil {
 		s.apiFail(w, err)
-		return
+		return nil, 0
 	}
 	if len(ops) == 0 {
-		s.json(w, http.StatusNotFound, map[string]string{"error": "user operation not found"})
-		return
+		s.json(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}
-	s.json(w, http.StatusOK, map[string]any{"operations": operations(ops, st.Finalized, true)})
+	return ops, st.Finalized
+}
+
+func (s *server) apiOp(w http.ResponseWriter, r *http.Request) {
+	if ops, finalized := s.found(w, r, s.db.OpsByHash); len(ops) > 0 {
+		s.json(w, http.StatusOK, map[string]any{"operations": operations(ops, finalized, true)})
+	}
 }
 
 func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
-	st, err := s.db.Status(r.Context())
-	if err != nil {
-		s.apiFail(w, err)
-		return
-	}
-	ops, err := s.db.OpsByTx(r.Context(), strings.ToLower(r.PathValue("hash")))
-	if err != nil {
-		s.apiFail(w, err)
-		return
-	}
+	ops, finalized := s.found(w, r, s.db.OpsByTx)
 	if len(ops) == 0 {
-		s.json(w, http.StatusNotFound, map[string]string{"error": "bundle transaction not found"})
 		return
 	}
 	b := view(ops[0])
@@ -191,8 +185,8 @@ func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
 		"entryPoint": b.EntryPoint, "entryPointVersion": b.Version,
 		"bundler": b.Bundler, "beneficiary": b.Beneficiary,
 		"gasUsed": b.BundleGas, "gasPrice": b.GasPrice, "fee": b.BundleFee(),
-		"blockNumber": b.Block, "blockTime": b.Time.UTC(), "finalized": b.Block <= st.Finalized,
-		"operations": operations(ops, st.Finalized, false),
+		"blockNumber": b.Block, "blockTime": b.Time.UTC(), "finalized": b.Block <= finalized,
+		"operations": operations(ops, finalized, false),
 	}
 	if b.BundleReason != "" {
 		res["reason"] = b.BundleReason
@@ -203,9 +197,9 @@ func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
 // The read RPC answers the ERC-4337 methods that need no mempool.
 
 type rpcRequest struct {
-	ID     json.RawMessage   `json:"id"`
-	Method string            `json:"method"`
-	Params []json.RawMessage `json:"params"`
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
 }
 
 type rpcError struct {
@@ -216,32 +210,33 @@ type rpcError struct {
 func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	body = bytes.TrimSpace(body)
-	if err != nil || len(body) == 0 {
-		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{-32700, "parse error"}})
-		return
+	refuse := func(code int, message string) {
+		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{code, message}})
 	}
-	if body[0] == '[' {
-		var reqs []rpcRequest
-		if json.Unmarshal(body, &reqs) != nil || len(reqs) == 0 || len(reqs) > 50 {
-			s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{-32600, "expected 1 to 50 requests"}})
+	switch {
+	case err != nil || !json.Valid(body):
+		refuse(-32700, "parse error")
+	case body[0] != '[':
+		s.json(w, http.StatusOK, s.answer(r.Context(), body))
+	default:
+		var batch []json.RawMessage
+		if json.Unmarshal(body, &batch); len(batch) == 0 || len(batch) > 50 {
+			refuse(-32600, "expected 1 to 50 requests")
 			return
 		}
-		out := make([]map[string]any, len(reqs))
-		for i, q := range reqs {
+		out := make([]map[string]any, len(batch))
+		for i, q := range batch {
 			out[i] = s.answer(r.Context(), q)
 		}
 		s.json(w, http.StatusOK, out)
-		return
 	}
-	var req rpcRequest
-	if json.Unmarshal(body, &req) != nil {
-		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{-32700, "parse error"}})
-		return
-	}
-	s.json(w, http.StatusOK, s.answer(r.Context(), req))
 }
 
-func (s *server) answer(ctx context.Context, q rpcRequest) map[string]any {
+func (s *server) answer(ctx context.Context, raw json.RawMessage) map[string]any {
+	var q rpcRequest
+	if json.Unmarshal(raw, &q) != nil || q.Method == "" {
+		return map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{-32600, "invalid request"}}
+	}
 	res := map[string]any{"jsonrpc": "2.0", "id": q.ID}
 	result, err := s.call(ctx, q)
 	switch e := err.(type) {
@@ -269,11 +264,11 @@ func (s *server) call(ctx context.Context, q rpcRequest) (any, error) {
 		return nil, rpcError{-32601, "method not available: this endpoint serves eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"}
 	}
 
-	var hash string
-	if len(q.Params) != 1 || json.Unmarshal(q.Params[0], &hash) != nil || !isHash.MatchString(strings.ToLower(hash)) {
+	var params []string
+	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
 		return nil, rpcError{-32602, "expected one 32-byte user operation hash"}
 	}
-	ops, err := s.db.OpsByHash(ctx, strings.ToLower(hash))
+	ops, err := s.db.OpsByHash(ctx, strings.ToLower(params[0]))
 	if err != nil {
 		return nil, err
 	}

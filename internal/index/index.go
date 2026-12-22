@@ -4,6 +4,7 @@ package index
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math/big"
@@ -19,13 +20,20 @@ import (
 const batch = 100 // blocks per request while catching up
 
 type indexer struct {
-	rpc *eth.Client
-	db  *store.DB
+	rpc   *eth.Client
+	db    *store.DB
+	chain *big.Int
+	size  int // blocks per request; halved when a request fails
+
+	// EntryPoints seen to use the standard hash formula. For these, the
+	// hash of an operation the chain never revealed can be computed.
+	standard map[string]bool
+	noTrace  map[string]int // failed trace requests by transaction
 }
 
 // Run indexes until ctx is cancelled. Errors are logged and retried.
 func Run(ctx context.Context, rpc *eth.Client, db *store.DB) error {
-	ix := &indexer{rpc, db}
+	ix := &indexer{rpc: rpc, db: db, size: batch, noTrace: map[string]int{}}
 	if err := ix.checkGenesis(ctx); err != nil {
 		return err
 	}
@@ -68,10 +76,22 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 	if err := ix.rpc.Call(ctx, &chain, "eth_chainId"); err != nil {
 		return err
 	}
+	ix.chain, _ = new(big.Int).SetString(strings.TrimPrefix(chain, "0x"), 16)
+	if ix.chain == nil {
+		return fmt.Errorf("chain id %q", chain)
+	}
 	if err := ix.db.SetMeta(ctx, store.Chain, chain); err != nil {
 		return err
 	}
-	return ix.db.SetMeta(ctx, store.Genesis, genesis.Hash)
+	if err := ix.db.SetMeta(ctx, store.Genesis, genesis.Hash); err != nil {
+		return err
+	}
+	known, err := ix.db.StandardEntryPoints(ctx)
+	ix.standard = map[string]bool{}
+	for _, e := range known {
+		ix.standard[e] = true
+	}
+	return err
 }
 
 // step indexes the next blocks and returns how many it stored.
@@ -93,9 +113,13 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 	}
 	next, _ := strconv.ParseUint(v, 10, 64)
 	if next > uint64(head) {
+		if next > uint64(head)+1 {
+			// The node is behind the index: it is syncing, or the chain restarted.
+			return 0, ix.checkGenesis(ctx)
+		}
 		return 0, nil
 	}
-	last := min(next+batch-1, uint64(head))
+	last := min(next+uint64(ix.size)-1, uint64(head))
 
 	reqs := make([]eth.Request, 0, batch)
 	for n := next; n <= last; n++ {
@@ -103,8 +127,10 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 	}
 	raw, err := ix.rpc.Batch(ctx, reqs)
 	if err != nil {
+		ix.size = max(ix.size/2, 1)
 		return 0, err
 	}
+	ix.size = batch
 	blocks := make([]store.Block, 0, len(raw))
 	for i, r := range raw {
 		var b eth.Block
@@ -127,7 +153,7 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 			if tx.To == "" || !isHandleOps(tx.Input) {
 				continue
 			}
-			bu, err := ix.bundle(ctx, tx)
+			bu, err := ix.bundle(ctx, b.Hash, tx)
 			if err != nil {
 				return 0, fmt.Errorf("tx %s: %w", tx.Hash, err)
 			}
@@ -147,27 +173,44 @@ func isHandleOps(input string) bool {
 func quantity(n uint64) string { return "0x" + strconv.FormatUint(n, 16) }
 
 // bundle reads the receipt and trace of a handleOps transaction. It returns
-// nil for a call that carries the selector but does not decode.
-func (ix *indexer) bundle(ctx context.Context, tx eth.Tx) (*store.Bundle, error) {
-	res, err := ix.rpc.Batch(ctx, []eth.Request{
-		{Method: "eth_getTransactionReceipt", Params: []any{tx.Hash}},
-		{Method: "debug_traceTransaction", Params: []any{tx.Hash, map[string]string{"tracer": "callTracer"}}},
-	})
-	if err != nil {
-		return nil, err
-	}
+// nil for a call that carries the selector but is not a bundle.
+func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.Bundle, error) {
+	var receipt json.RawMessage
 	var rc eth.Receipt
-	var trace eth.Call
-	if err := json.Unmarshal(res[0], &rc); err != nil {
+	if err := ix.rpc.Call(ctx, &receipt, "eth_getTransactionReceipt", tx.Hash); err != nil {
 		return nil, err
 	}
-	if err := json.Unmarshal(res[1], &trace); err != nil {
+	if err := json.Unmarshal(receipt, &rc); err != nil {
 		return nil, err
 	}
-	result, err := aa.Analyze(tx.To, tx.Input, &rc, &trace)
+	if rc.BlockHash != block {
+		return nil, errors.New("receipt is from another block")
+	}
+	// A trace the node cannot produce must not stop the index: after three
+	// attempts the bundle is stored without one.
+	var trace *eth.Call
+	err := ix.rpc.Call(ctx, &trace, "debug_traceTransaction", tx.Hash, map[string]string{"tracer": "callTracer"})
+	if err != nil {
+		if ix.noTrace[tx.Hash]++; ix.noTrace[tx.Hash] < 3 {
+			return nil, err
+		}
+		slog.Warn("stored without trace", "tx", tx.Hash, "err", err)
+		trace = nil
+	}
+	delete(ix.noTrace, tx.Hash)
+
+	result, err := aa.Analyze(tx.To, ix.chain, tx.Input, &rc, trace)
 	if err != nil {
 		slog.Warn("skipped", "tx", tx.Hash, "err", err)
 		return nil, nil
+	}
+	for i := range result.Ops {
+		o := &result.Ops[i]
+		if o.Standard {
+			ix.standard[tx.To] = true
+		} else if o.Hash == "" && ix.standard[tx.To] {
+			o.Hash, o.Standard = o.Op.Hash(result.Version, tx.To, ix.chain), true
+		}
 	}
 	price, _ := new(big.Int).SetString(strings.TrimPrefix(rc.GasPrice, "0x"), 16)
 	if price == nil {
@@ -179,7 +222,7 @@ func (ix *indexer) bundle(ctx context.Context, tx eth.Tx) (*store.Bundle, error)
 		Bundler:    tx.From,
 		GasUsed:    uint64(rc.GasUsed),
 		GasPrice:   price,
-		Receipt:    res[0],
+		Receipt:    receipt,
 		Result:     result,
 	}, nil
 }
