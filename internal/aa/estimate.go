@@ -1,0 +1,129 @@
+package aa
+
+import (
+	"bytes"
+	"errors"
+	"math/big"
+	"slices"
+	"strings"
+
+	"github.com/Huginn-Tech/cupel/internal/eth"
+)
+
+var postOp = selector("postOp(uint8,bytes,uint256,uint256)")
+
+// Gas holds the gas fields of a v0.7 operation. The last two are for the
+// paymaster, zero without one.
+type Gas struct {
+	PreVerification       uint64
+	Verification          uint64
+	Call                  uint64
+	PaymasterVerification uint64
+	PostOp                uint64
+}
+
+// WithGas returns the operation with these gas fields.
+func (o Op) WithGas(g Gas) Op {
+	n := func(x uint64) *big.Int { return new(big.Int).SetUint64(x) }
+	o.PreVerificationGas = n(g.PreVerification)
+	o.VerificationGasLimit = n(g.Verification)
+	o.CallGasLimit = n(g.Call)
+	if p := o.PaymasterAndData; len(p) >= 52 {
+		o.PaymasterAndData = slices.Concat(p[:20], pair(n(g.PaymasterVerification), n(g.PostOp)), p[52:])
+	}
+	return o
+}
+
+// Usage is the gas a simulation shows an operation using.
+type Usage struct {
+	Create     eth.Call // the EntryPoint's call that creates the account, if any
+	Account    uint64   // validateUserOp
+	EntryPoint uint64   // the EntryPoint's own work, for all of the call
+	Paymaster  uint64   // validatePaymasterUserOp
+	Call       uint64
+	PostOp     uint64
+
+	Passed   bool // validation passed; if not, it stopped at a signature
+	OutOfGas bool // a call within the validation ran out of gas
+
+	// Execute is set when Call is not known, because the operation was not
+	// executed or its call failed. It is the calldata for the account.
+	Execute []byte
+}
+
+// ReadUsage reads the gas of each step from the trace of handleOps([op], 0x0).
+// A signature that does not match is expected of an operation to estimate;
+// any other failure is returned as a Rejection. When only the call failed, the
+// Usage is returned with it.
+func ReadUsage(op Op, trace *eth.Call) (*Usage, error) {
+	calls := readSteps(trace)
+	account, paymaster := &dec{b: eth.Bytes(calls.account.Output)}, &dec{b: eth.Bytes(calls.paymaster.Output)}
+	err := verdict(op, trace, account.window(0), paymaster.window(32))
+	var r *Rejection
+	if err != nil && !(errors.As(err, &r) && r.Code == invalidSignature) {
+		return nil, err
+	}
+
+	input := eth.Bytes(EncodeHandleOps([]Op{op}, "0x"+strings.Repeat("0", 40)))
+	own := int64(trace.GasUsed) - int64(IntrinsicGas(input))
+	for _, c := range trace.Calls {
+		own -= int64(c.GasUsed)
+	}
+	in := eth.Bytes(calls.account.Input)
+	if own < 0 || len(in) < 68 {
+		return nil, errors.New("unexpected handleOps trace")
+	}
+	u := &Usage{
+		Create:     calls.create,
+		Account:    uint64(calls.account.GasUsed),
+		EntryPoint: uint64(own),
+		Paymaster:  uint64(calls.paymaster.GasUsed),
+		Passed:     err == nil,
+	}
+	for _, c := range []eth.Call{calls.create, calls.account, calls.paymaster} {
+		walk(&c, func(x *eth.Call) bool {
+			u.OutOfGas = u.OutOfGas || strings.HasPrefix(x.Error, "out of gas")
+			return true
+		})
+	}
+
+	// innerHandleOp calls the account first, then the paymaster.
+	inner := calls.inner.Calls
+	switch {
+	case len(op.CallData) == 0:
+	case len(inner) == 0:
+		u.Execute = op.execution(in[36:68])
+	case inner[0].Error != "":
+		u.Execute = op.execution(in[36:68])
+		return u, RejectExecution(eth.Bytes(inner[0].Output), inner[0].Error)
+	default:
+		u.Call = uint64(inner[0].GasUsed)
+		inner = inner[1:]
+	}
+	for i := range inner {
+		if callSelector(&inner[i]) == postOp {
+			u.PostOp = uint64(inner[i].GasUsed)
+		}
+	}
+	return u, nil
+}
+
+// execution is the calldata the EntryPoint gives the account to execute.
+func (o Op) execution(hash []byte) []byte {
+	if !bytes.HasPrefix(o.CallData, executeUserOp) {
+		return o.CallData
+	}
+	return slices.Concat(executeUserOp, word(big.NewInt(64)), hash, o.encode())
+}
+
+// RejectExecution is the answer for an operation whose execution fails.
+// reason is used when the revert data has none.
+func RejectExecution(revert []byte, reason string) *Rejection {
+	if _, why := DecodeRevert(revert); why != "" {
+		reason = why
+	}
+	return &Rejection{Code: ExecutionReverted, Message: reason}
+}
+
+// IntrinsicGas is what a transaction pays before it runs.
+func IntrinsicGas(input []byte) uint64 { return 21000 + 4*calldataTokens(input) }

@@ -39,9 +39,11 @@ func fakeNode(t *testing.T, reply string) (*eth.Client, *request) {
 	return eth.New(srv.URL), last
 }
 
-func recorded(t *testing.T) (op aa.Op, input string, trace json.RawMessage) {
+// recorded returns a fixture of package aa: the operation, the bundle and the
+// trace of its simulation.
+func recorded(t *testing.T, name string) (op aa.Op, input string, trace json.RawMessage) {
 	t.Helper()
-	raw, err := os.ReadFile("../aa/testdata/simulations/valid.json")
+	raw, err := os.ReadFile("../aa/testdata/simulations/" + name + ".json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func recorded(t *testing.T) (op aa.Op, input string, trace json.RawMessage) {
 }
 
 func TestSimulate(t *testing.T) {
-	op, input, trace := recorded(t)
+	op, input, trace := recorded(t, "valid")
 	node, sent := fakeNode(t, `"result":`+string(trace))
 	v, err := Simulate(context.Background(), node, op)
 	if err != nil {
@@ -92,7 +94,7 @@ func TestSimulate(t *testing.T) {
 }
 
 func TestSimulateNodeError(t *testing.T) {
-	op, _, _ := recorded(t)
+	op, _, _ := recorded(t, "valid")
 	node, _ := fakeNode(t, `"error":{"code":-32000,"message":"busy"}`)
 	_, err := Simulate(context.Background(), node, op)
 	var r *aa.Rejection
@@ -103,7 +105,7 @@ func TestSimulateNodeError(t *testing.T) {
 }
 
 func TestSimulateGasLimit(t *testing.T) {
-	op, _, _ := recorded(t)
+	op, _, _ := recorded(t, "valid")
 	op.VerificationGasLimit = big.NewInt(maxValidationGas + 1)
 	node, sent := fakeNode(t, `"result":null`)
 	_, err := Simulate(context.Background(), node, op)

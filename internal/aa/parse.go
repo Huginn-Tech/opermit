@@ -19,6 +19,7 @@ const (
 	unsupportedAggregator = -32506
 	invalidSignature      = -32507
 	paymasterDepositLow   = -32508
+	ExecutionReverted     = -32521 // estimation only
 )
 
 // Rejection is the JSON-RPC error a bundler answers with when it refuses an
@@ -33,8 +34,15 @@ func (r *Rejection) Error() string { return r.Message }
 
 // ParseOp reads a v0.7 user operation as eth_sendUserOperation receives it,
 // the reverse of Op.Fields. Its errors are Rejections.
-func ParseOp(raw json.RawMessage) (Op, error) {
-	f := &fields{}
+func ParseOp(raw json.RawMessage) (Op, error) { return parseOp(raw, &fields{}) }
+
+// ParseOpToEstimate reads an operation as eth_estimateUserOperationGas
+// receives it: the gas and fee fields may be missing, and are then zero.
+func ParseOpToEstimate(raw json.RawMessage) (Op, error) {
+	return parseOp(raw, &fields{noGas: true})
+}
+
+func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 	if json.Unmarshal(raw, &f.m) != nil || f.m == nil {
 		f.fail("expected a user operation object")
 		return Op{}, f.err
@@ -49,24 +57,24 @@ func ParseOp(raw json.RawMessage) (Op, error) {
 		Sender:               eth.Hex(f.bytes("sender", isAddress)),
 		Nonce:                f.num("nonce", 256),
 		CallData:             f.bytes("callData", isBytes),
-		CallGasLimit:         f.num("callGasLimit", 120),
-		VerificationGasLimit: f.num("verificationGasLimit", 120),
-		PreVerificationGas:   f.num("preVerificationGas", 120),
-		MaxFeePerGas:         f.num("maxFeePerGas", 120),
-		MaxPriorityFeePerGas: f.num("maxPriorityFeePerGas", 120),
+		CallGasLimit:         f.gas("callGasLimit"),
+		VerificationGasLimit: f.gas("verificationGasLimit"),
+		PreVerificationGas:   f.gas("preVerificationGas"),
+		MaxFeePerGas:         f.gas("maxFeePerGas"),
+		MaxPriorityFeePerGas: f.gas("maxPriorityFeePerGas"),
 		Signature:            f.bytes("signature", isBytes),
 	}
 	if f.with("factory", "factoryData") {
 		op.InitCode = append(f.bytes("factory", isAddress), f.bytes("factoryData", isBytes)...)
 	}
 	if f.with("paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData") {
-		limits := pair(f.num("paymasterVerificationGasLimit", 120), f.num("paymasterPostOpGasLimit", 120))
+		limits := pair(f.gas("paymasterVerificationGasLimit"), f.gas("paymasterPostOpGasLimit"))
 		op.PaymasterAndData = append(f.bytes("paymaster", isAddress), limits...)
 		if f.has("paymasterData") {
 			op.PaymasterAndData = append(op.PaymasterAndData, f.bytes("paymasterData", isBytes)...)
 		}
 	}
-	if op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 {
+	if !f.noGas && op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 {
 		f.fail("maxPriorityFeePerGas is higher than maxFeePerGas")
 	}
 	if f.err != nil {
@@ -85,8 +93,9 @@ var (
 // reads return empty values, so callers read straight through and check err
 // once.
 type fields struct {
-	m   map[string]json.RawMessage
-	err error
+	m     map[string]json.RawMessage
+	noGas bool // gas and fee fields may be missing
+	err   error
 }
 
 func (f *fields) fail(format string, args ...any) {
@@ -132,7 +141,14 @@ func (f *fields) bytes(name string, form *regexp.Regexp) []byte {
 	return eth.Bytes(f.hex(name, form))
 }
 
-// num reads a number. The EntryPoint takes gas and fees of up to 120 bits.
+// gas reads a gas or fee field. The EntryPoint takes up to 120 bits.
+func (f *fields) gas(name string) *big.Int {
+	if f.noGas && !f.has(name) {
+		return new(big.Int)
+	}
+	return f.num(name, 120)
+}
+
 func (f *fields) num(name string, bits int) *big.Int {
 	n, ok := new(big.Int).SetString(strings.TrimPrefix(f.hex(name, isNumber), "0x"), 16)
 	if !ok {

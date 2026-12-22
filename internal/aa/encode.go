@@ -46,6 +46,20 @@ func (o Op) encode() []byte {
 	return append(head, tail...)
 }
 
+// calldataTokens counts a zero byte as one token and any other as four
+// (EIP-7623).
+func calldataTokens(b []byte) uint64 {
+	var tokens uint64
+	for _, x := range b {
+		if x == 0 {
+			tokens++
+		} else {
+			tokens += 4
+		}
+	}
+	return tokens
+}
+
 // MinPreVerificationGas is what a v0.7 operation must pay for the gas the
 // EntryPoint cannot measure, by the formula of the reference bundler for one
 // operation per bundle. validationGas is the gas its validation uses.
@@ -53,14 +67,7 @@ func (o Op) MinPreVerificationGas(validationGas uint64) uint64 {
 	enc := o.encode()
 	// The formula counts a 32-byte type hash, one byte of it zero, in front
 	// of the operation.
-	tokens := uint64(31*4 + 1)
-	for _, b := range enc {
-		if b == 0 {
-			tokens++
-		} else {
-			tokens += 4
-		}
-	}
+	tokens := 31*4 + 1 + calldataTokens(enc)
 	gas := 21000 + 9830 + 7260 + 4*tokens
 	if bytes.HasPrefix(o.CallData, executeUserOp) {
 		// 1610, and 8.2 for each word of the encoded operation.

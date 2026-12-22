@@ -29,30 +29,39 @@ func Simulate(ctx context.Context, node *eth.Client, op aa.Op) (*aa.Validation, 
 	limit, _ := op.PaymasterGas()
 	limit.Add(limit, op.VerificationGasLimit)
 	if limit.Cmp(big.NewInt(maxValidationGas)) > 0 {
-		return nil, &aa.Rejection{
-			Code:    aa.InvalidFields,
-			Message: fmt.Sprintf("verification gas limits add up to more than %d", maxValidationGas),
-		}
+		return nil, tooMuchValidation
 	}
+	// Enough for validation, not for a large execution.
+	trace, err := traceHandleOps(ctx, node, op, limit.Uint64(), "latest")
+	if err != nil {
+		return nil, err
+	}
+	return aa.ReadValidation(op, trace, uint64(time.Now().Unix()))
+}
+
+var tooMuchValidation = &aa.Rejection{
+	Code:    aa.InvalidFields,
+	Message: fmt.Sprintf("verification gas limits add up to more than %d", maxValidationGas),
+}
+
+// traceHandleOps traces handleOps([op], 0x0) on the state after a block, with
+// gas for the operation to use the given amount.
+func traceHandleOps(ctx context.Context, node *eth.Client, op aa.Op, use uint64, block string) (*eth.Call, error) {
 	input := aa.EncodeHandleOps([]aa.Op{op}, zeroAddress)
 
-	// Enough for validation, not for a large execution. A call passes on at
-	// most 63/64 of the gas left, a calldata byte costs at most 40 (EIP-7623),
-	// and the rest is the transaction's 21,000 and the EntryPoint's own work.
-	gas := limit.Uint64()
-	gas += gas/32 + 40*uint64(len(input)/2) + 81_000
+	// A call passes on at most 63/64 of the gas left, a calldata byte costs at
+	// most 40 (EIP-7623), and the rest is the transaction's 21,000 and the
+	// EntryPoint's own work.
+	gas := use + use/32 + 40*uint64(len(input)/2) + 81_000
 
-	var trace eth.Call
-	err := node.Call(ctx, &trace, "debug_traceCall", map[string]string{
+	trace := &eth.Call{}
+	err := node.Call(ctx, trace, "debug_traceCall", map[string]string{
 		"from":                 zeroAddress,
 		"to":                   EntryPoint,
 		"input":                input,
 		"gas":                  "0x" + strconv.FormatUint(gas, 16),
 		"maxFeePerGas":         "0x" + op.MaxFeePerGas.Text(16),
 		"maxPriorityFeePerGas": "0x" + op.MaxPriorityFeePerGas.Text(16),
-	}, "latest", map[string]string{"tracer": "callTracer"})
-	if err != nil {
-		return nil, err
-	}
-	return aa.ReadValidation(op, &trace, uint64(time.Now().Unix()))
+	}, block, map[string]string{"tracer": "callTracer"})
+	return trace, err
 }

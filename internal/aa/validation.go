@@ -27,33 +27,14 @@ type Validation struct {
 // reasons the operation passed validation; any other is why it failed, and
 // is returned as a Rejection.
 func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
-	// Only calls the EntryPoint itself makes are read: a factory could make
-	// one further down that looks like a validation.
-	account, paymaster, inner := &dec{}, &dec{}, &dec{}
-	for i := range trace.Calls {
-		c := &trace.Calls[i]
-		switch sel := callSelector(c); {
-		case validateUserOp[sel]:
-			account.b = eth.Bytes(c.Output)
-		case validatePaymaster[sel]:
-			paymaster.b = eth.Bytes(c.Output)
-		case sel != "" && c.To == c.From:
-			inner.b = eth.Bytes(c.Input[10:]) // innerHandleOp
-		}
+	calls := readSteps(trace)
+	account, paymaster, inner := &dec{b: eth.Bytes(calls.account.Output)}, &dec{b: eth.Bytes(calls.paymaster.Output)}, &dec{}
+	if in := calls.inner.Input; in != "" {
+		inner.b = eth.Bytes(in[10:])
 	}
 	accountTime, paymasterTime := account.window(0), paymaster.window(32)
-
-	_, reason := DecodeRevert(eth.Bytes(trace.Output))
-	if reason == "" {
-		reason = trace.Error
-	}
-	switch reason {
-	case "AA90 invalid beneficiary", "AA95 out of gas":
-		// Validated and executed, or validated without gas left to execute.
-	case "":
-		return nil, errors.New("handleOps accepted a zero beneficiary")
-	default:
-		return nil, reject(op, reason, accountTime, paymasterTime)
+	if err := verdict(op, trace, accountTime, paymasterTime); err != nil {
+		return nil, err
 	}
 
 	// innerHandleOp(bytes callData, UserOpInfo opInfo, bytes context), with
@@ -83,6 +64,50 @@ func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
 		return nil, reject(op, "AA32 paymaster expires too soon", accountTime, paymasterTime)
 	}
 	return v, nil
+}
+
+// steps are the calls the EntryPoint makes for one operation. One it did not
+// make is empty.
+type steps struct {
+	create, account, paymaster, inner eth.Call // inner is innerHandleOp
+}
+
+var createSender = selector("createSender(bytes)")
+
+// readSteps reads only calls the EntryPoint itself makes: a factory could
+// make one further down that looks like a validation.
+func readSteps(trace *eth.Call) steps {
+	var s steps
+	for _, c := range trace.Calls {
+		switch sel := callSelector(&c); {
+		case sel == createSender:
+			s.create = c
+		case validateUserOp[sel]:
+			s.account = c
+		case validatePaymaster[sel]:
+			s.paymaster = c
+		case sel != "" && c.To == c.From:
+			s.inner = c
+		}
+	}
+	return s
+}
+
+// verdict returns why the simulated call shows the operation to be invalid,
+// or nil when it passed validation.
+func verdict(op Op, trace *eth.Call, account, paymaster window) error {
+	_, reason := DecodeRevert(eth.Bytes(trace.Output))
+	if reason == "" {
+		reason = trace.Error
+	}
+	switch reason {
+	case "AA90 invalid beneficiary", "AA95 out of gas":
+		// Validated and executed, or validated without gas left to execute.
+		return nil
+	case "":
+		return errors.New("handleOps accepted a zero beneficiary")
+	}
+	return reject(op, reason, account, paymaster)
 }
 
 // reject picks the error code for an EntryPoint revert reason.
