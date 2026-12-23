@@ -34,7 +34,6 @@ type homeData struct {
 	Gas       gasShare
 	Trends    struct{ Ops, Accounts, Sponsored, Share template.HTML }
 
-	Examples    []example
 	Signatures  []written
 	Sizes       []sizeRow // the five used most, the most expensive first
 	SizeCount   int
@@ -111,7 +110,9 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 		return nil, err
 	}
 	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: "op account call status sig vgas fee payer age"}
-	d.pickExamples(ops)
+	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
+		d.receipt = ops[i].Hash
+	}
 	if err := s.drawActivity(ctx, d, ops, now); err != nil {
 		return nil, err
 	}
@@ -188,26 +189,6 @@ func (d *homeData) drawPayers() {
 		label = "operation"
 	}
 	d.Payers = drawRing(112, 12, label, parts)
-}
-
-// pickExamples takes the newest operation of each kind.
-func (d *homeData) pickExamples(ops []store.Op) {
-	newest := func(is func(store.Op) bool) *store.Op {
-		if i := slices.IndexFunc(ops, is); i >= 0 {
-			return &ops[i]
-		}
-		return nil
-	}
-	if o := newest(func(o store.Op) bool { return o.Outcome == aa.Failed }); o != nil {
-		d.Examples = append(d.Examples, example{"Failed operation", path(*o)})
-	}
-	if o := newest(func(o store.Op) bool { return o.Payer() == store.PaidByPaymaster }); o != nil {
-		d.Examples = append(d.Examples, example{"Sponsored operation", path(*o)})
-	}
-	if o := newest(func(o store.Op) bool { return o.Included() && o.Hash != "" }); o != nil {
-		d.Examples = append(d.Examples, example{"Account", "/address/" + o.Sender}, example{"Bundle", "/tx/" + o.TxHash})
-		d.receipt = o.Hash
-	}
 }
 
 // drawActivity draws both periods. ops are the newest ones; when a period has

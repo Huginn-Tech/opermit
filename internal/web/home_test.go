@@ -4,7 +4,6 @@ import (
 	"html/template"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/store"
@@ -168,28 +167,5 @@ func TestPercentOfRow(t *testing.T) {
 	}
 	if got := newSizeRow(65, store.Cost{Ops: 1}, "").Percent; got != "–" {
 		t.Errorf("not measured: got %s", got)
-	}
-}
-
-func TestPickExamples(t *testing.T) {
-	now := time.Now()
-	ops := []store.Op{
-		{TxHash: "0x3", Outcome: aa.Reverted, Sender: "0xa", Time: now},
-		{TxHash: "0x2", Outcome: aa.Success, Hash: "0xh", Sender: "0xb", GasUsed: 1, Paymaster: "0xp", Time: now},
-		{TxHash: "0x1", Outcome: aa.Failed, Hash: "0xi", Sender: "0xc", Time: now},
-	}
-	d := &homeData{}
-	d.pickExamples(ops)
-	want := []example{{"Failed operation", "/tx/0x1/0"}, {"Sponsored operation", "/tx/0x2/0"}, {"Account", "/address/0xb"}, {"Bundle", "/tx/0x2"}}
-	if len(d.Examples) != len(want) {
-		t.Fatalf("got %v", d.Examples)
-	}
-	for i := range want {
-		if d.Examples[i] != want[i] {
-			t.Errorf("got %v, want %v", d.Examples[i], want[i])
-		}
-	}
-	if (&homeData{}).pickExamples(nil); d.receipt != "0xh" {
-		t.Errorf("receipt of %q", d.receipt)
 	}
 }

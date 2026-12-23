@@ -1,8 +1,7 @@
 {{define "main"}}{{with .Data}}
 <div class="ways">
-  <p><span>ERC-4337 <a class="lk" href="/api#rest">REST API</a>, <a class="lk" href="/api#rpc">Read RPC</a>, <a class="lk" href="/api#bundler">Bundler</a></span></p>
-  <p>{{with .Examples}}<span class="examples"><span>Examples</span>{{range .}}<a class="lk" href="{{.Href}}">{{.Name}}</a>{{end}}</span>{{end}}
-    <span class="rpc">RPC <span class="mono">{{.Host}}/rpc</span>{{copy (print $.Base "/rpc") "RPC address"}}</span></p>
+  <p>ERC-4337 <a class="lk" href="/api#rest">REST API</a>, <a class="lk" href="/api#rpc">Read RPC</a>, <a class="lk" href="/api#bundler">Bundler</a></p>
+  <p>RPC <span class="mono">{{.Host}}/rpc</span>{{copy (print $.Base "/rpc") "RPC address"}}</p>
 </div>
 
 <section class="figs totals" aria-label="Totals">
