@@ -75,7 +75,7 @@ func TestRecordEstimates(t *testing.T) {
 				log := &recorder{}
 				node := eth.New(url)
 				node.HTTP.Transport = log
-				gas, err := EstimateGas(context.Background(), node, parsed, knownFor(kind, use), rec.Block)
+				gas, err := EstimateGas(context.Background(), node, parsed, atLeast(knownFor(kind, use)), rec.Block)
 				var r *aa.Rejection
 				switch {
 				case errors.As(err, &r):
@@ -157,6 +157,7 @@ type gasUse struct {
 	validation uint64 // all of it, as the EntryPoint counted
 	account    uint64 // validateUserOp, as the index stores it
 	paymaster  uint64
+	context    int // bytes the paymaster returned for postOp
 	call       uint64
 }
 
@@ -174,6 +175,7 @@ func minedUse(t *testing.T, raw json.RawMessage) gasUse {
 			use.account = uint64(c.GasUsed)
 		case strings.HasPrefix(c.Input, "0x52b7512c"):
 			use.paymaster = uint64(c.GasUsed)
+			use.context = len(c.Output)/2 - 97 // after three words
 		case c.To == c.From && len(in) >= 4+15*32 && len(c.Calls) > 0:
 			// innerHandleOp, with preVerificationGas in word 7 and preOpGas,
 			// which includes it, in word 14.
@@ -198,7 +200,7 @@ func logUse(t *testing.T, op aa.Op, rec recording, use gasUse) {
 		t.Fatal(err)
 	}
 	t.Logf("mined: validation %d (validateUserOp %d), call %d, transaction %d, least preVerificationGas %d",
-		use.validation, use.account, use.call, receipt.GasUsed, op.MinPreVerificationGas(use.validation))
+		use.validation, use.account, use.call, receipt.GasUsed, op.MinPreVerificationGas(use.validation, use.context))
 }
 
 // recorder passes requests on and keeps them with their shortened answers.

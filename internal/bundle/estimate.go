@@ -41,23 +41,27 @@ var errOutOfGas error = &aa.Rejection{
 	Message: "validation runs out of gas within the estimated limits",
 }
 
+// floor returns what validateUserOp is expected to use with a real signature,
+// and which part of that is sure. All of it raises the limit, as far as there
+// is room, so that no figure makes an estimate fail. Only the sure part lowers
+// preVerificationGas, which has to be higher the less validation uses.
+type floor func(*aa.Usage) (gas, sure uint64)
+
 // EstimateGas returns the gas fields for an operation on the state after a
 // block, such as "latest". An operation that fails is reported as an
 // *aa.Rejection; other errors are the node's.
 //
 // An operation that passes validation as it was sent is measured as it is.
 // Any other is measured with a signature that does not match, which accounts
-// can reject long before they have done the work a real one takes. known makes
-// up for that: the most gas validateUserOp has used in comparable operations
-// on chain, or zero.
-func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, known uint64, block string) (*aa.Gas, error) {
-	sponsored := op.Paymaster() != ""
+// can reject long before they have done the work a real one takes. expect makes
+// up for that.
+func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, block string) (*aa.Gas, error) {
 	used, err := measureSent(ctx, node, op, block)
 	if err != nil {
 		return nil, err
 	}
 	if used != nil {
-		gas, err := limitsFor(used, sponsored)
+		gas, err := limitsFor(op, used, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -67,12 +71,33 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, known uint64, 
 
 	// With zero fees neither the account nor the paymaster needs a balance.
 	op.MaxFeePerGas, op.MaxPriorityFeePerGas = new(big.Int), new(big.Int)
-	used, err = measureGas(ctx, node, op, aa.Gas{
-		Verification:          maxValidationGas,
+	most := aa.Gas{
+		Verification:          MaxValidationGas,
 		Call:                  maxCallGas,
-		PaymasterVerification: maxValidationGas,
+		PaymasterVerification: MaxValidationGas,
 		PostOp:                maxPostOpGas,
-	}, block)
+	}
+	used, err = measureGas(ctx, node, op, most, block)
+
+	// Some accounts refuse such an operation before they look at the
+	// signature. Where nothing else tells what that takes, 1 wei does.
+	unknown := false
+	if err == nil && !used.Passed {
+		_, sure := expect(used)
+		unknown = sure <= used.Account
+	}
+	var refused *aa.Rejection
+	if unknown || errors.As(err, &refused) && strings.HasPrefix(refused.Message, "AA23") {
+		paying := op
+		paying.MaxFeePerGas, paying.MaxPriorityFeePerGas = big.NewInt(1), big.NewInt(1)
+		again, failed := measureGas(ctx, node, paying, most, block)
+		if failed != nil && !errors.As(failed, &refused) {
+			return nil, failed
+		}
+		if failed == nil && (err != nil || again.Account > used.Account+prefundGas) {
+			op, used, err = paying, again, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -81,17 +106,18 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, known uint64, 
 			return nil, err
 		}
 	}
-	used.Account = max(used.Account, known)
-	if !sponsored {
+	if op.Paymaster() == "" {
 		used.EntryPoint += prefundGas
 	}
-	gas, err := limitsFor(used, sponsored)
+	expected, sure := expect(used)
+	gas, err := limitsFor(op, used, expected)
 	if err != nil {
 		return nil, err
 	}
+	used.Account = max(used.Account, sure)
 
 	// AA24 confirms limits that were measured, as the EntryPoint checks them
-	// first. It says nothing of one that comes from known.
+	// first. It says nothing of one that comes from floor.
 	for try := 1; ; try++ {
 		confirmed, err := measureGas(ctx, node, op, gas, block)
 		if err == nil && (!confirmed.OutOfGas || used.OutOfGas) {
@@ -112,18 +138,16 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, known uint64, 
 // validation, its signature is real and the trace shows the true cost.
 // Otherwise the result is nil.
 func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) (*aa.Usage, error) {
-	validation, execution := op.PaymasterGas()
-	validation.Add(validation, op.VerificationGasLimit)
-	execution.Add(execution, op.CallGasLimit)
+	validation, execution := limits(op)
 	if op.VerificationGasLimit.Sign() == 0 || op.PreVerificationGas.Sign() == 0 || op.MaxFeePerGas.Sign() == 0 ||
-		op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 || validation.Cmp(big.NewInt(maxValidationGas)) > 0 {
+		op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 || validation.Cmp(big.NewInt(MaxValidationGas)) > 0 {
 		return nil, nil
 	}
 	// With less gas than it asks for the operation is validated only.
 	if most := big.NewInt(maxCallGas + maxPostOpGas); execution.Cmp(most) > 0 {
 		execution = most
 	}
-	trace, err := traceHandleOps(ctx, node, op, validation.Uint64()+execution.Uint64(), block)
+	trace, err := traceHandleOps(ctx, node, op, validation.Uint64()+execution.Uint64(), block, sender{address: zeroAddress}, feesOf(op))
 	if err != nil {
 		return nil, err
 	}
@@ -144,10 +168,12 @@ func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) 
 	return used, nil
 }
 
+// measureGas runs an operation within the given limits. One that offers a fee
+// need not be able to pay it.
 func measureGas(ctx context.Context, node *eth.Client, op aa.Op, gas aa.Gas, block string) (*aa.Usage, error) {
 	op = op.WithGas(gas)
-	use := min(gas.Verification+gas.PaymasterVerification, maxValidationGas) + gas.Call + gas.PostOp
-	trace, err := traceHandleOps(ctx, node, op, use, block)
+	use := min(gas.Verification+gas.PaymasterVerification, MaxValidationGas) + gas.Call + gas.PostOp
+	trace, err := traceHandleOps(ctx, node, op, use, block, sender{address: zeroAddress}, eth.Fees{})
 	if err != nil {
 		return nil, err
 	}
@@ -200,28 +226,51 @@ func simulateCallGas(ctx context.Context, node *eth.Client, sender string, used 
 	return uint64(last.MaxUsedGas) - intrinsic, nil
 }
 
-// limitsFor turns the gas used into limits.
-func limitsFor(used *aa.Usage, sponsored bool) (aa.Gas, error) {
+// limitsFor turns the gas used into limits. floor is the least to allow
+// validateUserOp, as far as the bundle's transaction has room for it.
+func limitsFor(op aa.Op, used *aa.Usage, floor uint64) (aa.Gas, error) {
 	g := aa.Gas{Call: withMargin(used.Call) + callOverhead}
-	if sponsored {
+	if op.Paymaster() != "" {
 		g.PaymasterVerification = withMargin(used.Paymaster + paymasterOverhead)
 		g.PostOp = max(withMargin(used.PostOp), minPostOpGas)
 	}
 	verification := uint64(used.Create.GasUsed) + used.Account + used.EntryPoint
-	if verification+g.PaymasterVerification > maxValidationGas {
+	if verification+g.PaymasterVerification > MaxValidationGas {
 		return aa.Gas{}, tooMuchValidation
 	}
-	g.Verification = min(withMargin(verification), maxValidationGas-g.PaymasterVerification)
+	room := MaxValidationGas - g.PaymasterVerification
+	g.Verification = min(withMargin(verification), room)
+	if floor > used.Account {
+		raised := min(withMargin(verification+floor-used.Account), room)
+		g.Verification = max(g.Verification, min(raised, g.Verification+spareGas(op.WithGas(g))))
+	}
 	return g, nil
+}
+
+// spareGas returns how much more an operation could ask for in a transaction
+// of its own.
+func spareGas(op aa.Op) uint64 {
+	own, err := operationGas(op)
+	if err != nil {
+		return 0
+	}
+	// A larger number in the calldata can cost a little more.
+	own += aa.IntrinsicGas(eth.Bytes(aa.EncodeHandleOps([]aa.Op{op}, zeroAddress))) + 1_000
+	const most = MaxTransactionGas / 21 * 20 // transactionGas adds a twentieth
+	return most - min(own, most)
 }
 
 // preVerificationFor returns the preVerificationGas to go with the limits.
 func preVerificationFor(op aa.Op, gas aa.Gas, used *aa.Usage) uint64 {
 	op = op.WithGas(gas)
-	// A stub signature may be all zeros, which cost less than a real one.
+	// Zeros cost less than what takes their place in a signature, the account's
+	// or the paymaster's.
 	op.Signature = bytes.Repeat([]byte{0xff}, len(op.Signature))
+	if p := op.PaymasterAndData; len(p) > 52 {
+		op.PaymasterAndData = append(p[:52:52], bytes.Repeat([]byte{0xff}, len(p)-52)...)
+	}
 	validation := uint64(used.Create.GasUsed) + used.Account + used.Paymaster
-	return op.MinPreVerificationGas(validation) + preVerificationMargin
+	return op.MinPreVerificationGas(validation, used.Context) + preVerificationMargin
 }
 
 // withMargin adds a tenth: each nested call can pass on only 63/64 of the gas
@@ -247,10 +296,10 @@ func raiseLimit(g *aa.Gas, err error) bool {
 		}
 	}
 	if verification {
-		g.Verification = min(g.Verification*3/2, maxValidationGas-g.PaymasterVerification)
+		g.Verification = min(g.Verification*3/2, MaxValidationGas-g.PaymasterVerification)
 	}
 	if paymaster {
-		g.PaymasterVerification = min(g.PaymasterVerification*3/2, maxValidationGas-g.Verification)
+		g.PaymasterVerification = min(g.PaymasterVerification*3/2, MaxValidationGas-g.Verification)
 	}
 	return verification || paymaster
 }

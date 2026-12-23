@@ -53,7 +53,8 @@ func TestServeSend(t *testing.T) {
 }
 
 func TestServeEstimate(t *testing.T) {
-	b, _, db := newBundler(t)
+	b, n, db := newBundler(t)
+	n.tip = 9e7
 	op, _, _ := recorded(t, "valid")
 	a := ask(t, b, rpcBody(t, "eth_estimateUserOperationGas", op.Fields("0.7"), EntryPoint))
 	var got map[string]string
@@ -61,7 +62,7 @@ func TestServeEstimate(t *testing.T) {
 		t.Fatalf("%v, %+v", err, a.Error)
 	}
 	// As in TestEstimateGas.
-	want := map[string]string{"preVerificationGas": hexGas(84602), "verificationGasLimit": hexGas(4302875), "callGasLimit": hexGas(20481)}
+	want := map[string]string{"preVerificationGas": hexGas(87564), "verificationGasLimit": hexGas(4302875), "callGasLimit": hexGas(20481)}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

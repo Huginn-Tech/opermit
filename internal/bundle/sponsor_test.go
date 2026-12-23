@@ -1,0 +1,335 @@
+package bundle
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+)
+
+const (
+	ourPaymaster = "0xda5e000000000000000000000000000000000004"
+	ourFactory   = "0xfac7000000000000000000000000000000000004"
+)
+
+// newSponsor has a sponsor for alice, whom our factory created. The base fee
+// is 7 wei.
+func newSponsor(t *testing.T) (*Bundler, *walletNode, *memoryPool) {
+	b, n, db := newBundler(t)
+	b.sponsor = &Sponsor{Paymaster: ourPaymaster, Factories: []string{ourFactory, carol}, key: walletKey}
+	db.created = map[string]string{alice: ourFactory, bob: "0x01"}
+	return b, n, db
+}
+
+// sponsored is an operation of testOp's with the paymaster's approval.
+func sponsored(t *testing.T, b *Bundler, sender string, nonce int64) aa.Op {
+	op := testOp(t, sender, nonce, 15)
+	op.MaxPriorityFeePerGas = big.NewInt(1)
+	withPaymaster(&op, ourPaymaster)
+	b.sponsor.approve(&op, 19480, uint64(time.Now().Add(SponsorLife).Unix()), true)
+	return op
+}
+
+// The digest is what viem makes of the fields SponsorPaymaster.approvalHash
+// encodes.
+func TestApprove(t *testing.T) {
+	op := aa.Op{
+		Sender: alice, Nonce: big.NewInt(7), InitCode: eth.Bytes(ourFactory + "0102"), CallData: eth.Bytes("0xb61d27f6"),
+		VerificationGasLimit: big.NewInt(1_500_000), CallGasLimit: big.NewInt(40_000), PreVerificationGas: big.NewInt(120_000),
+		MaxPriorityFeePerGas: big.NewInt(1), MaxFeePerGas: big.NewInt(11),
+	}
+	withPaymaster(&op, ourPaymaster)
+	op.PaymasterAndData[33], op.PaymasterAndData[34], op.PaymasterAndData[35] = 1, 0x86, 0xa0
+	limits := string(op.PaymasterAndData)
+	(&Sponsor{key: walletKey}).approve(&op, 19480, 1_766_500_000, true)
+	p := op.PaymasterAndData
+	if len(p) != 123 || string(p[:52]) != limits || eth.Hex(p[52:58]) != "0x0000694aa6a0" {
+		t.Fatalf("got %x", p)
+	}
+	hash := approvalHash(op, 19480, p[:58])
+	if got := eth.Hex(hash); got != "0xf867075574c5d46ba479bfb5f1286d620617b8f1f5bec73a88ff369b3169f6ee" {
+		t.Errorf("digest %s", got)
+	}
+	key, _, err := ecdsa.RecoverCompact(append(p[122:123:123], p[58:122]...), hash)
+	if err != nil || eth.Address(key) != eth.Address(walletKey.PubKey()) {
+		t.Errorf("signed by %v, %v", key, err)
+	}
+}
+
+// A client asks for the stub, estimates, asks for the approval and sends.
+func TestSponsored(t *testing.T) {
+	b, n, db := newSponsor(t)
+	op := testOp(t, alice, 0, 15)
+	op.MaxPriorityFeePerGas = big.NewInt(1)
+	fields := op.Fields("0.7")
+	ask7677 := func(method string, context ...any) map[string]any {
+		t.Helper()
+		res := ask(t, b, rpcBody(t, method, append([]any{fields, EntryPoint, "0x4c18"}, context...)...))
+		var got map[string]any
+		if json.Unmarshal(res.Result, &got); len(got) != 4 || got["paymaster"] != ourPaymaster {
+			t.Fatalf("%s: %s %+v", method, res.Result, res.Error)
+		}
+		return got
+	}
+	delete(fields, "signature")
+	fields["paymasterPostOpGasLimit"] = "0x5000"
+	stub := ask7677("pm_getPaymasterStubData")
+	delete(fields, "paymasterPostOpGasLimit")
+	if stub["paymasterPostOpGasLimit"] != "0x0" {
+		t.Errorf("stub with %v for postOp", stub["paymasterPostOpGasLimit"])
+	}
+	for k, v := range stub {
+		fields[k] = v
+	}
+	fields["signature"] = eth.Hex(op.Signature)
+	res := ask(t, b, rpcBody(t, "eth_estimateUserOperationGas", fields, EntryPoint))
+	var gas map[string]string
+	if json.Unmarshal(res.Result, &gas); gas["paymasterPostOpGasLimit"] != "0x0" {
+		t.Errorf("estimate %s, %+v", res.Result, res.Error)
+	}
+	delete(fields, "signature")
+	final := ask7677("pm_getPaymasterData", map[string]any{})
+	if len(stub["paymasterData"].(string)) != 2+2*71 || len(final["paymasterData"].(string)) != 2+2*71 {
+		t.Errorf("%v, %v", stub, final)
+	}
+	if !strings.HasPrefix(stub["paymasterData"].(string), "0xffffffffffff55") {
+		t.Errorf("the stub is %v", stub["paymasterData"])
+	}
+	if len(db.ops) != 0 {
+		t.Error("an approval is in the pool")
+	}
+
+	for k, v := range final {
+		fields[k] = v
+	}
+	fields["signature"] = eth.Hex(op.Signature)
+	var hash string
+	res = ask(t, b, rpcBody(t, "eth_sendUserOperation", fields, EntryPoint))
+	if json.Unmarshal(res.Result, &hash); hash == "" {
+		t.Fatalf("not taken: %+v", res.Error)
+	}
+	n.paid = 100_000 * 8
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+	if tx := n.broadcasts(1); tx.Fees != (eth.Fees{Max: 10, Tip: 1}) || tx.Ceiling != (eth.Fees{Max: 15, Tip: 1}) {
+		t.Errorf("sent at %+v up to %+v", tx.Fees, tx.Ceiling)
+	}
+}
+
+func TestSponsorRefuses(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		change func(op *aa.Op, n *walletNode, db *memoryPool)
+		want   string
+	}{
+		{"dear tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = big.NewInt(2) }, "maxPriorityFeePerGas 1 and maxFeePerGas from 10 to 15"},
+		{"no tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = new(big.Int) }, "maxPriorityFeePerGas 1 and"},
+		{"high maximum", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxFeePerGas = big.NewInt(16) }, "from 10 to 15"},
+		{"low maximum", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxFeePerGas = big.NewInt(9) }, "from 10 to 15"},
+		{"dear network", func(_ *aa.Op, n *walletNode, _ *memoryPool) { n.base = maxSponsorFee }, "above what is sponsored"},
+		{"another factory", func(op *aa.Op, _ *walletNode, _ *memoryPool) {
+			op.Sender, op.MaxPriorityFeePerGas = bob, big.NewInt(2) // named before the fees
+		}, "sponsorship is for accounts created"},
+		{"unknown account", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.Sender = carol }, "sponsorship is for accounts created"},
+		{"enough for a day", func(_ *aa.Op, _ *walletNode, db *memoryPool) { db.sponsored = SponsorOps }, "has had its 30"},
+		{"with one waiting", func(op *aa.Op, _ *walletNode, db *memoryPool) {
+			db.sponsored = SponsorOps - 1
+			db.ops = []store.PoolOp{{Hash: "0x01", Sender: alice, Paymaster: ourPaymaster, State: store.Pending}}
+		}, "has had its 30"},
+		{"banned", func(_ *aa.Op, _ *walletNode, db *memoryPool) { db.blamed = []string{alice} }, "is banned"},
+		{"budget", func(_ *aa.Op, _ *walletNode, db *memoryPool) { db.spent = SponsorBudget - 1_000 }, "used up"},
+		{"much gas", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.CallGasLimit = big.NewInt(8_000_000) }, "at most 10000000 are sponsored"},
+		{"postOp gas", func(op *aa.Op, _ *walletNode, _ *memoryPool) {
+			withPaymaster(op, ourPaymaster)
+			op.PaymasterAndData[51] = 1
+		}, "paymasterPostOpGasLimit of a sponsored"},
+		{"padding", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.PreVerificationGas = big.NewInt(1_000_000) }, "preVerificationGas of a sponsored"},
+	} {
+		b, n, db := newSponsor(t)
+		op := testOp(t, alice, 0, 15)
+		op.MaxPriorityFeePerGas = big.NewInt(1)
+		c.change(&op, n, db)
+		raw, _ := json.Marshal(op.Fields("0.7"))
+		got, err := b.sponsorData(context.Background(), raw, true)
+		var r *aa.Rejection
+		if !errors.As(err, &r) || !strings.Contains(r.Message, c.want) || got != nil {
+			t.Errorf("%s: got %v, %v", c.name, got, err)
+		}
+	}
+
+	// A new account of a factory that is sponsored.
+	b, _, _ := newSponsor(t)
+	op := testOp(t, bob, 0, 15)
+	op.InitCode, op.MaxPriorityFeePerGas = eth.Bytes(carol), big.NewInt(1)
+	raw, _ := json.Marshal(op.Fields("0.7"))
+	if _, err := b.sponsorData(context.Background(), raw, true); err != nil {
+		t.Error(err)
+	}
+
+	for body, want := range map[string]string{
+		rpcBody(t, "pm_getPaymasterData", map[string]any{}, EntryPoint, "0x1", nil): "the chain id must be 0x4c18",
+		rpcBody(t, "pm_getPaymasterData", map[string]any{}, EntryPoint):             "a chain id and perhaps a context",
+		rpcBody(t, "pm_getPaymasterData", nil, EntryPoint, "0x4c18", nil):           "expected a user operation object",
+	} {
+		if res := ask(t, b, body); res.Error == nil || !strings.Contains(res.Error.Message, want) {
+			t.Errorf("%s: %+v", want, res)
+		}
+	}
+	b.sponsor = nil
+	if res := ask(t, b, rpcBody(t, "pm_getPaymasterData", map[string]any{}, EntryPoint, "0x4c18", nil)); res.Error == nil || res.Error.Code != -32601 {
+		t.Errorf("without a sponsor: %+v", res)
+	}
+}
+
+// The low price is for our paymaster alone, whose signature the simulation
+// checks.
+func TestAddSponsored(t *testing.T) {
+	b, _, db := newSponsor(t)
+	other := sponsored(t, b, alice, 0)
+	copy(other.PaymasterAndData, eth.Bytes(bob))
+	refused(t, b, other, -32602)
+
+	for i := range maxOwn {
+		add(t, b, sponsored(t, b, fmt.Sprintf("0xb0b%037x", i), 0))
+	}
+	refused(t, b, sponsored(t, b, alice, 0), -32504)
+	add(t, b, testOp(t, alice, 0, 2e8)) // there is room for the others
+
+	// Approvals reserve nothing, so the budget is counted when they are used.
+	b, _, db = newSponsor(t)
+	db.spent = SponsorBudget - 2*MaxSponsorGas*15
+	add(t, b, sponsored(t, b, alice, 0))
+	add(t, b, sponsored(t, b, alice, 1))
+	if r := refused(t, b, sponsored(t, b, alice, 2), -32504); r != budgetSpent {
+		t.Errorf("got %v", r)
+	}
+	db.spent = SponsorBudget
+	if s := simulate(t, b, sponsored(t, b, alice, 2), "latest"); s.Reason != budgetSpent.Message {
+		t.Errorf("simulated: %q", s.Reason)
+	}
+	if s := simulate(t, b, sponsored(t, b, alice, 2), past); s.Reason == budgetSpent.Message {
+		t.Error("the budget of today refuses an operation on an earlier block")
+	}
+	round(t, b)
+	for _, o := range db.ops {
+		db.checkState(t, o.Hash, store.Pending, "")
+	}
+
+	// Nobody can close our factory and paymaster by making them fail.
+	b, _, db = newSponsor(t)
+	db.blamed = []string{ourPaymaster, ourPaymaster, ourPaymaster, ourFactory, ourFactory, ourFactory}
+	op := sponsored(t, b, alice, 0)
+	op.InitCode = eth.Bytes(ourFactory)
+	add(t, b, op)
+}
+
+// Nothing bans our own paymaster, so a sender could go on for ever with what is
+// blamed on it.
+func TestSponsoredReverts(t *testing.T) {
+	for reason, want := range map[string]string{
+		"AA36 over paymasterVerificationGasLimit": alice,
+		"AA33 reverted":                  alice,
+		"AA95 out of gas":                alice,
+		"AA31 paymaster deposit too low": ourPaymaster,
+	} {
+		b, n, db := newSponsor(t)
+		add(t, b, sponsored(t, b, alice, 0))
+		round(t, b)
+		n.output = failedOp(reason)
+		settled(t, b, n, "0x0")
+		if len(db.blamed) != 1 || db.blamed[0] != want {
+			t.Errorf("%s: blamed %v", reason, db.blamed)
+		}
+	}
+}
+
+// A sponsored operation the network leaves waiting holds up the others once.
+func TestSponsoredWaits(t *testing.T) {
+	b, n, db := newSponsor(t)
+	n.paid = 100_000 * 8
+	cheap := add(t, b, sponsored(t, b, alice, 0))
+	round(t, b)
+	n.paid = 1e18
+	paying := add(t, b, testOp(t, bob, 0, 2e8))
+	n.block += cancelAfter
+	round(t, b)
+	if tx := n.broadcasts(2); !tx.Cancel {
+		t.Fatal("not cancelled")
+	}
+	settled(t, b, n, "0x1")
+	db.checkState(t, cheap, store.Pending, "")
+	db.checkState(t, paying, store.Sent, "")
+	settled(t, b, n, "0x1")
+	db.checkState(t, cheap, store.Pending, "") // not at once again
+	b.sponsorFrom = time.Now()
+	round(t, b)
+	db.checkState(t, cheap, store.Sent, "")
+
+	// One that its sender made invalid does not stop the others'.
+	n.block++
+	n.invalid[alice] = "AA23 reverted"
+	round(t, b)
+	next := add(t, b, sponsored(t, b, bob, 0))
+	settled(t, b, n, "0x1")
+	db.checkState(t, cheap, store.Dropped, "AA23 reverted")
+	db.checkState(t, next, store.Sent, "")
+}
+
+func TestStatus(t *testing.T) {
+	b, _, db := newSponsor(t)
+	db.spent = SponsorBudget / 5
+	add(t, b, sponsored(t, b, alice, 0))
+	s, err := b.status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Paused != "" || s.Fees != (Fees{"100000015", "100000006"}) || s.Sponsorship.Fees != (Fees{"15", "1"}) ||
+		s.Sponsorship.Budget != "40000000000000000" || s.Sponsorship.Left != "31999999850000000" {
+		t.Errorf("got %+v, %+v", s, s.Sponsorship)
+	}
+	for sender, want := range map[string]bool{alice: true, bob: false} {
+		if d, err := b.decide(context.Background(), sender, ""); err != nil || d.Sponsored != want || want != (d.Reason == "") {
+			t.Errorf("%s: %+v, %v", sender, d, err)
+		}
+	}
+	db.lost = maxLost
+	b.sponsor = nil
+	if s, err := b.status(context.Background()); err != nil || !strings.Contains(s.Paused, "paused") || s.Sponsorship != nil {
+		t.Errorf("got %+v, %v", s, err)
+	}
+}
+
+func TestLoadSponsor(t *testing.T) {
+	t.Setenv("SPONSOR_KEY", "")
+	t.Setenv("SPONSOR_PAYMASTER", "")
+	if s, err := LoadSponsor(); s != nil || err != nil {
+		t.Errorf("got %+v, %v", s, err)
+	}
+	t.Setenv("SPONSOR_PAYMASTER", strings.ToUpper(ourPaymaster[2:]))
+	t.Setenv("SPONSOR_FACTORIES", ourFactory+","+carol)
+	if _, err := LoadSponsor(); err == nil {
+		t.Error("no error without a key")
+	}
+	t.Setenv("SPONSOR_KEY", strings.Repeat("01", 32))
+	if _, err := LoadSponsor(); err == nil {
+		t.Error("no error for an address without 0x")
+	}
+	t.Setenv("SPONSOR_PAYMASTER", "0x"+strings.ToUpper(ourPaymaster[2:]))
+	s, err := LoadSponsor()
+	if err != nil || s.Paymaster != ourPaymaster || len(s.Factories) != 2 || !s.owns(ourFactory) || s.owns(carol) {
+		t.Errorf("got %+v, %v", s, err)
+	}
+	t.Setenv("SPONSOR_FACTORIES", "")
+	if _, err := LoadSponsor(); err == nil {
+		t.Error("no error without factories")
+	}
+}

@@ -3,6 +3,7 @@ package bundle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ import (
 
 func round(t *testing.T, b *Bundler) {
 	t.Helper()
-	if err := b.round(context.Background()); err != nil {
+	if _, err := b.round(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -38,7 +39,7 @@ func TestRoundSendsBestPaying(t *testing.T) {
 	db.checkState(t, first, store.Pending, "")
 	tx := n.broadcasts(1)
 	input := aa.EncodeHandleOps([]aa.Op{best}, b.wallet.Address)
-	gas, err := transactionGas(best, input)
+	gas, err := transactionGas(input, best)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,11 +91,11 @@ func TestRoundPassesOver(t *testing.T) {
 	old := add(t, b, testOp(t, alice, 0, 4e8))
 	expiring := add(t, b, testOp(t, alice, 1, 3e8))
 	cheap := add(t, b, testOp(t, bob, 0, 2e8))
-	db.find(old).Received = time.Now().Add(-poolLife - time.Second)
+	db.find(old).Received = time.Now().Add(-PoolLife - time.Second)
 	db.find(expiring).ValidUntil = uint64(time.Now().Unix()) + 10
 	db.find(cheap).Fees = eth.Fees{Max: 1e8, Tip: 1e8} // the price has risen
 	round(t, b)
-	db.checkState(t, old, store.Dropped, "not included within 10m0s")
+	db.checkState(t, old, store.Dropped, "not included within 30 minutes")
 	db.checkState(t, expiring, store.Dropped, "expires too soon")
 	db.checkState(t, cheap, store.Pending, "")
 	if len(n.got) != 0 || len(n.dryRuns) != 0 {
@@ -140,18 +141,18 @@ func TestRoundNodeGivesUp(t *testing.T) {
 	good := add(t, b, testOp(t, bob, 0, 2e8))
 	n.failing = map[string]bool{alice: true}
 	round(t, b)
-	db.checkState(t, bad, store.Dropped, "the node could not run its bundle: execution timeout")
+	db.checkState(t, bad, store.Dropped, "the node could not run its bundle")
 	db.checkState(t, good, store.Sent, "")
 
 	b, n, _ = newBundler(t)
 	n.failing = map[string]bool{alice: true, bob: true, carol: true}
-	for i := range int64(maxPerSender) {
+	for i := range int64(MaxPerSender) {
 		for _, sender := range []string{alice, bob, carol} {
 			add(t, b, testOp(t, sender, i, 2e8))
 		}
 	}
 	round(t, b)
-	if len(n.dryRuns) != maxDryRuns {
+	if len(n.dryRuns) != maxChecks {
 		t.Errorf("%d dry runs", len(n.dryRuns))
 	}
 }
@@ -174,7 +175,7 @@ func TestRoundReverted(t *testing.T) {
 
 func TestRoundBansPaymaster(t *testing.T) {
 	const paymaster = "0xda5e000000000000000000000000000000000004"
-	b, n, _ := newBundler(t)
+	b, n, db := newBundler(t)
 	n.output = failedOp("AA33 reverted")
 	sponsored := func(nonce int64) aa.Op {
 		op := testOp(t, alice, nonce, 2e8)
@@ -190,6 +191,35 @@ func TestRoundBansPaymaster(t *testing.T) {
 		t.Errorf("data %v", r.Data)
 	}
 	add(t, b, testOp(t, alice, 3, 2e8)) // the sender was not to blame
+	// For a paymaster that works for many others three are too few.
+	db.included = map[string]int{paymaster: 30}
+	add(t, b, sponsored(4))
+}
+
+// Operations that pass the simulation and fail in the dry run cost their
+// sender nothing. They must not hold up the others.
+func TestRoundStarvation(t *testing.T) {
+	b, n, db := newBundler(t)
+	oldest := add(t, b, testOp(t, alice, 0, 2e8))
+	for i := range 2 * maxChecks {
+		sender := fmt.Sprintf("0xbad%037x", i)
+		n.invalid[sender] = "AA23 reverted"
+		add(t, b, testOp(t, sender, 0, 2e8+1))
+	}
+	round(t, b)
+	db.checkState(t, oldest, store.Sent, "")
+
+	b, n, _ = newBundler(t)
+	for i := range maxChecks + 1 {
+		sender := fmt.Sprintf("0xbad%037x", i)
+		n.invalid[sender] = "AA23 reverted"
+		add(t, b, testOp(t, sender, 0, 2e8))
+	}
+	for _, want := range []bool{true, false} {
+		if again, err := b.round(context.Background()); again != want || err != nil {
+			t.Errorf("again %t, %v after %d dry runs", again, err, len(n.dryRuns))
+		}
+	}
 }
 
 func TestBlame(t *testing.T) {
@@ -198,18 +228,42 @@ func TestBlame(t *testing.T) {
 	for reason, want := range map[string]string{
 		"AA13 initCode failed or OOG":     bob,
 		"AA10 sender already constructed": "",
-		"AA22 expired or not due":         "",
+		"AA22 expired or not due":         alice, // it had no time limit when it was accepted
 		"AA25 invalid account nonce":      alice,
-		"AA31 paymaster deposit too low":  "",
-		"AA32 paymaster expired":          "",
+		"AA31 paymaster deposit too low":  carol,
+		"AA32 paymaster expired":          carol,
 		"AA33 reverted: deposit":          carol,
-		"AA95 out of gas":                 "",
+		"AA36 over paymaster gas limit":   alice,
+		"AA95 out of gas":                 carol,
 		"AA91 failed send to beneficiary": "",
-		"out of gas":                      "",
+		"out of gas":                      carol,
+		"execution reverted":              alice, // it may have answered nothing
 		"":                                "",
 	} {
-		if got := blame(op, reason); got != want {
+		if got := blame(op, reason, false); got != want {
 			t.Errorf("%q: blamed %q", reason, got)
+		}
+	}
+	if got := blame(testOp(t, alice, 0, 2e8), "out of gas", false); got != alice {
+		t.Errorf("without a paymaster: blamed %q", got)
+	}
+	if got := blame(op, "AA22 expired or not due", true) + blame(op, "AA32 paymaster expired", true); got != "" {
+		t.Errorf("after its time limit: blamed %q", got)
+	}
+}
+
+// What an operation fails with after its time limit is nobody's fault, and
+// only then.
+func TestRoundExpired(t *testing.T) {
+	for left, want := range map[int64][]string{-1: nil, 60: {alice}} {
+		b, n, db := newBundler(t)
+		hash := add(t, b, testOp(t, alice, 0, 2e8))
+		round(t, b)
+		db.find(hash).ValidUntil = uint64(time.Now().Unix() + left)
+		n.output = failedOp("AA22 expired or not due")
+		settled(t, b, n, "0x0")
+		if !slices.Equal(db.blamed, want) {
+			t.Errorf("%d seconds left: blamed %v", left, db.blamed)
 		}
 	}
 }
@@ -275,7 +329,7 @@ func TestRoundRestart(t *testing.T) {
 	// The process stops after the next one is marked and before it is signed.
 	second := add(t, b, testOp(t, bob, 0, 2e8))
 	db.find(second).State = store.Sent
-	b = New(n.client, db, n.open())
+	b = New(n.client, db, n.open(), nil)
 	n.broadcasts(2) // the first transaction again
 	round(t, b)
 	db.checkState(t, first, store.Included, "")
@@ -286,7 +340,7 @@ func TestRoundRestart(t *testing.T) {
 
 	// Here it stops after the transaction was mined and before that is recorded.
 	n.mine(b.wallet.last().Hash, "0x1")
-	b = New(n.client, db, n.open())
+	b = New(n.client, db, n.open(), nil)
 	round(t, b)
 	db.checkState(t, second, store.Included, "")
 }
@@ -297,7 +351,7 @@ func TestRoundKeepsOutcome(t *testing.T) {
 	round(t, b)
 	n.mine(b.wallet.last().Hash, "0x1")
 	db.fail = errors.New("no database")
-	if err := b.round(context.Background()); !errors.Is(err, db.fail) {
+	if _, err := b.round(context.Background()); !errors.Is(err, db.fail) {
 		t.Errorf("got %v", err)
 	}
 	db.fail = nil
@@ -310,7 +364,7 @@ func TestRoundSendRefused(t *testing.T) {
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	n.refuse = "tx fee exceeds the configured cap"
 	round(t, b)
-	db.checkState(t, hash, store.Dropped, "the node refused its transaction: "+n.refuse)
+	db.checkState(t, hash, store.Dropped, "the node refused its transaction")
 
 	n.refuse = ""
 	hash = add(t, b, testOp(t, bob, 0, 2e8))
@@ -322,7 +376,7 @@ func TestRoundEmptyWallet(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	n.balance = "0x773593ffffffff" // one wei short of 2^24 gas at 2 gwei
-	if err := b.round(context.Background()); err == nil {
+	if _, err := b.round(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	db.checkState(t, hash, store.Pending, "")
@@ -337,7 +391,7 @@ func TestRoundStopsAfterLosses(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	db.lost = maxLost
-	if err := b.round(context.Background()); err == nil {
+	if _, err := b.round(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	db.checkState(t, hash, store.Pending, "")

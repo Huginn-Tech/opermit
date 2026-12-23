@@ -36,7 +36,7 @@ func main() {
 		case "index":
 			err = index.Run(ctx, node, db)
 		case "serve":
-			err = web.Serve(ctx, env("LISTEN", ":8080"), env("EXPLORER_URL", "https://testnet.qmsscan.io"), os.Getenv("BUNDLER_URL"), db)
+			err = web.Serve(ctx, env("LISTEN", ":8080"), os.Getenv("BUNDLER_URL"), db)
 		case "bundle":
 			err = runBundler(ctx, node, db)
 		}
@@ -52,11 +52,22 @@ func runBundler(ctx context.Context, node *eth.Client, db *store.DB) error {
 	if err != nil {
 		return err
 	}
+	if err := db.Lock(ctx, "the wallet "+eth.Address(key.PubKey())); err != nil {
+		return err
+	}
 	wallet, err := bundle.OpenWallet(ctx, node, db, key)
 	if err != nil {
 		return err
 	}
-	return bundle.New(node, db, wallet).Run(ctx, env("BUNDLE_ADDR", "127.0.0.1:8611"))
+	sponsor, err := bundle.LoadSponsor()
+	if err != nil {
+		return err
+	}
+	b := bundle.New(node, db, wallet, sponsor)
+	if addr := os.Getenv("BUNDLER_DEBUG_ADDR"); addr != "" { // for the public bundler tests only
+		return b.RunDebug(ctx, addr, env("BUNDLER_DEBUG_RPC", "http://127.0.0.1:8080/rpc"), db.ClearPool)
+	}
+	return b.Run(ctx, env("BUNDLE_ADDR", "127.0.0.1:8611"))
 }
 
 func env(key, fallback string) string {

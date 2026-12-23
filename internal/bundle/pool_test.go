@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,13 +23,22 @@ var _ poolStorage = (*store.DB)(nil)
 // what a test puts in.
 type memoryPool struct {
 	ops    []store.PoolOp
-	fail   error // answer to every change of state
+	fail   error // answer to every change of state, after as many as failAfter
 	lost   uint64
 	blamed []string // once for every bundle
 
+	included  map[string]int // operations of a factory or a paymaster in the last day
+	failAfter int
+	losses    map[string]bool // by transaction
+
 	known   uint64
+	own     bool
 	asked   string // what KnownGas was asked for
 	indexed []store.Op
+
+	spent     uint64            // by the sponsor's paymaster
+	sponsored int               // operations of every account that asks
+	created   map[string]string // factories by account
 }
 
 func (p *memoryPool) LivePool(context.Context) ([]store.PoolOp, error) {
@@ -65,7 +75,7 @@ func (p *memoryPool) AddPoolOp(ctx context.Context, op store.PoolOp, replaces st
 }
 
 func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason string) (bool, error) {
-	if p.fail != nil {
+	if p.failAfter--; p.fail != nil && p.failAfter < 0 {
 		return false, p.fail
 	}
 	o := p.find(hash)
@@ -81,7 +91,14 @@ func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason string
 
 func (p *memoryPool) PrunePool(context.Context) error { return nil }
 
-func (p *memoryPool) AddLoss(_ context.Context, _ string, wei uint64, blamed string) error {
+func (p *memoryPool) AddLoss(_ context.Context, tx string, wei uint64, blamed string) error {
+	if p.losses[tx] {
+		return nil
+	}
+	if p.losses == nil {
+		p.losses = map[string]bool{}
+	}
+	p.losses[tx] = true
 	p.lost += wei
 	if blamed != "" {
 		p.blamed = append(p.blamed, blamed)
@@ -91,22 +108,22 @@ func (p *memoryPool) AddLoss(_ context.Context, _ string, wei uint64, blamed str
 
 func (p *memoryPool) Lost(context.Context) (uint64, error) { return p.lost, nil }
 
-func (p *memoryPool) Banned(_ context.Context, sender, factory, paymaster string) (string, error) {
+func (p *memoryPool) Banned(_ context.Context, _, sender, factory, paymaster string) (string, error) {
 	times := map[string]int{}
 	for _, a := range p.blamed {
 		times[a]++
 	}
 	for _, a := range []string{sender, factory, paymaster} {
-		if times[a] >= 3 || a == sender && times[a] > 0 {
+		if times[a] >= 3 && times[a]*10 > p.included[a] || a == sender && times[a] > 0 {
 			return a, nil
 		}
 	}
 	return "", nil
 }
 
-func (p *memoryPool) KnownGas(_ context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error) {
+func (p *memoryPool) KnownGas(_ context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, bool, error) {
 	p.asked = fmt.Sprintln(entryPoint, sender, factory, signatureBytes)
-	return p.known, nil
+	return p.known, p.own, nil
 }
 
 func (p *memoryPool) OpsByHash(_ context.Context, hash string) ([]store.Op, error) {
@@ -119,6 +136,14 @@ func (p *memoryPool) OpsByHash(_ context.Context, hash string) ([]store.Op, erro
 	return ops, nil
 }
 
+func (p *memoryPool) SponsorSpent(context.Context, string, string) (uint64, error) {
+	return p.spent, nil
+}
+
+func (p *memoryPool) SponsoredSender(_ context.Context, _, _, sender string) (string, int, error) {
+	return p.created[sender], p.sponsored, nil
+}
+
 func (p *memoryPool) Meta(context.Context, string) (string, error) { return "1000", nil }
 
 // newBundler has a node on which every operation is valid.
@@ -128,7 +153,9 @@ func newBundler(t *testing.T) (*Bundler, *walletNode, *memoryPool) {
 	_, _, n.trace = recorded(t, "valid")
 	n.invalid = map[string]string{}
 	db := &memoryPool{}
-	return New(n.client, db, w), n, db
+	b := New(n.client, db, w, nil)
+	b.verifiers, b.most = aa.Verifiers, 1
+	return b, n, db
 }
 
 const (
@@ -206,10 +233,78 @@ func TestAdd(t *testing.T) {
 	if again := add(t, b, op); again != hash || len(db.ops) != 1 || n.simulations != 1 {
 		t.Errorf("%d operations after %d simulations", len(db.ops), n.simulations)
 	}
+	// It ran as its bundle will.
+	if n.simulated["from"] != b.wallet.Address || n.simulated["maxFeePerGas"] != hexGas(firstFees.Max) {
+		t.Errorf("simulated in %v", n.simulated)
+	}
 	// Once dropped it may come back.
 	db.ops[0].State = store.Dropped
 	add(t, b, op)
 	db.checkState(t, hash, store.Pending, "")
+}
+
+// Fees of operations that were mined on 22 December, with the base fee at 7
+// wei and a suggested tip of 100,000,006.
+func TestAddMinedFees(t *testing.T) {
+	for _, fees := range []eth.Fees{
+		{Max: 100_000_014, Tip: 100_000_006}, // an LMS account, 0x13a13711…
+		{Max: 100_000_000, Tip: 100_000_000}, // the creation of one, 0xc35475ff…
+		{Max: 1_000_000_000, Tip: 100_000_000},
+	} {
+		b, n, _ := newBundler(t)
+		n.tip = 100_000_006 * 9 / 10
+		op := testOp(t, alice, 0, fees.Max)
+		op.MaxPriorityFeePerGas = new(big.Int).SetUint64(fees.Tip)
+		add(t, b, op)
+	}
+}
+
+// The largest operation fits a request as the public side passes it on.
+func TestLargestOperationFits(t *testing.T) {
+	op := testOp(t, alice, 0, 2e8)
+	withPaymaster(&op, bob)
+	op.InitCode = eth.Bytes(carol)
+	op.Nonce = new(big.Int).Lsh(big.NewInt(1), 255)
+	op.CallData = make([]byte, MaxOpSize-len(op.InitCode)-len(op.PaymasterAndData)-len(op.Signature))
+	if err := checkSize(op); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(rpcBody(t, "eth_sendUserOperation", op.Fields("0.7"), EntryPoint)); n < 2*MaxOpSize || n > maxBody-4096 {
+		t.Errorf("a request of %d bytes", n)
+	}
+}
+
+// An estimate says before the account signs what a send would say after.
+func TestEstimateFees(t *testing.T) {
+	b, _, _ := newBundler(t)
+	op := testOp(t, alice, 0, 1e8)
+	_, estimated := b.Estimate(context.Background(), op)
+	_, sent := b.Add(context.Background(), op)
+	var r *aa.Rejection
+	if !errors.As(estimated, &r) || sent == nil || estimated.Error() != sent.Error() {
+		t.Errorf("estimate: %v, send: %v", estimated, sent)
+	}
+	op.MaxPriorityFeePerGas = new(big.Int) // not filled in yet
+	if _, err := b.Estimate(context.Background(), op); !errors.As(err, &r) {
+		t.Errorf("low maximum alone: %v", err)
+	}
+	op.MaxFeePerGas = big.NewInt(2e8)
+	if _, err := b.Estimate(context.Background(), op); err != nil {
+		t.Errorf("maximum alone: %v", err)
+	}
+}
+
+// A verifier counts only with the code its gas was measured on.
+func TestCheckVerifiers(t *testing.T) {
+	b, _, _ := newBundler(t)
+	b.node, _ = fakeNode(t, `"result":"0x6001"`)
+	if err := b.checkVerifiers(context.Background()); err != nil || len(b.verifiers) != 0 {
+		t.Errorf("%d verifiers, %v", len(b.verifiers), err)
+	}
+	b.node, _ = fakeNode(t, `"error":{"code":-32000,"message":"busy"}`)
+	if err := b.checkVerifiers(context.Background()); err == nil {
+		t.Error("no error without an answer")
+	}
 }
 
 func withPaymaster(op *aa.Op, address string) {
@@ -234,7 +329,7 @@ func TestAddRefused(t *testing.T) {
 			op.PreVerificationGas = big.NewInt(50_000)
 		}},
 		{"high verification limit", -32602, 0, func(op *aa.Op, _ *walletNode, _ *memoryPool) {
-			op.VerificationGasLimit = big.NewInt(maxValidationGas + 1)
+			op.VerificationGasLimit = big.NewInt(MaxValidationGas + 1)
 		}},
 		{"high call limit", -32602, 0, func(op *aa.Op, _ *walletNode, _ *memoryPool) {
 			op.CallGasLimit = big.NewInt(10_000_000)
@@ -243,7 +338,7 @@ func TestAddRefused(t *testing.T) {
 			op.CallGasLimit = new(big.Int).Lsh(big.NewInt(1), 100)
 		}},
 		{"too large", -32602, 0, func(op *aa.Op, _ *walletNode, _ *memoryPool) {
-			op.CallData = make([]byte, maxOpSize)
+			op.CallData = make([]byte, MaxOpSize)
 		}},
 		{"nonce on its way", -32602, 0, func(op *aa.Op, _ *walletNode, db *memoryPool) {
 			db.ops = []store.PoolOp{{Hash: "0x01", Sender: op.Sender, Nonce: "0", State: store.Sent}}
@@ -257,7 +352,7 @@ func TestAddRefused(t *testing.T) {
 		}},
 		{"paymaster at its limit", -32504, 0, func(op *aa.Op, _ *walletNode, db *memoryPool) {
 			withPaymaster(op, bob)
-			for i := range maxPerEntity {
+			for i := range MaxPerEntity {
 				db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), Paymaster: bob, State: store.Pending})
 			}
 		}},
@@ -293,7 +388,9 @@ func TestAddReplaces(t *testing.T) {
 	b, _, db := newBundler(t)
 	first := add(t, b, testOp(t, alice, 7, 200_000_000))
 
-	refused(t, b, testOp(t, alice, 7, 219_999_999), -32602)
+	if r := refused(t, b, testOp(t, alice, 7, 219_999_999), -32602); strings.Contains(r.Message, "2") {
+		t.Errorf("%q tells the fees of a pending operation", r.Message)
+	}
 	onlyMax := testOp(t, alice, 7, 220_000_000)
 	onlyMax.MaxPriorityFeePerGas = big.NewInt(200_000_000)
 	refused(t, b, onlyMax, -32602)
@@ -306,24 +403,95 @@ func TestAddReplaces(t *testing.T) {
 
 func TestAddSenderLimit(t *testing.T) {
 	b, _, db := newBundler(t)
-	for i := range int64(maxPerSender) {
+	for i := range int64(MaxPerSender) {
 		add(t, b, testOp(t, alice, i, 2e8))
 	}
-	if r := refused(t, b, testOp(t, alice, maxPerSender, 2e8), -32504); r.Data["sender"] != alice {
+	if r := refused(t, b, testOp(t, alice, MaxPerSender, 2e8), -32504); r.Data["sender"] != alice {
 		t.Errorf("data %v", r.Data)
 	}
 	add(t, b, testOp(t, bob, 0, 2e8))
 	add(t, b, testOp(t, alice, 0, 3e8)) // takes the place of the first
-	if len(db.ops) != maxPerSender+2 {
+	if len(db.ops) != MaxPerSender+2 {
 		t.Errorf("%d operations", len(db.ops))
 	}
+}
+
+// The client is told what to look for.
+func TestAddExplains(t *testing.T) {
+	b, n, _ := newSponsor(t)
+	why := func(reason string, op aa.Op) string {
+		t.Helper()
+		var err error
+		n.trace, err = json.Marshal(eth.Call{Output: failedOp(reason), Error: "execution reverted"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r *aa.Rejection
+		if _, err = b.Add(context.Background(), op); !errors.As(err, &r) || r.Message[:4] != reason[:4] {
+			t.Fatalf("got %v", err)
+		}
+		return r.Message
+	}
+	op := testOp(t, alice, 0, 2e8)
+	if got := why("AA24 signature error", op); got != "AA24 signature error: the account signs userOpHash "+b.hash(op) {
+		t.Errorf("got %q", got)
+	}
+	if got := why("AA21 didn't pay prefund", op); got != "AA21 didn't pay prefund: "+prefund(op).String()+" wei from the account's balance and deposit" {
+		t.Errorf("got %q", got)
+	}
+	if got := why("AA34 signature error", sponsored(t, b, alice, 0)); !strings.Contains(got, "call pm_getPaymasterData again") {
+		t.Errorf("got %q", got)
+	}
+	withPaymaster(&op, bob)
+	if got := why("AA34 signature error", op); got != "AA34 signature error" {
+		t.Errorf("another paymaster: %q", got)
+	}
+}
+
+// A sender with a stake may have more waiting.
+func TestAddStakedSender(t *testing.T) {
+	b, n, _ := newBundler(t)
+	n.stake = 1e17
+	for i := range int64(MaxPerStaked) {
+		add(t, b, testOp(t, alice, i, 2e8))
+	}
+	refused(t, b, testOp(t, alice, MaxPerStaked, 2e8), -32504)
+
+	b, n, _ = newBundler(t)
+	n.stake = 1e17 - 1
+	for i := range int64(MaxPerSender) {
+		add(t, b, testOp(t, alice, i, 2e8))
+	}
+	refused(t, b, testOp(t, alice, MaxPerSender, 2e8), -32504)
+}
+
+// A paymaster's deposit has to cover all that waits for it.
+func TestAddPaymasterDeposit(t *testing.T) {
+	b, n, db := newBundler(t)
+	use := func(nonce int64) aa.Op {
+		op := testOp(t, alice, nonce, 2e8)
+		withPaymaster(&op, bob)
+		return op
+	}
+	first := db.find(add(t, b, use(0)))
+	if first.Prefund == 0 {
+		t.Fatal("no prefund stored")
+	}
+	n.deposit = 3*int64(first.Prefund) - 1
+	add(t, b, use(1))
+	if r := refused(t, b, use(2), -32508); !strings.Contains(r.Message, "too low") || r.Data["paymaster"] != bob {
+		t.Errorf("got %+v", r)
+	}
+	add(t, b, testOp(t, alice, 2, 2e8)) // which pays for itself
+	n.deposit++
+	add(t, b, use(3))
 }
 
 func TestTransactionGas(t *testing.T) {
 	// 66,612 for the calldata, 30,000 for the EntryPoint, 6,126,830 to verify
 	// and 38,376 to call, which takes 49,144; then a twentieth more.
 	op, input, _ := recorded(t, "valid")
-	if gas, err := transactionGas(op, input); err != nil || gas != 6_586_215 {
+	if gas, err := transactionGas(input, op); err != nil || gas != 6_586_215 {
 		t.Errorf("got %d, %v", gas, err)
 	}
 
@@ -337,7 +505,7 @@ func TestTransactionGas(t *testing.T) {
 			tokens += 3
 		}
 	}
-	if gas, err := transactionGas(op, input); err != nil || gas != 21_000+10*tokens {
+	if gas, err := transactionGas(input, op); err != nil || gas != 21_000+10*tokens {
 		t.Errorf("got %d, %v, want %d", gas, err, 21_000+10*tokens)
 	}
 }

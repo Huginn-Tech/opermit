@@ -20,6 +20,7 @@ import (
 const (
 	replaceAfter = 2  // blocks without a receipt before the fees are raised
 	cancelAfter  = 10 // blocks without a receipt or a replacement before the nonce is cancelled
+	cancelCheap  = 5  // the same for a sponsored bundle, whose price is never raised
 
 	// maxFee is the most the wallet pays for a unit of gas, in wei. The network
 	// usually asks a twentieth of it.
@@ -74,11 +75,13 @@ type Wallet struct {
 }
 
 // LoadKey reads the wallet's private key from BUNDLER_KEY.
-func LoadKey() (*secp256k1.PrivateKey, error) {
-	b, err := hex.DecodeString(strings.TrimPrefix(os.Getenv("BUNDLER_KEY"), "0x"))
+func LoadKey() (*secp256k1.PrivateKey, error) { return loadKey("BUNDLER_KEY") }
+
+func loadKey(name string) (*secp256k1.PrivateKey, error) {
+	b, err := hex.DecodeString(strings.TrimPrefix(os.Getenv(name), "0x"))
 	var k secp256k1.ModNScalar
 	if err != nil || len(b) != 32 || k.SetByteSlice(b) || k.IsZero() {
-		return nil, errors.New("BUNDLER_KEY must be a private key of 32 bytes in hex")
+		return nil, errors.New(name + " must be a private key of 32 bytes in hex")
 	}
 	return secp256k1.NewPrivateKey(&k), nil
 }
@@ -120,8 +123,9 @@ func (w *Wallet) Input() []byte {
 	return w.sent[0].Input // later attempts are the same bundle or a cancellation
 }
 
-// Send signs, stores and broadcasts a bundle at the network's price, which may
-// later be raised up to the ceiling, or to maxFee if that is less. After an
+// Send signs, stores and broadcasts a bundle at the network's price, or with
+// the tip of the ceiling if that is less. The price may later be raised up to
+// the ceiling, or to maxFee if that is less. After an
 // error nothing is outstanding, unless a reorg brought the previous transaction
 // back. Without one the bundle is outstanding, even if the node could not be
 // reached.
@@ -156,11 +160,13 @@ func (w *Wallet) Send(ctx context.Context, input string, gas uint64, ceiling eth
 	}
 	ceiling.Max = min(ceiling.Max, maxFee)
 	ceiling.Tip = min(ceiling.Tip, ceiling.Max)
-	if !quote.Within(ceiling) {
+	fees := eth.Fees{Tip: min(quote.Tip, ceiling.Tip)}
+	fees.Max = quote.Max - quote.Tip + fees.Tip
+	if !fees.Within(ceiling) {
 		return "", ErrFees
 	}
 	err = w.submit(ctx, store.SentTx{
-		Nonce: latest, Input: eth.Bytes(input), Gas: gas, Fees: quote.Fees, Ceiling: ceiling,
+		Nonce: latest, Input: eth.Bytes(input), Gas: gas, Fees: fees, Ceiling: ceiling,
 	}, quote.Block)
 	if err != nil {
 		return "", err
@@ -191,7 +197,11 @@ func (w *Wallet) Check(ctx context.Context) (*Outcome, error) {
 	if err != nil || quote.Block < w.since+replaceAfter {
 		return nil, err
 	}
-	if !last.Cancel && quote.Block >= w.since+cancelAfter {
+	patience := uint64(cancelAfter)
+	if last.Ceiling.Tip == sponsorTip {
+		patience = cancelCheap
+	}
+	if !last.Cancel && quote.Block >= w.since+patience {
 		return nil, w.cancel(ctx, quote)
 	}
 	limit := last.Ceiling
@@ -343,9 +353,14 @@ func hexInt(s string) *big.Int {
 	return n
 }
 
+// topCall traces a transaction without the calls in it. eth.Tracer runs at each
+// of them, and an operation that makes enough of them could take it past its
+// timeout: with no reason known, nobody is blamed.
+var topCall = map[string]any{"tracer": "callTracer", "tracerConfig": map[string]bool{"onlyTopCall": true}}
+
 func (w *Wallet) revertReason(ctx context.Context, hash string) (string, error) {
 	var call eth.Call
-	err := w.node.Call(ctx, &call, "debug_traceTransaction", hash, eth.Tracer)
+	err := w.node.Call(ctx, &call, "debug_traceTransaction", hash, topCall)
 	var e *eth.Error
 	if errors.As(err, &e) {
 		slog.Warn("reverted bundle not traced", "tx", hash, "err", err)

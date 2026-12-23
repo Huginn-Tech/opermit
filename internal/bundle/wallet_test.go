@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 	"github.com/Huginn-Tech/cupel/internal/store"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -57,15 +58,27 @@ type walletNode struct {
 	charged  string            // more members of every receipt
 	output   string            // of a traced transaction
 	got      []string          // every transaction broadcast
-	tip      uint64            // the node's suggestion
+	tip      uint64            // to pay, a tenth less than the node suggests
+	base     uint64            // the block's base fee
 	balance  string            // of the wallet
 
 	trace       json.RawMessage     // of any operation that is simulated
+	rules       string              // answer to its trace for ERC-7562, a result or error member
+	stake       int64               // of every address, in wei for a day
+	deposit     int64               // of every address, in wei
 	simulations int                 // how many were
+	checks      []string            // the blocks operations were traced on, for either reason
+	simulated   map[string]string   // the last of these calls
 	invalid     map[string]string   // why bundles with an operation of this sender revert
+	inCompany   map[string]string   // the same for bundles that hold others too
+	meanwhile   func()              // called in every dry run
 	failing     map[string]bool     // senders whose bundles the node cannot run
 	paid        uint64              // to the wallet by a bundle that uses 100,000 gas
 	dryRuns     []map[string]string // calls that ran a bundle
+	bundle      json.RawMessage     // the trace of such a call, if not of one that pays the above
+	executed    string              // answer of eth_simulateV1
+	lent        []string            // for each call that was traced, who was lent a balance for it
+	nonce       uint64              // the next one of any account
 }
 
 const testNonce = 17
@@ -76,7 +89,7 @@ func newWallet(t *testing.T) (*Wallet, *walletNode) {
 	t.Helper()
 	n := &walletNode{
 		t: t, block: 100, latest: testNonce, pending: testNonce, code: -32000, receipts: map[string]string{},
-		tip: firstFees.Tip, balance: "0x6124fee993bc0000", paid: 1e18,
+		tip: firstFees.Tip, base: 7, balance: "0x6124fee993bc0000", paid: 1e18, deposit: 1e18, rules: ruleTrace(`{}`),
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var batch []request
@@ -120,8 +133,21 @@ func (n *walletNode) answer(r request) string {
 		if err := json.Unmarshal(r.Params[0], &call); err != nil {
 			n.t.Error(err)
 		}
-		if call["from"] == zeroAddress { // a validation; a dry run is from the wallet
+		var options struct {
+			Tracer         string
+			StateOverrides map[string]any
+		}
+		json.Unmarshal(r.Params[2], &options)
+		for address := range options.StateOverrides {
+			n.lent = append(n.lent, address)
+		}
+		if beneficiary := "0x" + call["input"][98:138]; beneficiary == zeroAddress { // a validation; a dry run pays the wallet
+			n.checks = append(n.checks, param(1))
+			if options.Tracer == aa.RuleTracer["tracer"] {
+				return n.rules
+			}
 			n.simulations++
+			n.simulated = call
 			return `"result":` + string(n.trace)
 		}
 		n.dryRuns = append(n.dryRuns, call)
@@ -130,18 +156,43 @@ func (n *walletNode) answer(r request) string {
 				return `"error":{"code":-32000,"message":"execution timeout"}`
 			}
 		}
-		for sender, reason := range n.invalid {
-			if strings.Contains(call["input"], sender[2:]) {
-				return fmt.Sprintf(`"result":{"output":%q,"error":"execution reverted"}`, failedOp(reason))
+		b, err := aa.DecodeHandleOps(call["input"])
+		if err != nil {
+			n.t.Error(err)
+			return `"result":null`
+		}
+		if n.meanwhile != nil {
+			n.meanwhile()
+		}
+		for i, op := range b.Ops {
+			reason, fails := n.invalid[op.Sender]
+			if !fails && len(b.Ops) > 1 {
+				reason, fails = n.inCompany[op.Sender]
+			}
+			if fails && reason == "" {
+				return `"result":{"output":"0x","error":"out of gas"}`
+			}
+			if fails {
+				return fmt.Sprintf(`"result":{"output":%q,"error":"execution reverted"}`, failedAt(i, reason))
 			}
 		}
+		if n.bundle != nil {
+			return `"result":` + string(n.bundle)
+		}
 		return fmt.Sprintf(`"result":{"output":"0x","gasUsed":"0x186a0","calls":[{"to":%q,"value":"0x%x"}]}`, call["from"], n.paid)
+	case "eth_simulateV1":
+		return n.executed
+	case "eth_call": // getNonce or getDepositInfo
+		if strings.Contains(string(r.Params[0]), getNonce) {
+			return fmt.Sprintf(`"result":"0x%064x"`, n.nonce)
+		}
+		return fmt.Sprintf(`"result":"0x%064x%064x%064x%064x%064x"`, n.deposit, min(n.stake, 1), n.stake, 86400, 0)
 	case "eth_getBalance":
 		return fmt.Sprintf(`"result":%q`, n.balance)
 	case "eth_getBlockByNumber":
-		return fmt.Sprintf(`"result":{"number":"0x%x","baseFeePerGas":"0x7"}`, n.block)
+		return fmt.Sprintf(`"result":{"number":"0x%x","baseFeePerGas":"0x%x"}`, n.block, n.base)
 	case "eth_maxPriorityFeePerGas":
-		return fmt.Sprintf(`"result":"0x%x"`, n.tip)
+		return fmt.Sprintf(`"result":"0x%x"`, n.tip*10/9)
 	case "eth_getTransactionCount":
 		if param(1) == "pending" {
 			return fmt.Sprintf(`"result":"0x%x"`, n.pending)
@@ -163,15 +214,29 @@ func (n *walletNode) answer(r request) string {
 		}
 		return `"result":null`
 	case "debug_traceTransaction":
-		return fmt.Sprintf(`"result":{"output":%q,"error":"execution reverted"}`, n.output)
+		if !strings.Contains(string(r.Params[1]), `"onlyTopCall":true`) { // as with an operation of very many calls
+			return `"error":{"code":-32000,"message":"execution timeout"}`
+		}
+		why := "execution reverted"
+		if n.output == "0x" {
+			why = "out of gas"
+		}
+		return fmt.Sprintf(`"result":{"output":%q,"error":%q}`, n.output, why)
 	}
 	n.t.Errorf("unexpected %s", r.Method)
 	return `"result":null`
 }
 
+// ruleTrace is a trace of handleOps in which validateUserOp makes one call.
+func ruleTrace(call string) string {
+	return fmt.Sprintf(`"result":{"to":%q,"calls":[{"type":"CALL","from":%[1]q,"to":%q,"input":"0x19822f7c","calls":[%s]}]}`, EntryPoint, alice, call)
+}
+
 // failedOp is the revert data of FailedOp(0, reason).
-func failedOp(reason string) string {
-	return fmt.Sprintf("0x220266b6%064x%064x%064x%x%s", 0, 64, len(reason), reason, strings.Repeat("00", -len(reason)&31))
+func failedOp(reason string) string { return failedAt(0, reason) }
+
+func failedAt(op int, reason string) string {
+	return fmt.Sprintf("0x220266b6%064x%064x%064x%x%s", op, 64, len(reason), reason, strings.Repeat("00", -len(reason)&31))
 }
 
 // mine puts the transaction with the given hash in a block.
@@ -245,11 +310,41 @@ func TestWalletSend(t *testing.T) {
 	}
 }
 
+// A quiet network suggests a tip of 1 wei, and nodes refuse one of 0.
+func TestQuoteLeastTip(t *testing.T) {
+	_, n := newWallet(t)
+	n.tip = 1
+	if q, err := n.client.Quote(context.Background()); err != nil || q.Tip != 1 {
+		t.Errorf("got %+v, %v", q, err)
+	}
+}
+
 func TestWalletCeilingBelowPrice(t *testing.T) {
 	w, n := newWallet(t)
-	_, err := w.Send(context.Background(), "0x", 1, eth.Fees{Max: 1e9, Tip: 1e8})
+	_, err := w.Send(context.Background(), "0x", 1, eth.Fees{Max: firstFees.Max - 1, Tip: firstFees.Tip})
 	if !errors.Is(err, ErrFees) || w.Outstanding() || len(n.got) != 0 {
 		t.Errorf("got %v after %d broadcasts", err, len(n.got))
+	}
+}
+
+// A sponsored bundle offers a tip far below the node's and keeps it. When it is
+// not mined its nonce is cancelled at the network's price.
+func TestWalletLowTip(t *testing.T) {
+	w, n := newWallet(t)
+	sendBundle(t, w, eth.Fees{Max: 15, Tip: 1})
+	low := eth.Fees{Max: 10, Tip: 1}
+	if tx := n.broadcasts(1); tx.Fees != low {
+		t.Errorf("sent at %+v", tx.Fees)
+	}
+	n.block += cancelCheap - 1
+	checkOutcome(t, w, nil)
+	if tx := n.broadcasts(2); tx.Cancel || tx.Fees != low {
+		t.Errorf("raised to %+v", tx.Fees)
+	}
+	n.block++
+	checkOutcome(t, w, nil)
+	if tx := n.broadcasts(3); !tx.Cancel || tx.Fees != firstFees {
+		t.Errorf("cancelled at %+v", tx.Fees)
 	}
 }
 

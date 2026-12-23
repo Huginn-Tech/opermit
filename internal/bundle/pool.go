@@ -3,9 +3,12 @@ package bundle
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,14 +19,19 @@ import (
 )
 
 const (
-	maxPool      = 1000  // operations in the pool
-	maxPerSender = 4     // of them from one sender, each with its own nonce key
-	maxPerEntity = 10    // of them with one factory, or one paymaster
-	maxOpSize    = 16384 // bytes
+	maxPool      = 1000 // operations in the pool
+	MaxPerSender = 4    // of them from one sender, each with its own nonce key
+	MaxPerStaked = 10   // the same for a sender with a stake in the EntryPoint
+	MaxPerEntity = 10   // of them with one factory, or one paymaster
 
-	// maxTransactionGas is the most one transaction may ask for (EIP-7825). A
+	// MaxOpSize is in bytes. An operation that publishes an ML-DSA-44 key and
+	// creates its account has 23,364. In hex the largest one is 57,344
+	// characters, which leaves room for its other fields in maxBody.
+	MaxOpSize = 28_672
+
+	// MaxTransactionGas is the most one transaction may ask for (EIP-7825). A
 	// simulation does not enforce it.
-	maxTransactionGas = 1 << 24
+	MaxTransactionGas = 1 << 24
 
 	// maxLost is the loss in a day, in wei, that stops the bundler: 5 QMS.
 	maxLost = 5_000_000_000_000_000_000
@@ -38,80 +46,65 @@ type poolStorage interface {
 	PrunePool(ctx context.Context) error
 	AddLoss(ctx context.Context, tx string, wei uint64, blamed string) error
 	Lost(ctx context.Context) (uint64, error)
-	Banned(ctx context.Context, sender, factory, paymaster string) (string, error)
+	Banned(ctx context.Context, entryPoint, sender, factory, paymaster string) (string, error)
 
 	// The index.
-	KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error)
+	KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (gas uint64, own bool, err error)
+	SponsorSpent(ctx context.Context, entryPoint, paymaster string) (uint64, error)
+	SponsoredSender(ctx context.Context, entryPoint, paymaster, sender string) (factory string, ops int, err error)
 	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
 	Meta(ctx context.Context, key string) (string, error)
 }
 
-// Bundler keeps a pool of operations and sends them one at a time.
+// Bundler keeps a pool of operations and sends them, one bundle at a time.
 type Bundler struct {
 	node    *eth.Client
 	db      poolStorage
 	wallet  *Wallet     // for the loop only, but for its address and chain
+	sponsor *Sponsor    // nil without one
 	outcome *Outcome    // returned by the wallet and not yet recorded
 	mu      sync.Mutex  // held while an operation enters the pool or is marked sent
 	broke   atomic.Bool // the wallet could not pay for a bundle when the loop last looked
+	added   atomic.Bool // an operation entered the pool since the last round
+	head    eth.Uint    // the block of that round, 0 to run another in it
+
+	most        int             // operations in one bundle
+	sent        int             // bundles since the start
+	alone       map[string]bool // operations of the pool that failed in company
+	apartUntil  time.Time       // no bundle is shared before
+	recalled    bool            // the outstanding bundle was cancelled because it would revert
+	sponsorFrom time.Time       // when the loop sends sponsored operations again
+
+	verifiers map[string]aa.Verifier // with the code they are known by
+	minStake  aa.Stake               // what ERC-7562 asks of staked contracts
 }
 
-func New(node *eth.Client, db poolStorage, wallet *Wallet) *Bundler {
-	return &Bundler{node: node, db: db, wallet: wallet}
+func New(node *eth.Client, db poolStorage, wallet *Wallet, sponsor *Sponsor) *Bundler {
+	return &Bundler{
+		node: node, db: db, wallet: wallet, sponsor: sponsor,
+		most: MaxBundle, alone: map[string]bool{}, minStake: aa.DefaultStake,
+	}
 }
 
 // Add takes an operation into the pool and returns its hash. One that is
 // refused is reported as an *aa.Rejection.
 func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
-	// The simulation comes after everything that is cheaper.
-	if err := checkSize(op); err != nil {
+	entry, err := b.entry(op)
+	if err != nil {
 		return "", err
 	}
-	if _, err := transactionGas(op, b.input(op)); err != nil {
-		return "", err
-	}
-	validation, _ := op.PaymasterGas()
-	validation.Add(validation, op.VerificationGasLimit)
-	if err := checkPreVerification(op, validation.Uint64()); err != nil {
-		return "", err
-	}
-	if err := b.checkFunds(ctx); err != nil {
-		return "", err
+	if held, _, err := b.admit(ctx, entry); err != nil || held {
+		return entry.Hash, err
 	}
 	quote, err := b.node.Quote(ctx)
 	if err != nil {
 		return "", err
 	}
-	fees := feesOf(op)
-	if !quote.Within(fees) {
-		return "", refuse("maxFeePerGas must be at least %d and maxPriorityFeePerGas at least %d", quote.Max, quote.Tip)
-	}
-	fields, err := json.Marshal(op.Fields("0.7"))
+	c, err := b.check(ctx, op, quote, b.sender(), time.Now())
 	if err != nil {
-		return "", err
+		return "", b.explain(op, entry.Hash, err)
 	}
-	entry := store.PoolOp{
-		Hash:      b.hash(op),
-		Sender:    op.Sender,
-		Nonce:     op.Nonce.String(),
-		Factory:   op.Factory(),
-		Paymaster: op.Paymaster(),
-		Fees:      fees,
-		State:     store.Pending,
-		UserOp:    fields,
-	}
-	if held, _, err := b.admit(ctx, entry); err != nil || held {
-		return entry.Hash, err
-	}
-
-	v, err := Simulate(ctx, b.node, op)
-	if err != nil {
-		return "", err
-	}
-	if err := checkPreVerification(op, v.Gas); err != nil {
-		return "", err
-	}
-	entry.ValidUntil = v.ValidUntil
+	entry.ValidUntil, entry.Prefund = c.validation.ValidUntil, fit(c.validation.Prefund)
 	entry.Received = time.Now()
 
 	// The pool may have changed since.
@@ -121,7 +114,104 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 	if err != nil || held {
 		return entry.Hash, err
 	}
-	return entry.Hash, b.db.AddPoolOp(ctx, entry, replaces)
+	if err := b.db.AddPoolOp(ctx, entry, replaces); err != nil {
+		return "", err
+	}
+	b.added.Store(true)
+	return entry.Hash, nil
+}
+
+// explain adds what a client needs to find its mistake to the EntryPoint's
+// words. A simulation has the same in fields of its own.
+func (b *Bundler) explain(op aa.Op, hash string, err error) error {
+	var r *aa.Rejection
+	if !errors.As(err, &r) {
+		return err
+	}
+	why := ""
+	switch code := r.Message[:min(4, len(r.Message))]; {
+	case code == "AA21":
+		why = fmt.Sprintf(": %s wei from the account's balance and deposit", prefund(op))
+	case code == "AA24":
+		why = ": the account signs userOpHash " + hash
+	case code == "AA34" && b.sponsor.pays(op.Paymaster()):
+		why = ": the operation was changed after its approval, call pm_getPaymasterData again"
+	}
+	if why == "" {
+		return err
+	}
+	explained := *r
+	explained.Message += why
+	return &explained
+}
+
+// entry is an operation as the pool keeps it.
+func (b *Bundler) entry(op aa.Op) (store.PoolOp, error) {
+	fields, err := json.Marshal(op.Fields("0.7"))
+	return store.PoolOp{
+		Hash:      b.hash(op),
+		Sender:    op.Sender,
+		Nonce:     op.Nonce.String(),
+		Factory:   op.Factory(),
+		Paymaster: op.Paymaster(),
+		Fees:      feesOf(op),
+		State:     store.Pending,
+		UserOp:    fields,
+	}, err
+}
+
+// Steps of a check, in their order. The last one is for the bundle.
+const (
+	stepFields     = "fields"
+	stepValidation = "validation"
+	stepRules      = "rules"
+	stepExecution  = "execution"
+)
+
+// checked is how far an operation came.
+type checked struct {
+	step       string         // the one that refused it, or stepExecution
+	trace      *eth.Call      // of the validation, if it ran
+	validation *aa.Validation // if it passed
+}
+
+// check decides whether the bundler takes an operation, but for what the pool
+// says of it, on the block of the quote and in a transaction from the given
+// address. The simulation comes after everything that is cheaper.
+func (b *Bundler) check(ctx context.Context, op aa.Op, quote *eth.Quote, from sender, now time.Time) (c checked, err error) {
+	c.step = stepFields
+	if err := checkSize(op); err != nil {
+		return c, err
+	}
+	if _, err := transactionGas(b.input(op), op); err != nil {
+		return c, err
+	}
+	limit, _ := limits(op)
+	if err := checkPreVerification(op, limit.Uint64(), 0); err != nil {
+		return c, err
+	}
+	if err := b.checkFunds(ctx); err != nil {
+		return c, err
+	}
+	price, block := b.price(quote, op.Paymaster()), hexGas(quote.Block)
+	if err := checkFees(feesOf(op), price); err != nil {
+		return c, err
+	}
+
+	c.step = stepValidation
+	if c.trace, c.validation, err = Simulate(ctx, b.node, op, block, from, price, now); err != nil {
+		return c, err
+	}
+	if err := checkPreVerification(op, c.validation.Gas, c.validation.Context); err != nil {
+		c.step = stepFields
+		return c, err
+	}
+	c.step = stepRules
+	if _, err := b.checkRules(ctx, op, block, from, price); err != nil {
+		return c, err
+	}
+	c.step = stepExecution
+	return c, nil
 }
 
 // admit checks an operation against the rest of the pool. It reports whether
@@ -131,7 +221,13 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 	if err != nil {
 		return false, "", err
 	}
+	return b.fits(ctx, op, live)
+}
+
+// fits is admit for a pool with these operations.
+func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp) (held bool, replaces string, err error) {
 	var senders, factories, paymasters int
+	owed := new(big.Int).SetUint64(op.Prefund) // by the paymaster
 	for _, o := range live {
 		if o.Hash == op.Hash {
 			return true, "", nil
@@ -140,8 +236,10 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 			if o.State == store.Sent {
 				return false, "", refuse("an operation with this sender and nonce is already being included")
 			}
-			if least := raised(o.Fees, eth.Fees{}, 10); !least.Within(op.Fees) {
-				return false, "", refuse("replacement underpriced: maxFeePerGas must be at least %d and maxPriorityFeePerGas at least %d", least.Max, least.Tip)
+			if !raised(o.Fees, eth.Fees{}, 10).Within(op.Fees) {
+				// The signature is not checked yet, so this does not say what
+				// the fees are.
+				return false, "", refuse("replacement underpriced: both fees must be 10%% higher")
 			}
 			replaces = o.Hash
 			continue
@@ -161,10 +259,51 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 		}
 		if op.Paymaster != "" && o.Paymaster == op.Paymaster {
 			paymasters++
+			owed.Add(owed, new(big.Int).SetUint64(o.Prefund))
 		}
 	}
 	if replaces == "" && len(live) >= maxPool {
 		return false, "", &aa.Rejection{Code: internalError, Message: "the pool is full"}
+	}
+
+	if op.Prefund > 0 && paymasters > 0 { // for one alone the simulation knows
+		deposit, err := b.deposit(ctx, op.Paymaster)
+		if err != nil {
+			return false, "", err
+		}
+		if deposit.Cmp(owed) < 0 {
+			return false, "", &aa.Rejection{
+				Code:    aa.PaymasterDepositLow,
+				Message: "paymaster deposit too low for all its operations in the pool",
+				Data:    map[string]string{"paymaster": op.Paymaster},
+			}
+		}
+	}
+
+	perSender, perFactory, perPaymaster := MaxPerSender, MaxPerEntity, MaxPerEntity
+	if senders >= MaxPerSender {
+		stakes, err := aa.ReadStakes(ctx, b.node, EntryPoint, "latest", op.Sender)
+		if err != nil {
+			return false, "", err
+		}
+		if stakes[op.Sender].Covers(b.minStake) {
+			perSender = MaxPerStaked
+		}
+	}
+	if b.sponsor.owns(op.Factory) {
+		perFactory = maxOwn
+	}
+	if b.sponsor.pays(op.Paymaster) {
+		perPaymaster = maxOwn
+		live = slices.DeleteFunc(live, func(o store.PoolOp) bool { return o.Hash == replaces })
+		// Counted here again: an approval reserves nothing.
+		left, err := b.sponsorLeft(ctx, live)
+		if err != nil {
+			return false, "", err
+		}
+		if left < sponsorCost(op) {
+			return false, "", budgetSpent
+		}
 	}
 
 	banned, err := b.banned(ctx, op)
@@ -175,9 +314,9 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 		role, address string
 		count, most   int
 	}{
-		{"sender", op.Sender, senders, maxPerSender},
-		{"factory", op.Factory, factories, maxPerEntity},
-		{"paymaster", op.Paymaster, paymasters, maxPerEntity},
+		{"sender", op.Sender, senders, perSender},
+		{"factory", op.Factory, factories, perFactory},
+		{"paymaster", op.Paymaster, paymasters, perPaymaster},
 	} {
 		r := &aa.Rejection{Code: aa.Throttled, Data: map[string]string{e.role: e.address}}
 		if banned != "" && e.address == banned {
@@ -192,22 +331,98 @@ func (b *Bundler) admit(ctx context.Context, op store.PoolOp) (held bool, replac
 	return false, replaces, nil
 }
 
-// banned returns an address the operation uses that is banned, or "".
+// deposit returns what an address has in the EntryPoint to pay with, in wei.
+func (b *Bundler) deposit(ctx context.Context, address string) (*big.Int, error) {
+	var info string
+	call := map[string]string{"to": EntryPoint, "input": aa.StakeQuery(address)}
+	if err := b.node.Call(ctx, &info, "eth_call", call, "latest"); err != nil {
+		return nil, err
+	}
+	if len(info) != 2+5*64 {
+		return nil, errors.New("unexpected deposit info")
+	}
+	return hexInt(info[:66]), nil
+}
+
+// banned returns an address the operation uses that is banned, or "". Our own
+// factory and paymaster never are.
 func (b *Bundler) banned(ctx context.Context, op store.PoolOp) (string, error) {
-	return b.db.Banned(ctx, op.Sender, op.Factory, op.Paymaster)
+	if b.sponsor.owns(op.Factory) {
+		op.Factory = ""
+	}
+	if b.sponsor.pays(op.Paymaster) {
+		op.Paymaster = ""
+	}
+	return b.db.Banned(ctx, EntryPoint, op.Sender, op.Factory, op.Paymaster)
 }
 
 // Estimate returns the gas fields for an operation, with what the index knows
-// of operations like it.
+// of operations like it. Fees that Add would refuse are refused here, before
+// the account signs: a one-time key would be spent on them.
 func (b *Bundler) Estimate(ctx context.Context, op aa.Op) (*aa.Gas, error) {
 	if err := checkSize(op); err != nil {
 		return nil, err
 	}
-	known, err := b.db.KnownGas(ctx, EntryPoint, op.Sender, op.Factory(), len(op.Signature))
+	if fees := feesOf(op); fees != (eth.Fees{}) {
+		quote, err := b.node.Quote(ctx)
+		if err != nil {
+			return nil, err
+		}
+		least := b.price(quote, op.Paymaster())
+		if fees.Max == 0 { // not filled in yet
+			fees.Max = least.Max
+		}
+		if fees.Tip == 0 {
+			fees.Tip = least.Tip
+		}
+		if err := checkFees(fees, least); err != nil {
+			return nil, err
+		}
+	}
+	return b.measure(ctx, op, "latest")
+}
+
+// measure is Estimate on the state after a block, whatever the fees.
+func (b *Bundler) measure(ctx context.Context, op aa.Op, block string) (*aa.Gas, error) {
+	known, own, err := b.db.KnownGas(ctx, EntryPoint, op.Sender, op.Factory(), len(op.Signature))
 	if err != nil {
 		return nil, err
 	}
-	return EstimateGas(ctx, b.node, op, known, "latest")
+	gas, err := EstimateGas(ctx, b.node, op, func(used *aa.Usage) (gas, sure uint64) {
+		gas, called := used.WithVerifiers(b.verifiers)
+		switch {
+		case own:
+			return max(gas, known), max(gas, known)
+		case called: // surer than the operations of strangers
+			return gas, gas
+		}
+		return max(gas, known), gas
+	}, block)
+	if err == nil && b.sponsor.pays(op.Paymaster()) {
+		gas.PostOp = 0 // sponsorData takes nothing else
+	}
+	return gas, err
+}
+
+// checkVerifiers takes the verifiers whose code on this chain is the one their
+// gas was measured on.
+func (b *Bundler) checkVerifiers(ctx context.Context) error {
+	b.verifiers = map[string]aa.Verifier{}
+	for address, v := range aa.Verifiers {
+		if v.Gas == 0 {
+			continue
+		}
+		var code string
+		if err := b.node.Call(ctx, &code, "eth_getCode", address, "latest"); err != nil {
+			return err
+		}
+		if hash := eth.Hex(eth.Keccak(eth.Bytes(code))); hash != v.CodeHash {
+			slog.Warn("verifier with other code", "address", address, "name", v.Name, "code_hash", hash)
+			continue
+		}
+		b.verifiers[address] = v
+	}
+	return nil
 }
 
 // checkFunds returns why the wallet should not send a bundle now, if so.
@@ -229,9 +444,9 @@ func (b *Bundler) hash(op aa.Op) string {
 	return op.Hash("0.7", EntryPoint, new(big.Int).SetUint64(b.wallet.chain))
 }
 
-// input is the calldata of the operation's bundle, which pays the wallet.
-func (b *Bundler) input(op aa.Op) string {
-	return aa.EncodeHandleOps([]aa.Op{op}, b.wallet.Address)
+// input is the calldata of a bundle, which pays the wallet.
+func (b *Bundler) input(ops ...aa.Op) string {
+	return aa.EncodeHandleOps(ops, b.wallet.Address)
 }
 
 func refuse(format string, args ...any) *aa.Rejection {
@@ -239,16 +454,23 @@ func refuse(format string, args ...any) *aa.Rejection {
 }
 
 func checkSize(op aa.Op) error {
-	if len(op.InitCode)+len(op.CallData)+len(op.PaymasterAndData)+len(op.Signature) > maxOpSize {
-		return refuse("the operation is larger than %d bytes", maxOpSize)
+	if len(op.InitCode)+len(op.CallData)+len(op.PaymasterAndData)+len(op.Signature) > MaxOpSize {
+		return refuse("the operation is larger than %d bytes", MaxOpSize)
+	}
+	return nil
+}
+
+func checkFees(fees, least eth.Fees) error {
+	if !least.Within(fees) {
+		return refuse("maxFeePerGas must be at least %d and maxPriorityFeePerGas at least %d", least.Max, least.Tip)
 	}
 	return nil
 }
 
 // checkPreVerification takes the gas validation uses, or its limit when that
 // is not known: the less it uses, the more preVerificationGas is needed.
-func checkPreVerification(op aa.Op, validation uint64) error {
-	least := op.MinPreVerificationGas(validation)
+func checkPreVerification(op aa.Op, validation uint64, context int) error {
+	least := op.MinPreVerificationGas(validation, context)
 	if op.PreVerificationGas.Cmp(new(big.Int).SetUint64(least)) < 0 {
 		return refuse("preVerificationGas must be at least %d", least)
 	}
@@ -258,37 +480,57 @@ func checkPreVerification(op aa.Op, validation uint64) error {
 // feesOf returns the operation's fees as far as they fit a column. No network
 // price comes near.
 func feesOf(op aa.Op) eth.Fees {
-	fit := func(n *big.Int) uint64 {
-		if !n.IsInt64() {
-			return math.MaxInt64
-		}
-		return n.Uint64()
-	}
 	return eth.Fees{Max: fit(op.MaxFeePerGas), Tip: fit(op.MaxPriorityFeePerGas)}
 }
 
-// transactionGas returns the gas limit for the bundle of one operation. The
-// EntryPoint wants the operation's limits to be available, whatever it uses,
-// and reverts with AA95 otherwise.
-func transactionGas(op aa.Op, input string) (uint64, error) {
-	validation, execution := op.PaymasterGas()
-	validation.Add(validation, op.VerificationGasLimit)
-	execution.Add(execution, op.CallGasLimit)
-	if validation.Cmp(big.NewInt(maxValidationGas)) > 0 {
-		return 0, tooMuchValidation
+func fit(n *big.Int) uint64 {
+	if !n.IsInt64() {
+		return math.MaxInt64
 	}
-	tooMuch := refuse("the gas limits need a transaction of more than %d gas", maxTransactionGas)
-	if execution.Cmp(big.NewInt(maxTransactionGas)) > 0 {
-		return 0, tooMuch
-	}
+	return n.Uint64()
+}
+
+// transactionGas returns the gas limit for a bundle. The EntryPoint wants the
+// limits of each operation to be available, whatever it uses, and reverts with
+// AA95 otherwise.
+func transactionGas(input string, ops ...aa.Op) (uint64, error) {
 	intrinsic := aa.IntrinsicGas(eth.Bytes(input))
-	inner := execution.Uint64() + 10_000 // what innerHandleOp keeps for itself
-	gas := intrinsic + 30_000 + validation.Uint64() + inner + inner/63 + 1
+	gas := intrinsic
+	for _, op := range ops {
+		own, err := operationGas(op)
+		if err != nil {
+			return 0, err
+		}
+		gas += own
+	}
 	gas += gas / 20
 	// The calldata alone costs 10 gas per token instead of 4 (EIP-7623).
 	gas = max(gas, 21_000+(intrinsic-21_000)/4*10)
-	if gas > maxTransactionGas {
-		return 0, tooMuch
+	if gas > MaxTransactionGas {
+		return 0, tooMuchGas
 	}
 	return gas, nil
 }
+
+// operationGas is what one operation needs available in its bundle, beside the
+// transaction's own cost.
+func operationGas(op aa.Op) (uint64, error) {
+	validation, execution := limits(op)
+	if validation.Cmp(big.NewInt(MaxValidationGas)) > 0 {
+		return 0, tooMuchValidation
+	}
+	if execution.Cmp(big.NewInt(MaxTransactionGas)) > 0 {
+		return 0, tooMuchGas
+	}
+	inner := execution.Uint64() + 10_000 // what innerHandleOp keeps for itself
+	return 30_000 + validation.Uint64() + inner + inner/63 + 1, nil
+}
+
+// limits returns the gas an operation allows for its validation and for its
+// execution, the paymaster's part included.
+func limits(op aa.Op) (validation, execution *big.Int) {
+	validation, execution = op.PaymasterGas()
+	return validation.Add(validation, op.VerificationGasLimit), execution.Add(execution, op.CallGasLimit)
+}
+
+var tooMuchGas = refuse("the gas limits need a transaction of more than %d gas", MaxTransactionGas)

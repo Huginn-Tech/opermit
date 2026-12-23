@@ -1,0 +1,367 @@
+package bundle
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/decred/dcrd/dcrec/secp256k1/v4"
+	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
+)
+
+const (
+	SponsorBudget = 40_000_000_000_000_000 // wei a day, less than the paymaster's deposit
+	SponsorOps    = 30                     // a day for one account
+
+	// SponsorLife is how long an approval holds: longer than PoolLife, so that
+	// it does not end while its operation still waits.
+	SponsorLife = 40 * time.Minute
+
+	// MaxSponsorGas is the most the transaction of one sponsored operation may
+	// ask for. Publishing an ML-DSA-44 key and creating its account take 7M.
+	MaxSponsorGas = 10_000_000
+
+	// sponsorTip is what a sponsored operation pays on top of the base fee, in
+	// wei. The EntryPoint pays the price an operation offers to whoever sends
+	// it, so at any higher one the budget could be collected by sending
+	// approved operations oneself.
+	sponsorTip = 1
+
+	// maxSponsorFee is the highest price sponsored, in wei. What an operation
+	// pays for and does not use is some of that sender's profit still, and with
+	// the base fee at its usual 7 wei worth nothing.
+	maxSponsorFee = 1_000_000_000
+
+	// maxOwn is how many operations with our own factory or paymaster the pool
+	// holds. They may cost their senders nothing, and must leave room for others.
+	maxOwn = 100
+
+	// sponsorGas is the paymaster's verification limit unless the client sets
+	// another. Most of it is for the EntryPoint handing over the operation.
+	sponsorGas = 100_000
+
+	// sponsorPause is how long no sponsored operation is sent after the network
+	// left one waiting, which holds up all the others.
+	sponsorPause = 10 * time.Minute
+)
+
+// Sponsor approves operations for a SponsorPaymaster, see contracts/src, which
+// then pays for them.
+type Sponsor struct {
+	Paymaster string
+	Factories []string // whose accounts are sponsored; the first is our own
+	key       *secp256k1.PrivateKey
+}
+
+// LoadSponsor reads SPONSOR_KEY, SPONSOR_PAYMASTER and SPONSOR_FACTORIES. It
+// returns nil when the first two are not set.
+func LoadSponsor() (*Sponsor, error) {
+	s := &Sponsor{Paymaster: strings.ToLower(os.Getenv("SPONSOR_PAYMASTER"))}
+	if os.Getenv("SPONSOR_KEY") == "" && s.Paymaster == "" {
+		return nil, nil
+	}
+	var err error
+	if s.key, err = loadKey("SPONSOR_KEY"); err != nil {
+		return nil, err
+	}
+	s.Factories = strings.Split(strings.ToLower(os.Getenv("SPONSOR_FACTORIES")), ",")
+	for _, a := range append([]string{s.Paymaster}, s.Factories...) {
+		if !isAddress.MatchString(a) {
+			return nil, errors.New("SPONSOR_PAYMASTER must be an address, and SPONSOR_FACTORIES addresses with commas between them")
+		}
+	}
+	return s, nil
+}
+
+// pays reports whether a paymaster is the sponsor's. Without a sponsor none is.
+func (s *Sponsor) pays(paymaster string) bool { return s != nil && paymaster == s.Paymaster }
+
+// owns reports whether a factory is our own.
+func (s *Sponsor) owns(factory string) bool { return s != nil && factory == s.Factories[0] }
+
+// price returns the least fees an operation has to offer, at which its bundle
+// is sent.
+func (b *Bundler) price(quote *eth.Quote, paymaster string) eth.Fees {
+	if b.sponsor.pays(paymaster) {
+		return eth.Fees{Max: quote.Max - quote.Tip + sponsorTip, Tip: sponsorTip}
+	}
+	return quote.Fees
+}
+
+// sponsorMax is the highest maxFeePerGas of a sponsored operation.
+func sponsorMax(quote *eth.Quote) uint64 { return min(2*quote.Base+sponsorTip, maxSponsorFee) }
+
+// sponsorData answers the ERC-7677 methods: the paymaster fields for an
+// operation. Those to estimate with hold no signature. The final ones are an
+// approval of the operation as it is. The account's signature comes later and
+// is no part of it.
+func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bool) (any, error) {
+	op, err := b.parseToSponsor(raw, final)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkSize(op); err != nil {
+		return nil, err
+	}
+	// First of all, since no other field helps an account that is not sponsored.
+	left, err := b.checkSponsored(ctx, op.Sender, op.Factory())
+	if err != nil {
+		return nil, err
+	}
+	quote, err := b.node.Quote(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fees, least, most := feesOf(op), b.price(quote, b.sponsor.Paymaster), sponsorMax(quote)
+	if least.Max > most {
+		return nil, &aa.Rejection{Code: aa.Throttled, Message: "the network's price is above what is sponsored"}
+	}
+	if (final || fees != eth.Fees{}) && (fees.Tip != sponsorTip || fees.Max < least.Max || fees.Max > most) {
+		return nil, refuse("a sponsored operation must have maxPriorityFeePerGas %d and maxFeePerGas from %d to %d", sponsorTip, least.Max, most)
+	}
+	until := uint64(1<<48 - 1)
+	if final {
+		gas, err := transactionGas(b.input(op), op)
+		if err != nil {
+			return nil, err
+		}
+		if gas > MaxSponsorGas {
+			return nil, refuse("the gas limits of a sponsored operation need a transaction of %d gas, at most %d are sponsored", gas, MaxSponsorGas)
+		}
+		// There is no postOp, and a tenth of this limit would be charged.
+		if _, postOp := op.PaymasterGas(); postOp.Sign() != 0 {
+			return nil, refuse("paymasterPostOpGasLimit of a sponsored operation must be 0")
+		}
+		// This gas is paid in full whatever the operation does. Without the
+		// signature the bound allows for one of 4,096 bytes.
+		padded := op
+		if len(op.Signature) == 0 {
+			padded.Signature = slices.Repeat([]byte{0xff}, 4096)
+		}
+		if most := padded.MinPreVerificationGas(0, 0) * 3 / 2; op.PreVerificationGas.Cmp(new(big.Int).SetUint64(most)) > 0 {
+			return nil, refuse("preVerificationGas of a sponsored operation must be at most %d", most)
+		}
+		if gas*fees.Max > left {
+			return nil, budgetSpent
+		}
+		until = uint64(time.Now().Add(SponsorLife).Unix())
+	}
+	b.sponsor.approve(&op, b.wallet.chain, until, final)
+	all, fields := op.Fields("0.7"), map[string]any{}
+	for _, name := range []string{"paymaster", "paymasterData", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit"} {
+		fields[name] = all[name]
+	}
+	return fields, nil
+}
+
+// parseToSponsor reads an operation that has no signature yet and may have the
+// paymaster's gas limits without the paymaster. It returns it with ours.
+func (b *Bundler) parseToSponsor(raw json.RawMessage, final bool) (aa.Op, error) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return aa.Op{}, refuse("expected a user operation object")
+	}
+	m["paymaster"] = json.RawMessage(strconv.Quote(b.sponsor.Paymaster))
+	delete(m, "paymasterData")
+	if !final {
+		delete(m, "paymasterPostOpGasLimit")
+	}
+	for name, value := range map[string]string{
+		"signature":                     "0x",
+		"paymasterVerificationGasLimit": hexGas(sponsorGas),
+		"paymasterPostOpGasLimit":       "0x0",
+	} {
+		if len(m[name]) == 0 || string(m[name]) == "null" {
+			m[name] = json.RawMessage(strconv.Quote(value))
+		}
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return aa.Op{}, err
+	}
+	if final {
+		return aa.ParseOp(raw)
+	}
+	return aa.ParseOpToEstimate(raw)
+}
+
+var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for today is used up"}
+
+// checkSponsored returns why an account is not sponsored now, or else what is
+// left of the day's budget. factory is the one that creates the account, or
+// empty when it exists.
+func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (left uint64, err error) {
+	refused := func(format string, args ...any) error {
+		return &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf(format, args...), Data: map[string]string{"sender": sender}}
+	}
+	banned, err := b.db.Banned(ctx, EntryPoint, sender, "", "")
+	if err != nil {
+		return 0, err
+	}
+	if banned != "" {
+		return 0, refused("sender %s is banned for a day after reverted bundles", sender)
+	}
+	created, ops, err := b.db.SponsoredSender(ctx, EntryPoint, b.sponsor.Paymaster, sender)
+	if err != nil {
+		return 0, err
+	}
+	if factory == "" {
+		factory = created
+	}
+	if !slices.Contains(b.sponsor.Factories, factory) {
+		return 0, refuse("sponsorship is for accounts created by an operation with one of these factories: %s", strings.Join(b.sponsor.Factories, ", "))
+	}
+	live, err := b.db.LivePool(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, o := range live {
+		if o.Sender == sender && b.sponsor.pays(o.Paymaster) {
+			ops++
+		}
+	}
+	if ops >= SponsorOps {
+		return 0, refused("sender %s has had its %d sponsored operations of the day", sender, SponsorOps)
+	}
+	if left, err = b.sponsorLeft(ctx, live); err == nil && left == 0 {
+		err = budgetSpent
+	}
+	return left, err
+}
+
+// sponsorLeft returns what is left of the day's budget, in wei: what was
+// charged is taken off, and the most the waiting operations can cost. An
+// approval that is not used costs nothing.
+func (b *Bundler) sponsorLeft(ctx context.Context, live []store.PoolOp) (uint64, error) {
+	spent, err := b.db.SponsorSpent(ctx, EntryPoint, b.sponsor.Paymaster)
+	if err != nil {
+		return 0, err
+	}
+	for _, o := range live {
+		if b.sponsor.pays(o.Paymaster) {
+			spent = min(spent, SponsorBudget) + sponsorCost(o)
+		}
+	}
+	return SponsorBudget - min(spent, SponsorBudget), nil
+}
+
+// sponsorCost is the most a sponsored operation can cost.
+func sponsorCost(o store.PoolOp) uint64 { return MaxSponsorGas * min(o.Max, maxSponsorFee) }
+
+// approve appends the expiry and the signature to an operation's paymaster and
+// gas limits. The signature is over what SponsorPaymaster.approvalHash returns.
+// For an estimate it is one that costs as much and matches nothing.
+func (s *Sponsor) approve(op *aa.Op, chain, until uint64, final bool) {
+	signed := append(op.PaymasterAndData[:52:52], new(big.Int).SetUint64(until).FillBytes(make([]byte, 6))...)
+	if !final {
+		op.PaymasterAndData = append(append(signed, slices.Repeat([]byte{0x55}, 64)...), 27)
+		return
+	}
+	sig := ecdsa.SignCompact(s.key, approvalHash(*op, chain, signed), false) // v, r and s
+	op.PaymasterAndData = append(append(signed, sig[1:]...), sig[0])
+}
+
+func approvalHash(op aa.Op, chain uint64, signed []byte) []byte {
+	bytes := func(n *big.Int, size int) []byte { return n.FillBytes(make([]byte, size)) }
+	hash := eth.Keccak(slices.Concat(
+		bytes(new(big.Int).SetUint64(chain), 32),
+		make([]byte, 12), eth.Bytes(op.Sender),
+		bytes(op.Nonce, 32),
+		eth.Keccak(op.InitCode),
+		eth.Keccak(op.CallData),
+		bytes(op.VerificationGasLimit, 16), bytes(op.CallGasLimit, 16),
+		bytes(op.PreVerificationGas, 32),
+		bytes(op.MaxPriorityFeePerGas, 16), bytes(op.MaxFeePerGas, 16),
+		eth.Keccak(signed)))
+	return eth.Keccak(append([]byte("\x19Ethereum Signed Message:\n32"), hash...))
+}
+
+// Status is what the bundler tells the web process about itself. Amounts are
+// decimal strings, in wei.
+type Status struct {
+	Address     string       `json:"address"`
+	Paused      string       `json:"paused,omitempty"` // why it takes no operations now
+	Fees        Fees         `json:"fees"`             // the least it takes
+	Sponsorship *Sponsorship `json:"sponsorship,omitempty"`
+}
+
+type Fees struct {
+	Max string `json:"maxFeePerGas"`
+	Tip string `json:"maxPriorityFeePerGas"`
+}
+
+// Sponsorship is what the paymaster offers now.
+type Sponsorship struct {
+	Paymaster string   `json:"paymaster"`
+	Factories []string `json:"factories"`
+	Fees      Fees     `json:"fees"` // for a sponsored operation to have, at most
+	Budget    string   `json:"dailyBudget"`
+	Left      string   `json:"remainingToday"`
+}
+
+// SponsorDecision says whether an account is sponsored now.
+type SponsorDecision struct {
+	Sender    string `json:"sender"`
+	Sponsored bool   `json:"sponsored"`
+	Reason    string `json:"reason,omitempty"` // why not
+}
+
+func (b *Bundler) status(ctx context.Context) (*Status, error) {
+	quote, err := b.node.Quote(ctx)
+	if err != nil {
+		return nil, err
+	}
+	fees := func(max, tip uint64) Fees {
+		return Fees{strconv.FormatUint(max, 10), strconv.FormatUint(tip, 10)}
+	}
+	s := &Status{Address: b.wallet.Address, Fees: fees(quote.Max, quote.Tip)}
+	var paused *aa.Rejection
+	if err := b.checkFunds(ctx); errors.As(err, &paused) {
+		s.Paused = paused.Message
+	} else if err != nil {
+		return nil, err
+	}
+	if b.sponsor == nil {
+		return s, nil
+	}
+	live, err := b.db.LivePool(ctx)
+	if err != nil {
+		return nil, err
+	}
+	left, err := b.sponsorLeft(ctx, live)
+	if err != nil {
+		return nil, err
+	}
+	s.Sponsorship = &Sponsorship{
+		Paymaster: b.sponsor.Paymaster, Factories: b.sponsor.Factories, Fees: fees(sponsorMax(quote), sponsorTip),
+		Budget: strconv.FormatUint(SponsorBudget, 10), Left: strconv.FormatUint(left, 10),
+	}
+	return s, nil
+}
+
+func (b *Bundler) decide(ctx context.Context, sender, factory string) (*SponsorDecision, error) {
+	if b.sponsor == nil {
+		return &SponsorDecision{Sender: sender, Reason: noSponsor.Message}, nil
+	}
+	_, err := b.checkSponsored(ctx, sender, factory)
+	var refused *aa.Rejection
+	if errors.As(err, &refused) {
+		return &SponsorDecision{Sender: sender, Reason: refused.Message}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &SponsorDecision{Sender: sender, Sponsored: true}, nil
+}
+
+var noSponsor = &aa.Rejection{Code: -32601, Message: "this bundler sponsors no operations"}
