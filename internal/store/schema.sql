@@ -51,12 +51,27 @@ create table if not exists ops (
   log_end                  int,
   userop                   jsonb not null,
   standard                 boolean not null, -- hash follows the standard formula
+  call                     jsonb, -- what the operation asks its account to do
+  verifier                 text,  -- known contract that checked the signature
+  scheme                   text,  -- signature scheme it accepted
   primary key (tx_hash, op_index)
 );
+alter table ops add column if not exists call jsonb,
+  add column if not exists verifier text,
+  add column if not exists scheme text;
 create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
 create index if not exists ops_paymaster on ops (paymaster);
 create index if not exists ops_outcome on ops (outcome);
+create index if not exists ops_factory on ops (factory);
+create index if not exists ops_reason on ops (reason);
+create index if not exists ops_size on ops (signature_bytes);
+create index if not exists ops_verifier on ops (verifier);
+create index if not exists ops_scheme on ops (scheme);
+create index if not exists ops_function on ops ((call->>'selector'));
+create index if not exists ops_target on ops using gin ((call->'to'));
+create index if not exists ops_validation on ops using gin (validation_calls jsonb_path_ops);
+create index if not exists bundles_time on bundles (block_time);
 create index if not exists bundles_bundler on bundles (bundler);
 create index if not exists bundles_entry_point on bundles (entry_point, block_number);
 
@@ -101,8 +116,8 @@ create table if not exists pool (
   updated     timestamptz not null default now(),
   userop      jsonb not null   -- JSON null once it failed or was dropped
 );
+alter table pool add column if not exists prefund bigint not null default 0; -- most it can cost, in wei
 create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
-create index if not exists ops_factory on ops (factory);
 
 -- The login of the public web process. It can only read, and not the wallet's
 -- transactions.
@@ -110,5 +125,6 @@ do $$ begin
   if not exists (select from pg_roles where rolname = 'cupel_web') then
     create role cupel_web login password 'cupel_web';
   end if;
+exception when duplicate_object or unique_violation then null; -- made for another database just now
 end $$;
 grant select on meta, blocks, bundles, ops, pool to cupel_web;

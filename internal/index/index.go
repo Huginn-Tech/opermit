@@ -20,6 +20,12 @@ import (
 const (
 	batch      = 100     // blocks per request while catching up
 	maxReceipt = 1 << 20 // bytes of a receipt that is stored
+
+	methodNotFound = -32601 // JSON-RPC error
+
+	// rules is raised when a change to this program reads more from a bundle, or
+	// something else. An index made by other rules is then read again.
+	rules = "5"
 )
 
 type indexer struct {
@@ -39,6 +45,9 @@ func Run(ctx context.Context, rpc *eth.Client, db *store.DB) error {
 	ix := &indexer{rpc: rpc, db: db, size: batch, noTrace: map[string]int{}}
 	if err := ix.checkGenesis(ctx); err != nil {
 		return err
+	}
+	if err := ix.reread(ctx); err != nil {
+		slog.Error("not all stored bundles are read again, the next start goes on", "err", err)
 	}
 	for ctx.Err() == nil {
 		n, err := ix.step(ctx)
@@ -97,6 +106,43 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 	return err
 }
 
+// reread brings stored bundles to the current rules. Each is replaced at once,
+// so the site can go on reading. One that does not count any more is removed, and
+// one that the node cannot trace any more keeps what is stored.
+func (ix *indexer) reread(ctx context.Context) error {
+	if v, err := ix.db.Meta(ctx, store.Rules); err != nil || v == rules {
+		return err
+	}
+	blocks, err := ix.db.Bundles(ctx)
+	if err != nil {
+		return err
+	}
+	for _, b := range blocks {
+		hash := b.Bundles[0].TxHash
+		var tx eth.Tx
+		if err := ix.rpc.Call(ctx, &tx, "eth_getTransactionByHash", hash); err != nil {
+			return err
+		}
+		bu, err := ix.bundle(ctx, b.Hash, tx)
+		if err != nil {
+			return fmt.Errorf("tx %s: %w", hash, err)
+		}
+		if ix.noTrace[hash] > 0 {
+			continue
+		}
+		if bu != nil {
+			b.Bundles[0] = *bu
+		}
+		if err := ix.db.Replace(ctx, b); err != nil {
+			return err
+		}
+	}
+	if len(blocks) > 0 {
+		slog.Info("stored bundles read again", "bundles", len(blocks))
+	}
+	return ix.db.SetMeta(ctx, store.Rules, rules)
+}
+
 // step indexes the next blocks and returns how many it stored.
 func (ix *indexer) step(ctx context.Context) (int, error) {
 	var head eth.Uint
@@ -126,7 +172,7 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 
 	reqs := make([]eth.Request, 0, batch)
 	for n := next; n <= last; n++ {
-		reqs = append(reqs, eth.Request{Method: "eth_getBlockByNumber", Params: []any{quantity(n), true}})
+		reqs = append(reqs, eth.Request{Method: "eth_getBlockByNumber", Params: []any{eth.Uint(n).String(), true}})
 	}
 	raw, err := ix.rpc.Batch(ctx, reqs)
 	if err != nil {
@@ -177,8 +223,6 @@ func isHandleOps(input string) bool {
 	return strings.HasPrefix(input, aa.HandleOps07) || strings.HasPrefix(input, aa.HandleOps06)
 }
 
-func quantity(n uint64) string { return "0x" + strconv.FormatUint(n, 16) }
-
 // bundle reads the receipt and trace of a handleOps transaction. It returns
 // nil for a call that carries the selector but is not a bundle.
 func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.Bundle, error) {
@@ -194,18 +238,23 @@ func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.
 		return nil, errors.New("receipt is from another block")
 	}
 	// A trace the node cannot produce must not stop the index: the bundle is
-	// stored without one when the node refuses, as at the trace timeout, or
-	// after three failed requests. The count is kept until the step is stored,
-	// or each further such transaction in the step would triple the attempts.
+	// read without one when the node refuses, as at the trace timeout, or after
+	// three failed requests. Its operations then count only if it reverted, so a node
+	// without the debug namespace does stop the index. The count is kept until
+	// the step is stored, or each further such transaction in the step would
+	// triple the attempts.
 	var trace *eth.Call
 	if ix.noTrace[tx.Hash] < 3 {
 		if err := ix.rpc.Call(ctx, &trace, "debug_traceTransaction", tx.Hash, eth.Tracer); err != nil {
 			var refused *eth.Error
+			if errors.As(err, &refused) && refused.Code == methodNotFound {
+				return nil, err
+			}
 			if ix.noTrace[tx.Hash]++; !errors.As(err, &refused) && ix.noTrace[tx.Hash] < 3 {
 				return nil, err
 			}
 			ix.noTrace[tx.Hash] = 3
-			slog.Warn("stored without trace", "tx", tx.Hash, "err", err)
+			slog.Warn("no trace", "tx", tx.Hash, "err", err)
 			trace = nil
 		}
 	}
@@ -217,6 +266,9 @@ func (ix *indexer) bundle(ctx context.Context, block string, tx eth.Tx) (*store.
 	}
 	for i := range result.Ops {
 		o := &result.Ops[i]
+		if o.Unproven {
+			continue
+		}
 		if o.Standard {
 			ix.standard[tx.To] = true
 		} else if o.Hash == "" && ix.standard[tx.To] {
@@ -255,7 +307,7 @@ func (ix *indexer) rewind(ctx context.Context, n uint64) error {
 			break
 		}
 		var b eth.Header
-		if err := ix.rpc.Call(ctx, &b, "eth_getBlockByNumber", quantity(n), false); err != nil {
+		if err := ix.rpc.Call(ctx, &b, "eth_getBlockByNumber", eth.Uint(n).String(), false); err != nil {
 			return err
 		}
 		if b.Hash == stored {

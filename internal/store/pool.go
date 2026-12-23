@@ -28,16 +28,18 @@ type PoolOp struct {
 	Paymaster string // empty without one
 	eth.Fees
 	ValidUntil uint64 // unix time; 0 means no limit
+	Prefund    uint64 // the most it can cost its sender or paymaster, in wei
 	Received   time.Time
+	Updated    time.Time // of the state
 	State      string
 	Reason     string          // why it failed or was dropped
 	UserOp     json.RawMessage // as eth_sendUserOperation takes it; LivePool leaves it out
 }
 
 func (db *DB) poolOps(ctx context.Context, userop, where string, args ...any) ([]PoolOp, error) {
-	rows, err := db.pool.Query(ctx, `
+	rows, err := db.site.Query(ctx, `
 		select hash, sender, nonce::text, coalesce(factory, ''), coalesce(paymaster, ''), max_fee, tip,
-		       valid_until, received, state, coalesce(reason, ''), `+userop+`
+		       valid_until, received, updated, state, prefund, coalesce(reason, ''), `+userop+`
 		from pool where `+where, args...)
 	if err != nil {
 		return nil, err
@@ -45,7 +47,7 @@ func (db *DB) poolOps(ctx context.Context, userop, where string, args ...any) ([
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (PoolOp, error) {
 		var o PoolOp
 		err := row.Scan(&o.Hash, &o.Sender, &o.Nonce, &o.Factory, &o.Paymaster, &o.Max, &o.Tip,
-			&o.ValidUntil, &o.Received, &o.State, &o.Reason, &o.UserOp)
+			&o.ValidUntil, &o.Received, &o.Updated, &o.State, &o.Prefund, &o.Reason, &o.UserOp)
 		return o, err
 	})
 }
@@ -84,10 +86,10 @@ func (db *DB) AddPoolOp(ctx context.Context, o PoolOp, replaces string) error {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-		insert into pool (hash, sender, nonce, factory, paymaster, max_fee, tip, valid_until, received, state, userop)
-		values ($1, $2, ($3::text)::numeric, $4, $5, $6, $7, $8, $9, 'pending', $10)`,
+		insert into pool (hash, sender, nonce, factory, paymaster, max_fee, tip, valid_until, received, state, userop, prefund)
+		values ($1, $2, ($3::text)::numeric, $4, $5, $6, $7, $8, $9, 'pending', $10, $11)`,
 		o.Hash, o.Sender, o.Nonce, null(o.Factory), null(o.Paymaster), int64(o.Max), int64(o.Tip),
-		int64(o.ValidUntil), o.Received, []byte(o.UserOp)); err != nil {
+		int64(o.ValidUntil), o.Received, []byte(o.UserOp), int64(o.Prefund)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -116,6 +118,12 @@ func (db *DB) PrunePool(ctx context.Context) error {
 	return err
 }
 
+// ClearPool forgets every operation, loss and ban.
+func (db *DB) ClearPool(ctx context.Context) error {
+	_, err := db.pool.Exec(ctx, `truncate pool, losses`)
+	return err
+}
+
 // AddLoss notes what a transaction cost the wallet and the address to blame,
 // if any. A transaction counts once, however often it is noted.
 func (db *DB) AddLoss(ctx context.Context, tx string, wei uint64, blamed string) error {
@@ -134,34 +142,101 @@ func (db *DB) Lost(ctx context.Context) (uint64, error) {
 }
 
 // Banned returns one of the addresses that is banned, or "". One reverted
-// bundle within a day bans a sender. It takes three to ban a factory or a
-// paymaster, which many senders share and one of them can make fail.
-func (db *DB) Banned(ctx context.Context, sender, factory, paymaster string) (string, error) {
+// bundle within a day bans a sender. Many senders share a factory or a
+// paymaster, and one of them can make it fail, so it takes three, and more than
+// a tenth of its operations that were included that day.
+func (db *DB) Banned(ctx context.Context, entryPoint, sender, factory, paymaster string) (string, error) {
 	var banned string
 	err := db.pool.QueryRow(ctx, `
 		select blamed from losses
 		where blamed in ($1, $2, $3) and time > now() - interval '1 day'
-		group by blamed having blamed = $1 or count(*) >= 3 limit 1`,
-		sender, factory, paymaster).Scan(&banned)
+		group by blamed having blamed = $1 or count(*) >= 3 and count(*) * 10 > (
+			select count(*) from ops o join bundles b using (tx_hash)
+			where (o.factory = blamed or o.paymaster = blamed) and b.entry_point = $4
+				and o.outcome in ('success', 'failed') and b.block_time > now() - interval '1 day')
+		limit 1`,
+		sender, factory, paymaster, entryPoint).Scan(&banned)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
 	return banned, err
 }
 
-// KnownGas returns the most gas validateUserOp used in an included operation
-// of the sender. For a sender without any it looks at operations with the same
-// factory and signature size. It returns 0 when there are none either.
-func (db *DB) KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (uint64, error) {
-	var gas uint64
+// Lock keeps a name for this process until ctx ends, and fails when another one
+// has it.
+func (db *DB) Lock(ctx context.Context, name string) error {
+	conn, err := db.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	context.AfterFunc(ctx, conn.Release)
+	var held bool
+	if err := conn.QueryRow(ctx, `select pg_try_advisory_lock(hashtextextended($1, 0))`, name).Scan(&held); err != nil {
+		return err
+	}
+	if !held {
+		return errors.New("another process uses " + name)
+	}
+	return nil
+}
+
+// SponsorSpent returns what a paymaster was charged in the last day, in wei.
+func (db *DB) SponsorSpent(ctx context.Context, entryPoint, paymaster string) (uint64, error) {
+	var wei uint64
 	err := db.pool.QueryRow(ctx, `
-		with included as (
-			select o.sender, o.factory, o.signature_bytes, o.validation_gas
+		select least(coalesce(sum(o.gas_cost), 0), 9e18)::bigint
+		from ops o join bundles b using (tx_hash)
+		where o.paymaster = $2 and b.entry_point = $1 and o.outcome in ('success', 'failed')
+			and b.block_time > now() - interval '1 day'`, entryPoint, paymaster).Scan(&wei)
+	return wei, err
+}
+
+// SponsoredSender returns the factory an included operation created an account
+// with, if one did, and how many operations the paymaster paid for it in the
+// last day.
+func (db *DB) SponsoredSender(ctx context.Context, entryPoint, paymaster, sender string) (factory string, ops int, err error) {
+	err = db.pool.QueryRow(ctx, `
+		select coalesce(max(o.factory), ''),
+			count(*) filter (where o.paymaster = $2 and b.block_time > now() - interval '1 day')
+		from ops o join bundles b using (tx_hash)
+		where o.sender = $3 and b.entry_point = $1 and o.outcome in ('success', 'failed')`,
+		entryPoint, paymaster, sender).Scan(&factory, &ops)
+	return factory, ops, err
+}
+
+// KnownGas returns the gas validateUserOp is known to use in operations like
+// this one, or 0. It looks for included operations with, in this order, the
+// same sender and signature size, the same factory and size, the same size
+// alone when that is above 200 bytes, and the same sender. Only the canonical
+// EntryPoint counts: on another one operations can cost nothing.
+//
+// Except for the sender's own, one of these can be built to use more than it
+// has to, so the most any used counts only up to twice the median of their
+// senders. own is set when the sender signed one of this size before.
+func (db *DB) KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (gas uint64, own bool, err error) {
+	err = db.pool.QueryRow(ctx, `
+		with canonical as (
+			select o.sender, o.factory, o.signature_bytes as size, o.validation_gas as gas
 			from ops o join bundles b using (tx_hash)
-			where b.entry_point = $1 and o.outcome in ('success', 'failed') and (o.sender = $2 or o.factory = $3))
-		select coalesce(
-			(select max(validation_gas) from included where sender = $2),
-			(select max(validation_gas) from included where factory = $3 and signature_bytes = $4),
-			0)`, entryPoint, sender, factory, signatureBytes).Scan(&gas)
-	return gas, err
+			where b.entry_point = $1 and o.outcome in ('success', 'failed') and (o.sender = $2 or o.factory = $3)
+		), made as (
+			select max(gas) as gas from canonical where factory = $3 and size = $4 group by sender
+		), alike as (
+			select max(gas) as gas from (
+				select o.sender, o.validation_gas as gas from ops o join bundles b using (tx_hash)
+				where o.signature_bytes = $4 and $4 > 200 and b.entry_point = $1
+					and o.outcome in ('success', 'failed') limit 5000) o
+			group by sender
+		), known as (
+			select 1 as place, max(gas) as gas from canonical where sender = $2 and size = $4
+			union all select 2, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from made
+			union all select 3, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from alike
+			union all select 4, max(gas) from canonical where sender = $2
+		)
+		select gas, place = 1 from known where gas > 0 order by place limit 1`,
+		entryPoint, sender, factory, signatureBytes).Scan(&gas, &own)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return gas, own, err
 }
