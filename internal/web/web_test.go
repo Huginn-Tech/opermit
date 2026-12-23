@@ -18,7 +18,7 @@ func TestAddresses(t *testing.T) {
 	for from, to := range map[string]string{
 		"/account/" + a: "/address/" + a, "/entrypoint/" + a: "/address/" + a, "/paymaster/" + a: "/address/" + a,
 		"/bundler/" + a: "/address/" + a, "/bundler/%2f%2fexample.org": "/address/%2F%2Fexample.org",
-		"/search?q=191,002": "/block/191002",
+		"/search?q=191,002": "/block/191002", "/rpc": "/developers",
 	} {
 		if got := get(h, from).Header().Get("Location"); got != to {
 			t.Errorf("%s leads to %q", from, got)

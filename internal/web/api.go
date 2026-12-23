@@ -35,6 +35,7 @@ func (s *server) api(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/entrypoints", s.takes(s.apiRank("entryPoints", "entrypoint"), "limit", "after"))
 	mux.HandleFunc("GET /api/v1/factories", s.takes(s.apiRank("factories", "factory"), "limit", "after"))
 	mux.HandleFunc("POST /rpc", s.rpc)
+	mux.Handle("GET /rpc", http.RedirectHandler("/developers", http.StatusFound)) // opened in a browser
 	mux.HandleFunc("GET /api/v1/accounts/{address}", s.takes(s.apiAccount))
 	mux.HandleFunc("POST /api/v1/accounts/{address}/key", s.takes(s.apiKey))
 	// What a browser asks before it lets the page of another site post JSON.
