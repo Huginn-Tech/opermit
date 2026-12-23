@@ -1,76 +1,126 @@
-{{define "main"}}{{$s := .Status}}{{with .Data.Op}}
-<header class="title">
-  <p class="kicker">User operation{{if .Hash}} <span class="mono"><span class="full">{{.Hash}}</span><span class="cut">{{mid .Hash}}</span></span>{{template "copy" .Hash}}{{else}} {{.Position}} of bundle <span class="mono">{{short .TxHash}}</span>{{end}}</p>
-  <h1><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span>{{.Cause}}</span>{{end}}</h1>
-  <p class="lede">{{.Summary}}{{if .Hint}} {{.Hint}}{{end}}</p>
-  {{template "when" .}}
-</header>
-
-<ol class="frame path">
-{{range .Steps $s.Finalized}}<li class="{{.Tone}}"><span>{{.Name}}</span><b>{{.Text}}</b>{{if .Note}}<small>{{.Note}}</small>{{end}}</li>
-{{end}}</ol>
-
-<section class="parties">
-  <div><span>Sender</span><p><a href="/account/{{.Sender}}">{{template "hex" .Sender}}</a>{{template "copy" .Sender}}</p><small>Nonce {{.Nonce}}</small></div>
-  <div><span>Paid by</span>
-    {{if not .GasUsed}}<p>Not charged</p>{{if not .BundleOK}}<small>The bundler paid for the transaction</small>{{end}}
-    {{else}}<p>{{if .Paymaster}}{{template "address" .Paymaster}}{{else}}Sender{{end}}</p><small>{{fee .GasCost}}{{if .Paymaster}} · paymaster{{end}}</small>{{end}}</div>
-  <div><span>EntryPoint</span><p><a href="/entrypoint/{{.EntryPoint}}">{{template "hex" .EntryPoint}}</a>{{template "copy" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
-  <div><span>Bundler</span><p>{{template "address" .Bundler}}</p><small>Paid {{fee .BundleFee}} for the transaction</small></div>
-  <div><span>Transaction</span><p><a href="/tx/{{.TxHash}}">{{template "hex" .TxHash}}</a>{{template "copy" .TxHash}}</p><small>{{num .BundleGas}} gas · position {{.Position}} of {{.BundleOps}}</small></div>
-  <div><span>Beneficiary</span><p>{{template "address" .Beneficiary}}</p></div>
-  <div><span>Factory</span><p>{{if .Factory}}{{template "address" .Factory}}{{else}}<span class="soft">None</span>{{end}}</p></div>
-  <div><span>Signature size</span><p>{{num .SignatureBytes}} bytes</p></div>
-</section>
-
-<section>
-  <h2>Gas</h2>
-  <div class="frame strip quad">
-  {{if .GasUsed}}
-    <div class="figure"><span>Gas used</span><b>{{num .GasUsed}}</b></div>
-    <div class="figure"><span>Fee</span><b>{{fee .GasCost}}</b></div>
-    <div class="figure"><span>Gas price</span><b>{{fee .Price}}</b></div>
-    <div class="figure"><span>Validation share</span><b>{{pct .ValidationShare}}%</b></div>
-  {{else}}
-    <div class="figure"><span>Validation gas</span><b>{{if .ValidationGas}}{{num .ValidationGas}}{{else}}—{{end}}</b></div>
-    <div class="figure"><span>Fee</span><b>Not charged</b></div>
-    <div class="figure"><span>Transaction gas</span><b>{{num .BundleGas}}</b></div>
-    <div class="figure"><span>Transaction fee</span><b>{{fee .BundleFee}}</b></div>
-  {{end}}
-  </div>
-  {{with .Parts}}<div class="stack">{{range .}}<i class="{{.Class}}" style="width:{{pct .Share}}%" title="{{.Name}}: {{num .Gas}}"></i>{{end}}</div>{{end}}
-  <div class="trio">
-    {{with .Parts}}<div>
-      <h3>Breakdown</h3>
-      <table class="list tight">
-      {{range .}}<tr><td><i class="key {{.Class}}"></i>{{.Name}}</td><td class="r">{{num .Gas}}</td><td class="r soft pc">{{pct .Share}}%</td></tr>
-      {{end}}</table>
-    </div>{{end}}
-    {{if .ValidationCalls}}<div>
-      <h3>Validation calls</h3>
-      <table class="list tight">
-      {{range .ValidationCalls}}<tr><td>{{if not .To}}{{.Name}}{{else if .Name}}{{.Name}} <span class="faint">precompile</span>{{else if eq .To $.Data.Op.EntryPoint}}EntryPoint{{else}}<span class="mono">{{short .To}}</span>{{end}}{{if .Selector}} <span class="mono faint">{{.Selector}}</span>{{end}}{{if gt .Count 1}} <span class="soft">×{{.Count}}</span>{{end}}</td><td class="r">{{num .Gas}}</td></tr>
-      {{end}}</table>
-    </div>{{end}}
-    {{with .Limits}}<div>
-      <h3>Gas limits</h3>
-      <table class="list tight">
-      {{range .}}<tr><td>{{.Name}}</td><td class="r">{{if .Used}}{{num .Used}} <span class="soft">of</span> {{end}}{{num .Limit}}</td><td class="r soft pc">{{if .Used}}{{pct .Share}}%{{end}}</td></tr>
-      {{end}}</table>
-    </div>{{end}}
+{{define "main"}}{{$p := .Data}}{{with $p}}
+<div id="operation">
+<section class="sheet verdict" aria-label="Outcome">
+  <header class="sec id">{{badge .Outcome}}<span class="hash">{{or .Hash .Place}}</span>{{with .Hash}}{{copy . "operation hash"}}{{end}}
+    <div class="acts">{{if and $.Bundler .Simulated}}<a class="btn" href="/simulate?h={{.Hash}}">Simulate</a>{{end}}
+      <div class="steps" id="steps" data-live="ops">{{if gt .Total 1}}<span class="note">{{num .Position}} of {{num .Total}} from this account</span>
+        {{- if .Older}}<a class="btn square" href="{{path .Older}}" aria-label="Previous operation of this account" data-tip="Previous operation of this account">{{icon "prev"}}</a>{{else}}<span class="btn square">{{icon "prev"}}</span>{{end}}
+        {{- if .Newer}}<a class="btn square" href="{{path .Newer}}" aria-label="Next operation of this account" data-tip="Next operation of this account">{{icon "next"}}</a>{{else}}<span class="btn square">{{icon "next"}}</span>{{end}}{{end}}</div>
+      <button class="btn" type="button" data-copy="{{$.Base}}{{path .Op}}">{{icon "link"}}Copy link</button><a class="btn" href="#json">JSON</a>
+    </div>
+  </header>
+  <dl class="facts">
+    <div><dt>Account</dt><dd>{{address .Sender "account" "full" "copy"}}{{if and .Factory .Included}}<span class="dim">Created in this operation</span>{{end}}<span class="note">{{age .Time " ago"}}</span></dd></div>
+    <div{{if gt .Calls 1}} class="several"{{end}}><dt>Call</dt><dd>
+      {{- if .Folded}}<details><summary>{{plural .Calls "call"}} <span class="lk">Show</span></summary>{{template "calls" .}}</details>
+      {{- else}}{{template "calls" .}}{{end}}</dd></div>
+    {{if or .Why .Meaning}}<div class="why" id="reason" data-live="ops"><dt>{{if .Why}}Reason{{else}}Result{{end}}</dt><dd>
+      {{- with .Why}}<div class="says"><b{{if .Raw}} class="raw"{{end}}>{{or .Raw .Label}}</b>{{if $p.Alike}}<a class="lk" href="/operations?reason={{.Raw}}">All {{num $p.Alike}} with this reason</a>{{end}}</div>{{end}}
+      {{- with .Meaning}}<p>{{range .}}{{.}} {{end}}</p>{{end}}
+      {{- with .Followed}}<p class="then">{{range .}}{{.}} {{end}}</p>{{end}}</dd></div>{{end}}
+  </dl>
+  <div class="six">
+    <div id="states" data-live="{{.Block}}">{{states .Op $.Status.Finalized}}</div>
+    <div class="figs">
+      <div><h2 data-tip="Gas of the account's validateUserOp call, the calls inside it included">Validation gas{{if and .Charged .ValidationGas}} <em>{{.ValidationShare}} of gas</em>{{end}}</h2><p class="fig{{if not .ValidationGas}} word{{end}}">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}–{{end}}</p></div>
+      <div><h2>Fee payer</h2><p class="fig word">{{if eq .Payer "paymaster"}}<a class="lk" href="/address/{{.Paymaster}}" data-tip="{{.Paymaster}}">Paymaster</a>{{else if eq .Payer "account"}}Account{{else if eq .Payer "none"}}Not charged{{else}}Unknown{{end}}</p></div>
+      <div><h2>Fee</h2><p class="fig word">{{if .Charged}}{{qms .GasCost}}<small>QMS</small>{{else}}–{{end}}</p></div>
+    </div>
   </div>
 </section>
 
-<details class="raw">
-  <summary>Raw user operation</summary>
-  <pre class="mono">{{.Fields}}</pre>
-</details>
-{{end}}
+<div id="attempts" data-live="ops">{{if .Attempts}}<section class="sheet">
+  <header class="sec"><h2>Attempts</h2></header>
+  <div class="tw"><table class="attempts">
+    <thead><tr><th>Attempt</th><th>Block</th><th>Status</th><th>Reason</th><th>Bundle transaction</th><th class="e">Time</th></tr></thead>
+    <tbody>{{range $i, $a := .Attempts}}{{$here := eq (path .) (path $p.Op)}}
+      <tr data-id="{{.TxHash}}-{{.Index}}"{{if $here}} class="current" aria-current="true"{{else}} data-go{{end}}>
+        <td>{{if $here}}{{$p.Attempt $i}}{{else}}<a class="lk" href="{{path .}}">{{$p.Attempt $i}}</a>{{end}}</td><td>{{blockLink .Block}}</td><td>{{stat .Outcome}}</td>
+        <td>{{with .Reason}}<span data-tip="{{.}}">{{.}}</span>{{else}}{{dash}}{{end}}</td><td>{{transaction .TxHash}}</td><td class="e">{{utc .Time}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+</section>{{end}}</div>
 
-{{with .Data.Attempts}}
-<section>
-  <h2>Other bundles with this user operation</h2>
-  {{template "ops" .}}
+<section class="sheet parts t3 over">
+  <header class="sec"><h2>Overview</h2></header>
+  {{if .Drawn}}<div class="drawn">
+    <p><span class="name">Signature</span>{{template "size" .}}{{with .Checked}}<span class="who">{{.}}</span>{{end}}</p>
+    <canvas class="sign" data-sig="{{.SignatureData}}" role="img" aria-label="Signature, {{num .SignatureBytes}} bytes"></canvas>
+  </div>
+  <dl class="facts">{{template "nonce" .}}{{template "bundler" .}}</dl>
+  <dl class="facts">{{template "transaction row" .}}{{template "when" .}}</dl>
+  {{else}}<dl class="facts">
+    <div><dt>Signature</dt><dd>{{template "size" .}}</dd></div>
+    <div><dt>Verifier</dt><dd>{{or .Checked dash}}</dd></div>
+    {{template "nonce" .}}
+  </dl>
+  <dl class="facts">{{template "bundler" .}}{{template "transaction row" .}}</dl>
+  <dl class="facts">{{template "when" .}}</dl>{{end}}
 </section>
-{{end}}
-{{end}}
+
+{{with .GasRows}}<section class="sheet">
+  <header class="sec"><h2>Gas</h2>{{if gt (len $p.ValidationCalls) 1}}<p class="nest">Calls include the calls made inside them</p>{{end}}</header>
+  <div class="tw"><table class="gas">
+    <thead><tr><th class="phase">Phase</th>{{if $p.Charged}}<th class="share">Of gas used</th>{{end}}<th class="used e">Used</th>{{if $p.Limited}}<th class="limit e">Limit</th><th class="of e">Of limit</th>{{end}}{{if not $p.Charged}}<td></td>{{end}}</tr></thead>
+    <tbody>{{range .}}
+      <tr{{with .Class}} class="{{.}}"{{end}}>
+        <td>{{if .Call}}<span class="in"><span>{{.Who}}</span><span class="dim">{{.What}}{{if gt .Call.Count 1}} <span class="n">{{plural .Call.Count "call"}}</span>{{end}}</span></span>{{else}}{{.Name}}{{if .Median}}<span class="usual">Median {{num .Median}} of <a class="lk" href="/operations?size={{$p.SignatureBytes}}&amp;outcome=included">{{num $p.SizeOps}} included operations</a>, <a class="lk" href="/validation#{{$p.SignatureBytes}}">{{num $p.SignatureBytes}} bytes</a></span>{{end}}{{end}}</td>
+        {{- if $p.Charged}}<td class="share">{{if .Call}}{{.Bar}}{{else if ne .Class "sum"}}<span class="track">{{.Bar}}</span>{{end}}</td>{{end -}}
+        <td class="e">{{if .Call}}<span data-tip="Includes the calls made inside it">{{num .Used}}</span>{{else}}{{num .Used}}{{end}}</td>
+        {{- if $p.Limited}}<td class="limit e">{{if .Limit}}{{num .Limit}}{{end}}</td><td class="of e">{{if .Limit}}<span class="mid">{{.OfLimit}}</span>{{.Dial}}{{end}}</td>{{end}}{{if not $p.Charged}}<td></td>{{end}}</tr>{{end}}
+    </tbody>
+  </table></div>
+</section>{{end}}
+
+<div id="neighbours" data-live="ops" data-hold>{{if gt .Total 1}}<section class="sheet">
+  <header class="sec"><h2>Operations of this account</h2><a class="lk" href="/address/{{.Sender}}">All {{num .Total}}</a></header>
+  {{.NeighbourTable}}
+</section>{{end}}</div>
+
+<section class="sheet data" id="data">
+  <h2>Operation data</h2>
+  {{with .Bytes "callData"}}<details name="data"><summary>Call data <span>{{num .}} bytes</span></summary><div id="calls">
+    <dl class="facts">{{with $p.AccountFunction}}<div><dt>Account function</dt><dd class="mono">{{.}}</dd></div>{{end}}
+    {{- range $i, $c := $p.Listed}}{{if $p.Calls}}<div class="nth"><dt>Call {{$p.Nth $i}}</dt><dd></dd></div>{{end}}
+      {{- if .To}}<div><dt>Target</dt><dd>{{address .To "contract" "full" "copy"}}</dd></div><div><dt>Value</dt><dd>{{.Amount}}</dd></div>{{with .Function}}<div><dt>Function</dt><dd class="mono">{{.}}</dd></div>{{end}}{{end}}
+      {{- range $a := .Args}}<div><dt class="mono">{{.Type}}</dt><dd>{{if eq (len .Values) 1}}{{$c.Argument .Type (index .Values 0)}}{{else}}<div class="lines">{{range .Values}}<p>{{$c.Argument $a.Type .}}</p>{{end}}{{if .More}}<p>{{num .More}} more</p>{{end}}</div>{{end}}</dd></div>{{end}}{{end}}</dl>
+    {{- if and (gt $p.Calls (len $p.Listed)) (gt (len $p.Listed) 1)}}<p class="open">{{len $p.Listed}} of {{num $p.Calls}} calls</p>{{end}}
+    {{- template "raw" ($p.Raw "callData" "call data")}}
+  </div></details>{{end}}
+  <details name="data"><summary>Gas and fee fields</summary><div><dl class="facts">{{range .Limits}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl></div></details>
+  {{with .Bytes "signature"}}<details name="data"><summary>Signature <span>{{num .}} bytes</span></summary><div>{{template "raw" ($p.Raw "signature" "signature")}}</div></details>{{end}}
+  <details name="data"><summary>JSON</summary><div id="json">
+    {{- if not .Large}}<div class="box json">{{copy .JSON "JSON"}}<pre>{{.Pretty}}</pre></div>{{end}}<p class="open"><a class="lk" href="{{.API}}">Open in API</a></p></div></details>
+  {{if .Hash}}<details name="data"><summary>API</summary><div class="curl">{{range .Curls $.Base}}{{box . "command"}}{{end}}</div></details>{{end}}
+</section>
+</div>
+{{end}}{{end}}
+
+{{define "calls"}}<div class="lines">{{range .Requests}}<p>{{template "request" .}}</p>{{end}}
+{{- if and (gt .Calls (len .Requests)) (gt (len .Requests) 1)}}<p><a class="lk" href="#calls">{{num .CallsLeft}} more</a></p>{{end}}</div>{{end}}
+
+{{/* Facts of the overview: one line each. */}}
+
+{{define "size"}}<a class="lk" href="/operations?size={{.SignatureBytes}}">{{num .SignatureBytes}} bytes</a>{{end}}
+
+{{define "nonce"}}
+    <div><dt>Nonce</dt><dd>{{num .Sequence}}{{with .NonceKey}}<span class="dim">key</span><span class="mono" data-tip="{{.}}">{{short .}}</span>{{end}}</dd></div>
+    <div><dt>EntryPoint</dt><dd>{{address .EntryPoint "entrypoint" "copy"}}{{if ne (label .EntryPoint "entrypoint") "EntryPoint v0.7"}}<span class="dim">v{{.Version}}</span>{{end}}</dd></div>{{end}}
+
+{{define "bundler"}}
+    <div><dt>Bundler</dt><dd>{{address .Bundler "bundler" "copy"}}</dd></div>
+    <div><dt>Paymaster</dt><dd>{{if .Paymaster}}{{address .Paymaster "paymaster" "copy"}}{{else}}<span class="dim">None</span>{{end}}</dd></div>
+    {{if .Factory}}<div><dt>Factory</dt><dd>{{address .Factory "factory" "copy"}}</dd></div>
+    {{- else}}<div><dt>Precompiles</dt><dd><span>{{range $i, $c := .Precompiles}}{{if $i}}, {{end}}<span data-tip="{{.Name}}
+{{plural .Count "call"}} per operation"><span class="mono">{{.Name}}</span>{{if gt .Count 9}}<span class="dim">, {{plural .Count "call"}}</span>{{end}}</span>
+    {{- else}}{{if .ValidationCalls}}<span class="dim">None</span>{{else}}{{dash}}{{end}}{{end}}</span></dd></div>{{end}}{{end}}
+
+{{define "transaction row"}}<div><dt>Bundle transaction</dt><dd>{{transaction .TxHash "copy"}}</dd></div>{{end}}
+
+{{define "when"}}
+    <div><dt>Block</dt><dd>{{blockLink .Block}}</dd></div>
+    <div><dt>Time</dt><dd><span class="wide">{{utc .Time}}</span><span class="tight" data-tip="{{utc .Time}}">{{.Minute}}</span></dd></div>
+    {{- if .Charged}}<div><dt>Gas used</dt><dd>{{num .GasUsed}}</dd></div><div><dt>Gas price</dt><dd>{{gwei .Price}}</dd></div>
+    {{- else}}<div><dt>Bundle transaction gas</dt><dd>{{num .BundleGas}}</dd></div><div><dt>Bundle transaction fee</dt><dd>{{coin .BundleFee}}</dd></div>{{end}}{{end}}
+
+{{define "raw"}}{{if .Value}}{{box .Value .What}}{{else}}<p class="open"><a class="lk" href="{{.API}}">Open in API</a></p>{{end}}{{end}}

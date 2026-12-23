@@ -7,57 +7,98 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/bundle"
+	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
 // entryPoint is bundle.EntryPoint as EIP-55 writes it.
 const entryPoint = "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
 
+// limitExceeded is EIP-1474's code for a client that has to wait. Clients take
+// aa.Throttled for the paymaster's fault.
+const limitExceeded = -32005
+
 // Limits on the calls that go to the bundler, which itself has none.
 const (
-	maxRunning = 2 // calls at a time
+	maxRunning = 2 // calls of a kind at a time
 	maxWaiting = 8 // calls until one of those is done
 
-	// What a call takes from its client's budget: the most simulations it can
-	// make the node run. A send of an operation already in the pool runs none.
+	// What a call takes from its client's budget: about the simulations it can
+	// make the node run.
 	estimateCost = 5
-	sendCost     = 1
+	sendCost     = 2
+	sponsorCost  = 1
 
-	clientBudget = 30     // a minute
+	clientBudget = 120    // a minute
 	maxClients   = 10_000 // with a budget in one minute
 
 	maxCalls = 5                // in one batch
 	maxCall  = 64 << 10         // bytes, as much as the bundler reads
 	maxReply = 64 << 10         // bytes
 	callTime = 20 * time.Second // the bundler gives up after 15
+
+	// Of the sponsor for one client in a day.
+	clientApprovals   = 100
+	clientNewAccounts = 20
 )
 
 // bundler forwards calls to the listener of the bundle process.
 type bundler struct {
 	url    string
 	client *http.Client
-	places chan struct{} // one for each call running or waiting
-	slots  chan struct{} // one for each call running
+
+	// Apart, so that clients who only estimate cannot hold up a send.
+	sends, estimates queue
 
 	mu     sync.Mutex
 	minute time.Time             // when the present minute began
 	spent  map[netip.Prefix]int  // in it, by client
 	active map[netip.Prefix]bool // clients with a call running or waiting
+
+	day      time.Time                   // when the present day of approvals began
+	approved map[netip.Prefix]*approvals // by household
+}
+
+// approvals is what the sponsor approved for one client.
+type approvals struct {
+	count       int
+	newAccounts map[string]bool
+}
+
+// household is the client a day's approvals are counted for: an IPv6 /48, since
+// tunnels give 65,536 networks of 64 bits to one person for nothing.
+func household(client netip.Prefix) netip.Prefix {
+	if client.Addr().Is6() {
+		client, _ = client.Addr().Prefix(48)
+	}
+	return client
+}
+
+type queue struct {
+	places chan struct{} // one for each call running or waiting
+	slots  chan struct{} // one for each call running
+}
+
+func newQueue() queue {
+	return queue{make(chan struct{}, maxRunning+maxWaiting), make(chan struct{}, maxRunning)}
 }
 
 func newBundler(url string) *bundler {
 	return &bundler{
-		url:    url,
-		client: &http.Client{},
-		places: make(chan struct{}, maxRunning+maxWaiting),
-		slots:  make(chan struct{}, maxRunning),
-		active: map[netip.Prefix]bool{},
+		url:       url,
+		client:    &http.Client{},
+		sends:     newQueue(),
+		estimates: newQueue(),
+		active:    map[netip.Prefix]bool{},
 	}
 }
 
@@ -100,30 +141,18 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 		return nil, rpcError{Code: aa.InvalidFields, Message: fmt.Sprintf("the call is larger than %d bytes", maxCall)}
 	}
 
-	busy := rpcError{Code: aa.Throttled, Message: "the bundler is busy, try again shortly"}
-	if ctx.Err() != nil { // the select on a free slot below might not notice
-		return nil, busy
+	line, cost := b.estimates, estimateCost
+	switch q.Method {
+	case "eth_sendUserOperation":
+		line, cost = b.sends, sendCost
+	case "pm_getPaymasterStubData", "pm_getPaymasterData":
+		cost = sponsorCost
 	}
-	select {
-	case b.places <- struct{}{}:
-		defer func() { <-b.places }()
-	default:
-		return nil, busy
+	done, err := b.turn(ctx, c.addr, line, cost)
+	if err != nil {
+		return nil, err
 	}
-	cost := sendCost
-	if q.Method == "eth_estimateUserOperationGas" {
-		cost = estimateCost
-	}
-	if !b.enter(c.addr, cost) {
-		return nil, rpcError{Code: aa.Throttled, Message: "too many requests, try again in a minute"}
-	}
-	defer b.leave(c.addr)
-	select {
-	case b.slots <- struct{}{}:
-		defer func() { <-b.slots }()
-	case <-ctx.Done():
-		return nil, busy
-	}
+	defer done()
 
 	// A client that hangs up does not free the slot: the node may still be at
 	// work on its call.
@@ -135,8 +164,9 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	}
 	req.Header.Set("Content-Type", "application/json")
 	res, err := b.client.Do(req)
-	if err != nil {
-		return nil, err
+	if err != nil { // as while it is started again
+		slog.Error("rpc", "method", q.Method, "err", err)
+		return nil, rpcError{Code: -32603, Message: "the bundler does not answer now, try again shortly"}
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxReply))
@@ -157,6 +187,245 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 		return nil, errors.New("the bundler answered neither a result nor an error")
 	}
 	return reply.Result, nil
+}
+
+// turn waits for a slot in a line and takes cost from the client's budget. The
+// caller has to give the slot back with done.
+func (b *bundler) turn(ctx context.Context, client netip.Prefix, line queue, cost int) (done func(), err error) {
+	busy := rpcError{Code: limitExceeded, Message: "the bundler is busy, try again shortly"}
+	if ctx.Err() != nil { // the select on a free slot below might not notice
+		return nil, busy
+	}
+	select {
+	case line.places <- struct{}{}:
+	default:
+		return nil, busy
+	}
+	if !b.enter(client, cost) {
+		<-line.places
+		return nil, rpcError{Code: limitExceeded, Message: "too many requests, try again in a minute"}
+	}
+	leave := func() {
+		b.leave(client)
+		<-line.places
+	}
+	select {
+	case line.slots <- struct{}{}:
+		return func() { <-line.slots; leave() }, nil
+	case <-ctx.Done():
+		leave()
+		return nil, busy
+	}
+}
+
+// approve forwards a call for the sponsor's approval unless its client has had
+// enough of them today.
+func (b *bundler) approve(ctx context.Context, c *caller, q rpcRequest) (json.RawMessage, error) {
+	var params []json.RawMessage
+	var op map[string]json.RawMessage // as the bundler reads it, with the case of the names
+	var account string
+	if json.Unmarshal(q.Params, &params) == nil && len(params) > 0 && json.Unmarshal(params[0], &op) == nil {
+		if f := string(op["factory"]); f != "" && f != "null" {
+			account = strings.ToLower(string(op["sender"]))
+		}
+	}
+	if err := b.mayApprove(c.addr, account); err != nil {
+		return nil, err
+	}
+	res, err := b.forward(ctx, c, q)
+	if err != nil {
+		return nil, err
+	}
+
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	client := household(c.addr)
+	a := b.approved[client]
+	if a == nil {
+		if len(b.approved) >= maxClients { // better than to refuse everybody new
+			clear(b.approved)
+		}
+		a = &approvals{newAccounts: map[string]bool{}}
+		b.approved[client] = a
+	}
+	a.count++
+	if account != "" {
+		a.newAccounts[account] = true
+	}
+	return res, nil
+}
+
+// mayApprove returns why a client gets no approval now, if so. account is the
+// one its operation creates, or empty.
+func (b *bundler) mayApprove(client netip.Prefix, account string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now := time.Now(); now.Sub(b.day) >= 24*time.Hour {
+		b.day, b.approved = now, map[netip.Prefix]*approvals{}
+	}
+	a := b.approved[household(client)]
+	switch {
+	case a == nil:
+	case a.count >= clientApprovals:
+		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one address", clientApprovals)}
+	case account != "" && !a.newAccounts[account] && len(a.newAccounts) >= clientNewAccounts:
+		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one address", clientNewAccounts)}
+	}
+	return nil
+}
+
+// get reads what the bundler says about itself under a path.
+func (b *bundler) get(ctx context.Context, path string, v any) error {
+	return b.ask(ctx, http.MethodGet, path, nil, v)
+}
+
+func (b *bundler) ask(ctx context.Context, method, path string, body []byte, v any) error {
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(b.url, "/")+path, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	res, err := b.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s: %s", path, res.Status)
+	}
+	return json.NewDecoder(io.LimitReader(res.Body, maxReply)).Decode(v)
+}
+
+// bundlerStatus returns the bundler's address, the fees it takes now and what
+// it sponsors. There must be a bundler.
+func (s *server) bundlerStatus(ctx context.Context) (*bundle.Status, error) {
+	return cached(ctx, &s.cache, "bundler status", func(ctx context.Context) (*bundle.Status, error) {
+		status := &bundle.Status{}
+		return status, s.bundler.get(ctx, "/status", status)
+	})
+}
+
+// sponsorDecision says whether the operations of an account would be sponsored
+// now. The factory is for one that does not exist yet, or empty.
+func (s *server) sponsorDecision(ctx context.Context, sender, factory string) (*bundle.SponsorDecision, error) {
+	d := &bundle.SponsorDecision{}
+	return d, s.bundler.get(ctx, "/sponsorship/"+sender+"?factory="+factory, d)
+}
+
+// apiBundler serves the bundler's limits, its fees and its sponsorship, and
+// with ?sender= whether that account is sponsored.
+func (s *server) apiBundler(w http.ResponseWriter, r *http.Request) {
+	if s.bundler == nil {
+		s.apiError(w, http.StatusNotFound, "bundler not available")
+		return
+	}
+	status, err := s.bundlerStatus(r.Context())
+	if err != nil {
+		s.apiFail(w, err)
+		return
+	}
+	out := map[string]any{
+		"entryPoint": entryPoint,
+		"address":    status.Address,
+		"fees":       status.Fees,
+		"limits": map[string]int{
+			"operationBytes":        bundle.MaxOpSize,
+			"verificationGas":       bundle.MaxValidationGas,
+			"transactionGas":        bundle.MaxTransactionGas,
+			"operationsPerBundle":   bundle.MaxBundle,
+			"waitingPerSender":      bundle.MaxPerSender,
+			"waitingPerStaked":      bundle.MaxPerStaked,
+			"waitingPerFactory":     bundle.MaxPerEntity,
+			"waitingPerPaymaster":   bundle.MaxPerEntity,
+			"waitingSeconds":        int(bundle.PoolLife.Seconds()),
+			"clientBudgetPerMinute": clientBudget,
+			"estimateCost":          estimateCost,
+			"sendCost":              sendCost,
+		},
+	}
+	if status.Paused != "" {
+		out["paused"] = status.Paused
+	}
+	if sp := status.Sponsorship; sp != nil {
+		out["sponsorship"] = map[string]any{
+			"paymaster":      sp.Paymaster,
+			"factories":      sp.Factories,
+			"fees":           sp.Fees,
+			"dailyBudget":    sp.Budget,
+			"remainingToday": sp.Left,
+			"limits": map[string]int{
+				"transactionGas":            bundle.MaxSponsorGas,
+				"operationsPerAccountDaily": bundle.SponsorOps,
+				"operationsPerClientDaily":  clientApprovals,
+				"newAccountsPerClientDaily": clientNewAccounts,
+				"approvalSeconds":           int(bundle.SponsorLife.Seconds()),
+			},
+		}
+	}
+	if q := r.URL.Query(); q.Has("sender") {
+		sender, factory := strings.ToLower(q.Get("sender")), strings.ToLower(q.Get("factory"))
+		if !isAddress.MatchString(sender) || factory != "" && !isAddress.MatchString(factory) {
+			s.apiError(w, http.StatusBadRequest, "sender and factory must be addresses")
+			return
+		}
+		client := clientOf(r)
+		if !s.bundler.enter(client, sponsorCost) {
+			s.apiError(w, http.StatusTooManyRequests, "too many requests, try again in a minute")
+			return
+		}
+		defer s.bundler.leave(client)
+		if out["account"], err = s.sponsorDecision(r.Context(), sender, factory); err != nil {
+			s.apiFail(w, err)
+			return
+		}
+	}
+	s.json(w, http.StatusOK, out)
+}
+
+// pending returns where an operation stands that the bundler accepted, until
+// the index can show it, or nil. The fields stay out: somebody else could get
+// it included with them first, and the bundler would pay for a reverted bundle.
+func (s *server) pending(ctx context.Context, hash string) (*store.PoolOp, error) {
+	o, err := s.rpcDB.PoolOp(ctx, hash)
+	if err != nil || o == nil {
+		return nil, err
+	}
+	ops, err := s.rpcDB.OpsByHash(ctx, hash)
+	if err != nil {
+		return nil, err
+	}
+	live := o.State == store.Pending || o.State == store.Sent
+	if slices.ContainsFunc(ops, func(i store.Op) bool {
+		// Any other EntryPoint could emit the hash of an operation it never ran.
+		return i.EntryPoint == bundle.EntryPoint && !(live && i.Outcome == aa.Reverted)
+	}) {
+		return nil, nil
+	}
+	return &store.PoolOp{
+		Hash: o.Hash, Sender: o.Sender, State: o.State, Reason: o.Reason, Received: o.Received, Updated: o.Updated,
+	}, nil
+}
+
+// apiPending answers for such an operation in the REST API and reports whether
+// it did.
+func (s *server) apiPending(w http.ResponseWriter, r *http.Request) bool {
+	hash := strings.ToLower(r.PathValue("hash"))
+	if !isHash.MatchString(hash) {
+		return false
+	}
+	o, err := s.pending(r.Context(), hash)
+	if err != nil {
+		s.apiFail(w, err)
+		return true
+	}
+	if o == nil {
+		return false
+	}
+	pool := map[string]any{"state": o.State, "sender": o.Sender, "received": o.Received.UTC(), "updated": o.Updated.UTC()}
+	if o.Reason != "" {
+		pool["reason"] = o.Reason
+	}
+	s.json(w, http.StatusOK, map[string]any{"operations": []operation{}, "pool": pool})
+	return true
 }
 
 // enter takes cost from what a client may spend this minute. It reports false

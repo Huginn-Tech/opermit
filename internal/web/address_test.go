@@ -1,0 +1,97 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/store"
+)
+
+func TestReadAddress(t *testing.T) {
+	const entry = "0x0000000071727de22e5e9d8baf0edac6f37da032"
+	for _, c := range []struct {
+		given, want string
+		fits        bool
+	}{
+		{entry, entry, true},
+		{entry[2:], entry, true},
+		{"0X" + strings.ToUpper(entry[2:]), entry, true},
+		{"0x0000000071727De22E5E9d8BAf0edAc6f37da032", entry, true},
+		{"0x0000000071727De22E5E9d8BAf0edAc6f37dA032", entry, false},
+		{entry[:41], "", false},
+		{entry + "0", "", false},
+		{"0x" + strings.Repeat("g", 40), "", false},
+		{"", "", false},
+	} {
+		if got, fits := readAddress(c.given); got != c.want || fits != c.fits {
+			t.Errorf("%q: %q, %v", c.given, got, fits)
+		}
+	}
+}
+
+func TestAccountState(t *testing.T) {
+	var asked atomic.Int32
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		if r.URL.Path == "/account/0xslow" {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(3 * time.Second):
+			}
+			return
+		}
+		w.Write([]byte(`{"block": 7, "balance": 12, "code": 23}`))
+	}))
+	defer node.Close()
+	s, ctx := &server{bundler: newBundler(node.URL)}, context.Background()
+	for range 2 {
+		if a := s.accountState(ctx, "0x1"); a == nil || a.Block != 7 || a.Balance.Int64() != 12 || a.Code != 23 {
+			t.Fatalf("state: %+v", a)
+		}
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("asked %d times for two visitors", n)
+	}
+	start := time.Now()
+	if a := s.accountState(ctx, "0xslow"); a != nil || time.Since(start) > 2*stateWait {
+		t.Errorf("a slow answer: %+v after %v", a, time.Since(start))
+	}
+	if a := (&server{}).accountState(ctx, "0x1"); a != nil {
+		t.Errorf("without a bundler: %+v", a)
+	}
+}
+
+func TestAddressFact(t *testing.T) {
+	p := &addressPage{List: "/operations?sender=0x1"}
+	if f := p.most("Bundler", "Bundlers", []addressValue{{Value: "x", Name: "x", Ops: 5}}, 1, 5); f.Label != "Bundler" || f.Ops != 0 || f.More != 0 {
+		t.Errorf("one value of all operations: %+v", f)
+	}
+	f := p.most("Bundler", "Bundlers", []addressValue{{Value: "x", Name: "x", Ops: 5}, {Value: "y", Name: "y", Ops: 1}}, 4, 9)
+	if f.Label != "Bundlers" || f.Ops != 5 || f.More != 3 || f.MoreTip != "y, 1 operation\nand 2 more" {
+		t.Errorf("four values: %+v", f)
+	}
+}
+
+// An address without code is not called a contract.
+func TestAddressWord(t *testing.T) {
+	sent := store.AddressFigures{Common: map[string]store.Common{"function": {Top: []store.Shared{{Value: "send"}}}}}
+	called := store.AddressFigures{Common: map[string]store.Common{"function": {Top: []store.Shared{{Value: "0xa9059cbb"}}}}}
+	for _, c := range []struct {
+		page addressPage
+		want string
+	}{
+		{addressPage{}, "Address"},
+		{addressPage{Role: "contract", Figures: sent}, "Address"},
+		{addressPage{Role: "contract", Figures: called}, "Contract"},
+		{addressPage{Role: "account"}, "Account"},
+	} {
+		if got := c.page.Word(); got != c.want {
+			t.Errorf("%s: %s, want %s", c.page.Role, got, c.want)
+		}
+	}
+}

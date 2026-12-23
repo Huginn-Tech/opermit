@@ -1,6 +1,6 @@
-{{define "main"}}
-<header class="title">
-  <h1>Not found</h1>
-  <p class="meta">{{.Data}}</p>
-</header>
-{{end}}
+{{/* Something that does not exist (404), or a value that no list has (400). */}}
+{{define "main"}}{{with .Data}}<section class="sheet">
+{{with .Value}}<header class="sec id"><span class="hash cut">{{.}}</span></header>{{end}}
+{{empty .Title .Text}}
+<div class="more"><a class="btn" href="{{.Href}}">{{.Back}}</a></div>
+</section>{{end}}{{end}}

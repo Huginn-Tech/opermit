@@ -1,21 +1,37 @@
-{{define "main"}}{{$s := .Status}}{{with .Data.Bundle}}
-<header class="title">
-  <p class="kicker">Bundle transaction <span class="mono"><span class="full">{{.TxHash}}</span><span class="cut">{{mid .TxHash}}</span></span>{{template "copy" .TxHash}}</p>
-  <h1>{{if .BundleOK}}<span class="st ok">Success</span>{{else}}<span class="st bad">Bundle reverted</span>{{end}}{{if .BundleReason}}<span>{{.BundleReason}}</span>{{end}}</h1>
-  {{if not .BundleOK}}<p class="lede">Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.</p>{{end}}
-  <p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}} ago</span><span>{{if gt .Block $s.Finalized}}Not finalized yet{{else}}Finalized{{end}}</span></p>
-</header>
-
-<section class="parties">
-  <div><span>EntryPoint</span><p><a href="/entrypoint/{{.EntryPoint}}">{{template "hex" .EntryPoint}}</a>{{template "copy" .EntryPoint}}</p><small>Version {{.Version}}</small></div>
-  <div><span>Bundler</span><p>{{template "address" .Bundler}}</p></div>
-  <div><span>Beneficiary</span><p>{{template "address" .Beneficiary}}</p></div>
-  <div><span>Transaction fee</span><p>{{fee .BundleFee}}</p><small>{{num .BundleGas}} gas</small></div>
+{{define "main"}}{{with .Data}}
+<section class="sheet">
+  <header class="sec id">{{if .BundleOK}}{{badge "success"}}{{else}}{{badge "reverted"}}{{end}}{{if .Failed}}{{stat "failed" (plural .Failed "failed operation")}}{{end}}<span class="hash">{{.TxHash}}</span>{{copy .TxHash "transaction hash"}}
+    <div class="acts">
+      <button class="btn" type="button" data-copy="{{$.Base}}/tx/{{.TxHash}}">{{icon "link"}}Copy link</button><a class="btn" href="/api/v1/bundles/{{.TxHash}}">JSON</a>
+    </div>
+  </header>
+  <dl class="facts">
+    <div><dt>Time</dt><dd>{{utc .Time}}<span class="note">{{age .Time " ago"}}</span></dd></div>
+    {{with .Why}}<div class="why"><dt>Reason</dt><dd><b{{if .Raw}} class="raw"{{end}}>{{or .Raw .Label}}</b>{{with .Meaning}}<p>{{.}}</p>{{end}}<p class="then">Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.</p></dd></div>{{end}}
+  </dl>
+  <div class="figs">
+    <div><h2>User operations</h2><p class="fig">{{num .Total}}</p></div>
+    <div><h2 data-tip="{{if gt .Total 1}}Sum over the operations.&#10;{{end}}Gas of the accounts' validateUserOp calls">Validation gas</h2><p class="fig">{{if .Gas}}{{num .Gas}}{{else}}–{{end}}</p></div>
+    <div><h2 data-tip="Gas of the bundle transaction">Gas used</h2><p class="fig">{{num .BundleGas}}</p></div>
+    <div><h2 data-tip="Paid by the bundler">Bundle transaction fee</h2><p class="fig">{{coin .BundleFee}}</p></div>
+    <div><h2 data-tip="{{if gt .Charged 1}}Sum over the operations.&#10;{{end}}Charged to accounts and paymasters">Operation fees</h2><p class="fig">{{if .Charged}}{{coin .Fees}}{{else}}–{{end}}</p></div>
+  </div>
 </section>
-{{end}}
-
-<section>
-  <h2>User operations <em>{{len .Data.Ops}}</em></h2>
-  {{template "ops" .Data.Ops}}
+<section class="sheet parts">
+  <header class="sec"><h2>Overview</h2></header>
+  <dl class="facts">
+    <div><dt>Bundler</dt><dd>{{address .Bundler "bundler" "copy"}}</dd></div>
+    <div><dt>EntryPoint</dt><dd>{{address .EntryPoint "entrypoint" "copy"}}{{if ne (label .EntryPoint "entrypoint") "EntryPoint v0.7"}}<span class="dim">v{{.Version}}</span>{{end}}</dd></div>
+    <div><dt>Beneficiary</dt><dd>{{if eq .Beneficiary .Bundler}}Same as bundler{{else}}{{address .Beneficiary "contract" "copy"}}{{end}}</dd></div>
+  </dl>
+  <dl class="facts">
+    <div><dt>Block</dt><dd>{{blockLink .Block}}</dd></div>
+    <div><dt>Finality</dt><dd id="finality" data-live="{{.Block}}">{{finality .Block $.Status.Finalized}}</dd></div>
+    <div><dt>Gas price</dt><dd>{{gwei .GasPrice}}</dd></div>
+  </dl>
 </section>
-{{end}}
+<section class="sheet">
+  <header class="sec"><h2>User operations</h2>{{if gt .Total (len .Ops)}}<a class="lk" href="/api/v1/bundles/{{.TxHash}}">All {{num .Total}} in the API</a>{{end}}</header>
+  {{.Table "op account call status sig vgas fee payer"}}
+</section>
+{{end}}{{end}}

@@ -1,0 +1,479 @@
+/* Tokens, type and the shell: bar, band, footer.
+
+   Colour has four jobs. Green: the brand and what opens. Orange: validation
+   gas, always in the tone of its amount (v1 under 100k, v2, v3 over 1M). Red:
+   failure. Greys: everything else.
+   Three grounds: the page, a card (sheet) with an edge, and a quieter tone
+   inside a card (sunk) for its head, its cells and code. */
+
+@font-face {
+  font-family: "Instrument Sans";
+  src: url(/static/fonts/instrument-sans-1.woff2) format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Chivo Mono";
+  src: url(/static/fonts/chivo-mono-1.woff2) format("woff2");
+  font-weight: 300 700;
+  font-display: swap;
+}
+
+/* Installed fonts stretched to the measures of ours, so that nothing moves
+   when ours arrive. The monospaced ones are 0.6 em wide as they are. */
+@font-face {
+  font-family: "Sans fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica");
+  font-weight: 400;
+  size-adjust: 100.4%;
+  ascent-override: 96.6%;
+  descent-override: 24.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Sans fallback";
+  src: local("Arial"), local("Liberation Sans"), local("Helvetica");
+  font-weight: 500;
+  size-adjust: 101.7%;
+  ascent-override: 95.4%;
+  descent-override: 24.6%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Sans fallback";
+  src: local("Arial Bold"), local("Liberation Sans Bold"), local("Helvetica Bold");
+  font-weight: 600 700;
+  size-adjust: 96.3%;
+  ascent-override: 100.7%;
+  descent-override: 26%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Mono fallback";
+  src: local("Courier New"), local("Liberation Mono"), local("Courier");
+  ascent-override: 94%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+}
+
+/* The script draws signatures in these. As colours they reach it resolved, not
+   as the text of light-dark(). */
+@property --b0 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b1 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b2 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b3 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b4 { syntax: "<color>"; inherits: true; initial-value: #000; }
+
+:root {
+  color-scheme: light dark;
+
+  --page: light-dark(#e2e6e4, #090c0b);
+  --sheet: light-dark(#fff, #161b19);
+  --sunk: light-dark(#f5f7f6, #1e2522);
+  --hover: light-dark(#edf1ef, #202824);
+  --current: light-dark(#e5efea, #25332c); /* the row of the page itself */
+  --edge: light-dark(#c1c9c5, #333e39);
+  --cell: light-dark(#dbe1de, #2d3732); /* edge of a sunk part */
+  --line: light-dark(#e6eae8, #262d2a);
+  --line2: light-dark(#c6cec9, #434d48);
+  --rule: light-dark(#8d9691, #6f7a75);
+
+  --ink: light-dark(#141a17, #edf1ef);
+  --ink2: light-dark(#48514c, #b8c1bc);
+  --ink3: light-dark(#5f6963, #929c97);
+  --link: light-dark(#08694d, #79d3b1);
+  --brand: light-dark(#0b3b2b, #d5ede0);
+  --bead: light-dark(#d4640a, #f19a45); /* the dot of the logo */
+
+  --fin: light-dark(#87938d, #69736e); /* not measured */
+  --v1: light-dark(#d5812d, #ad6c2e);
+  --v1-toned: light-dark(#c5731f, #ad6c2e); /* on the ground of a marked row */
+  --v2: light-dark(#b84f00, #e08a35);
+  --v3: light-dark(#7d2c00, #ffc27d);
+  --new: light-dark(#fbf0e5, #2a2017); /* a row that has just arrived */
+
+  --bad: light-dark(#c2293f, #f0706f);
+  --bad-bg: light-dark(#fbeaec, #331b1c);
+  --bad-fill: light-dark(#c2293f, #c93a50);
+  --ok: light-dark(#0e7552, #52c79b);
+  --ok-bg: light-dark(#ddf2e8, #17342a);
+
+  /* charts, marks of addresses, bytes of a signature */
+  --s1: light-dark(#0b3b2b, #8fb8a5);
+  --s2: light-dark(#6a9a88, #4f7565);
+  --g0: light-dark(#e6ece8, #232b27);
+  --g1: light-dark(#2f6b55, #9cc7b4);
+  --g2: light-dark(#8fb2a2, #4f7565);
+  --b0: light-dark(#a9b6b0, #3c4843);
+  --b1: light-dark(#cfddd6, #26352e);
+  --b2: light-dark(#8fb2a2, #41655a);
+  --b3: light-dark(#2f6b55, #6f9f8b);
+  --b4: light-dark(#0b3b2b, #a8d0bd);
+
+  --bar: light-dark(#0b3b2b, #0c2a1f);
+  --bar-ink: light-dark(#eaf5ef, #e3f1ea);
+  --bar-ink2: light-dark(#a9c9ba, #94b7a7);
+  --bar-line: light-dark(#28594a, #214a3a);
+  --bar-field: light-dark(#134a38, #113527);
+  --bar-bead: light-dark(#f2953a, #f19a45);
+  --bar-ok: #5fd0a2;
+  --bar-late: #e8b04a;
+  --find: light-dark(#fff, #0a1511);
+  --find-line: light-dark(#fff, #457a64);
+
+  --tip: light-dark(#141a17, #e9eeeb);
+  --tip-ink: light-dark(#f3f6f4, #141a17);
+  --lift: 0 10px 28px light-dark(rgb(10 25 18 / .16), rgb(0 0 0 / .6));
+
+  --r: 8px;
+  --r2: 6px;
+  --pad: 20px; /* side padding of a card */
+  --gap: 16px; /* between cards */
+  --side: 40px; /* margin of the page */
+  --two: calc((100% - 2 * var(--gap)) / 3 * 2 + var(--gap)); /* two thirds */
+  --sans: "Instrument Sans", "Sans fallback", system-ui, sans-serif;
+  --mono: "Chivo Mono", "Mono fallback", "Courier New", monospace; /* none with a slashed zero */
+}
+[data-theme="light"] { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+
+/* ---------- base ---------- */
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html {
+  background: var(--page);
+  overflow-y: scroll; /* a short page is as wide as a long one */
+  scroll-padding-top: 76px;
+  -webkit-text-size-adjust: 100%;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  margin: 0;
+  color: var(--ink);
+  font: 400 14px/1.45 var(--sans);
+  word-spacing: .06em;
+  -webkit-font-smoothing: antialiased;
+}
+h1, h2, h3, p, dl, dd, ul, ol, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; text-decoration: none; }
+button, input, select { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; cursor: pointer; }
+svg { flex: none; }
+.i { fill: none; stroke: currentColor; stroke-width: 1.5; }
+::selection { background: color-mix(in srgb, var(--link) 22%, transparent); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 2px; }
+
+.wrap { width: min(100% - 2 * var(--side), 1400px); margin-inline: auto; }
+main { flex: 1 0 auto; padding-bottom: 8px; }
+main:focus { outline: 0; }
+.vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skip {
+  position: absolute;
+  left: 16px;
+  top: -60px;
+  z-index: 60;
+  padding: 8px 14px;
+  border-radius: var(--r2);
+  background: var(--tip);
+  color: var(--tip-ink);
+}
+.skip:focus { top: 10px; }
+
+
+/* ---------- type: nothing above 24 px ---------- */
+
+h1 { font: 600 24px/30px var(--sans); letter-spacing: -.02em; }
+.mono, code, pre {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 350;
+  font-variant-ligatures: none;
+  word-spacing: 0;
+}
+pre { line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.note { font-size: 13px; color: var(--ink3); }
+.dim, .unit, .zeros { color: var(--ink3); }
+.mid { color: var(--ink2); }
+.bad { color: var(--bad); }
+.lk { color: var(--link); }
+.lk:hover, .foot a:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+/* measured values have one design of numerals; running text keeps its own.
+   A rule with the font shorthand undoes this and has to say it again. */
+td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-variant-numeric: tabular-nums; }
+
+
+/* ---------- top bar ---------- */
+
+.top { position: sticky; top: 0; z-index: 20; background: var(--bar); color: var(--bar-ink); }
+.top .wrap { display: flex; align-items: center; gap: 36px; height: 56px; }
+.top :focus-visible { outline-color: var(--bar-ink); }
+.brand svg { display: block; }
+.top .bead { fill: var(--bar-bead); }
+
+/* Every menu item has the frame of the current one, unseen, and a width of its
+   own, so that neither a page nor a font that arrives late moves the menu. */
+.nav { display: flex; gap: 2px; margin-left: -11px; }
+:is(.nav, .also) a {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  color: var(--bar-ink2);
+  font-weight: 500;
+}
+:is(.nav, .also) a:hover { color: var(--bar-ink); background: rgb(255 255 255 / .07); }
+:is(.nav, .also) a[aria-current] {
+  color: var(--bar-ink);
+  background: rgb(255 255 255 / .12);
+  border-color: rgb(255 255 255 / .2);
+}
+:is(.nav, .also) a:focus-visible { outline: 2px solid var(--bar-ink); outline-offset: -2px; }
+.nav :nth-child(1) { width: 95px; }
+.nav :nth-child(2) { width: 84px; }
+.nav :nth-child(3) { width: 88px; }
+.nav :nth-child(4) { width: 98px; }
+.nav :nth-child(5) { width: 80px; }
+.nav :nth-child(6) { width: 99px; }
+.nav :nth-child(7) { width: 96px; }
+.nav :nth-child(8) { width: 48px; }
+
+.top .end { display: flex; align-items: center; gap: 18px; margin-left: auto; }
+.net { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.net::before {
+  content: "";
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bar-ok);
+}
+.late .net::before { background: var(--bar-late); }
+.net b { font-weight: 500; }
+.net span { min-width: 56px; color: var(--bar-ink2); }
+.net:hover span {
+  color: var(--bar-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r2);
+  color: var(--bar-ink2);
+}
+.icon:hover { color: var(--bar-ink); background: var(--bar-field); }
+.theme { margin-right: -9px; }
+.burger { display: none; order: 1; } /* at the right end, but its menu follows it for the keyboard */
+/* the way to the search while the band is out of sight; its place is kept */
+.look { margin-right: -8px; visibility: hidden; }
+.away .look { visibility: visible; }
+
+
+/* ---------- the band: title at the left, search at the right ---------- */
+
+.band { padding: 6px 0 18px; background: var(--bar); color: var(--bar-ink); }
+.band .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--two);
+  gap: 0 var(--gap);
+}
+.title { display: flex; align-items: center; gap: 14px; height: 46px; min-width: 0; white-space: nowrap; }
+.title .count { padding-top: 5px; color: var(--bar-ink2); }
+/* the pages under one heading, in the frames of the menu */
+.also { display: flex; gap: 2px; padding-top: 4px; }
+.also a { height: 30px; }
+.also :nth-child(1) { width: 60px; }
+.also :nth-child(2) { width: 46px; }
+.also :nth-child(3) { width: 80px; }
+
+.find {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 12px 0 15px;
+  border: 1px solid var(--find-line);
+  border-radius: var(--r);
+  background: var(--find);
+  color: var(--ink3);
+}
+.find:hover { border-color: var(--bar-ink2); }
+.find:focus-within { border-color: var(--bar-ink); outline: 1px solid var(--bar-ink); }
+.find input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+.find input::placeholder { color: var(--ink3); opacity: 1; }
+kbd {
+  min-width: 20px;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  font: 500 12px/18px var(--sans);
+  text-align: center;
+}
+/* The same field while the page is scrolled, under the bar at its usual
+   place: the script writes --fx and --fw. */
+.seek .band::after {
+  content: "";
+  position: fixed;
+  inset: 56px 0 auto;
+  z-index: 18;
+  height: 70px;
+  background: var(--bar);
+}
+.seek .find { position: fixed; z-index: 19; top: 62px; left: var(--fx); width: var(--fw); }
+
+/* matches: under the field, and as the page of a search */
+.sug {
+  position: absolute;
+  inset: calc(100% + 6px) -1px auto;
+  z-index: 30;
+  padding: 5px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--lift);
+}
+.sug a {
+  display: flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: var(--r2);
+  white-space: nowrap;
+}
+.sug a:hover, .sug a[aria-selected="true"] { background: var(--sunk); }
+.sug .k { flex: none; width: 132px; }
+.sug .m { margin-left: auto; padding-left: 24px; }
+.sug .k, .sug .m { color: var(--ink3); }
+.sug p { padding: 8px 10px; color: var(--ink2); }
+
+
+/* ---------- tooltip ---------- */
+
+.tip {
+  position: fixed;
+  z-index: 50;
+  max-width: min(420px, 100vw - 24px);
+  padding: 7px 11px;
+  border-radius: var(--r2);
+  background: var(--tip);
+  color: var(--tip-ink);
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+
+/* ---------- footer: the links begin at the left edge of the search ---------- */
+
+.foot { margin-top: 56px; border-top: 1px solid var(--edge); background: var(--sheet); color: var(--ink2); }
+.foot .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--two);
+  gap: 22px var(--gap);
+  padding: 24px 0 28px;
+  font-size: 13px;
+  line-height: 24px;
+}
+.foot .brand { display: inline-block; margin-block: 3px 8px; color: var(--brand); line-height: 0; }
+.foot .bead { fill: var(--bead); }
+.foot p { line-height: 20px; color: var(--ink3); }
+.foot p a { color: var(--ink2); }
+.foot ul { display: flex; gap: 0 clamp(20px, 7vw, 72px); }
+.foot li { display: grid; justify-items: start; align-content: start; }
+.foot h2 { margin-bottom: 6px; font: 500 12px/20px var(--sans); color: var(--ink3); }
+
+
+/* ---------- narrower windows ---------- */
+
+@media (max-width: 1380px) {
+  :root { --side: 28px; }
+  .top .wrap { gap: 30px; }
+  .top .end { gap: 14px; }
+  .nav { gap: 0; }
+}
+@media (max-width: 1130px) {
+  :root { --side: 20px; }
+  .top .wrap { gap: 20px; }
+}
+@media (max-width: 1100px) {
+  .top .wrap { gap: 16px; }
+  .top .end { gap: 8px; }
+  .net { margin-right: 8px; }
+  .theme { margin-right: 0; }
+  /* without script the menu is one line that scrolls */
+  .nav { min-width: 0; overflow-x: auto; }
+  .js .burger { display: grid; margin: 0 -9px 0 -8px; }
+  .js .nav {
+    display: none;
+    position: absolute;
+    inset: 56px 0 auto;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    max-height: calc(100dvh - 56px);
+    padding: 8px calc(var(--side) - 11px) 12px;
+    border-top: 1px solid var(--bar-line);
+    background: var(--bar);
+  }
+  .js .menu .nav { display: flex; }
+  .js .nav a { justify-content: flex-start; width: 160px; height: 38px; padding: 0 10px; }
+  .band .wrap, .foot .wrap { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation: none !important; }
+}
+
+/* what does nothing without the script is not shown without it */
+html:not(.js) :is(.theme, .look, .burger, .find kbd, [data-copy], .pic, .drawn .sign) { display: none; }
+
+/* the marks keep their colours where the browser sets its own */
+@media (forced-colors: active) {
+  .od, .bar, .track, .cols, .sq, .blocks > *, .ring, .median, .range, .net::before { forced-color-adjust: none; }
+  :is(.nav, .also) a { border-color: Canvas; }
+  :is(.nav, .also) a[aria-current] { border-color: Highlight; }
+  .sec.tabs > :is(a, h2) { border-top-color: Canvas; }
+  .sec.tabs > a { border-bottom-width: 1px; }
+  .sec.tabs > h2 { border-bottom: 3px solid Highlight; }
+  html .seg > :is([aria-current], [aria-pressed="true"], :has(:checked)) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+}
+
+@media print {
+  :root, [data-theme] { color-scheme: light; }
+  .top, .find, .foot, .more, .acts, .btn, [data-copy] { display: none !important; }
+  .band { background: none; color: var(--ink); }
+  .od, .bar, .track, .sq { print-color-adjust: exact; }
+}

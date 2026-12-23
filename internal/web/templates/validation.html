@@ -1,0 +1,44 @@
+{{define "main"}}{{with .Data}}
+<section class="figs six" id="figures" data-live="ops" aria-label="Totals">
+  <div><h2 data-tip="Validation gas of all accounts, as a share of all gas used">Validation gas share</h2><p class="fig">{{.Share.Percent}}</p>
+    <p class="sub">{{.Share.Validation}} of {{.Share.Used}} gas</p></div>
+  <div><h2>Included operations</h2><p class="fig"><a href="/operations?outcome=included">{{num .Included}}</a></p>
+    <p class="sub"><a href="/operations?outcome=reverted">{{num .Reverted}} reverted</a></p></div>
+  <div><h2 data-tip="Accounts with included operations, and how many of them used more than one signature size">Accounts</h2><p class="fig">{{num .Accounts}}</p>
+    <p class="sub">{{num .Several}} with several sizes</p></div>
+  <div><h2>Median validation gas</h2><p class="fig">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</p>
+    <p class="sub">{{if .Low}}{{num .Low}} to {{num .High}}{{else}}&nbsp;{{end}}</p></div>
+  <div><h2>Signature sizes</h2><p class="fig">{{num .Sizes}}</p>
+    <p class="sub">{{if .Sizes}}{{num .Smallest}} to {{num .Largest}} bytes{{else}}&nbsp;{{end}}</p></div>
+  <div><h2>Verifier contracts</h2><p class="fig">{{num .Verifiers}}</p>
+    <p class="sub">{{plural .Verified "operation"}}</p></div>
+</section>
+
+<section class="sheet" id="sizes" data-live="ops">
+  <header class="sec"><h2>Validation gas by signature size</h2><p>Included operations{{with .Listed}}, the {{.}} sizes used most{{end}}, logarithmic scale</p>{{.Key}}</header>
+  <div class="tw"><table class="sizes">
+    <thead><tr><th>Signature</th>
+      <th><span data-tip="Contract called to check the signature, and the precompiles called">Verifier</span></th>
+      <th class="plot">{{.Scale.Head}}</th>
+      <th class="e">Lowest</th>
+      <th class="e"><span data-tip="Highest median first">Median</span></th>
+      <th class="e">Highest</th>
+      <th class="e"><span data-tip="Share of the validation gas of all included operations">Share</span></th>
+      <th class="e">Operations</th><th class="e">Accounts</th></tr></thead>
+    <tbody>{{range $i, $_ := .Rows}}
+      <tr class="{{if .Part}}part{{else if $i}}hd{{end}}"{{if not .Part}} id="{{.Bytes}}"{{end}} data-go data-id="{{.Bytes}} {{.Verifier}}">
+        <td>{{if .Part}}<a class="vh" href="{{.Href}}" tabindex="-1" aria-hidden="true"></a>{{else}}<a class="lk" href="{{.Href}}">{{num .Bytes}} bytes</a>{{end}}</td>
+        <td><span class="checked{{if .Verifier}} marked{{end}}">{{.Checked}}{{with .Also}}<small>{{.}}</small>{{end}}</span></td>
+        <td class="plot">{{$.Data.Scale.Lane .Low .Median .High}}</td>
+        <td class="e">{{template "end" index .Ends 0}}</td>
+        <td class="e strong">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</td>
+        <td class="e">{{template "end" index .Ends 1}}</td>
+        <td class="e">{{.Percent}}</td>
+        <td class="e"><a class="lk" href="{{.Href}}">{{num .Ops}}</a></td>
+        <td class="e">{{num .Accounts}}</td></tr>{{else}}
+      <tr><td class="empty" colspan="9">No included operations</td></tr>{{end}}
+    </tbody></table></div>
+</section>
+{{end}}{{end}}
+
+{{define "end"}}{{if .Gas}}<a class="end" href="{{path .Op}}" data-tip="{{.Tip}}">{{num .Gas}}</a>{{else}}{{dash}}{{end}}{{end}}

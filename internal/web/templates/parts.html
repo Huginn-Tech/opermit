@@ -1,0 +1,85 @@
+{{/* The markup of the parts in view.go, which says what each of them takes. */}}
+
+{{define "copy"}}<button class="copy{{if .Word}} named{{end}}" type="button" data-copy="{{.Value}}" aria-label="Copy {{.What}}">{{icon "copy"}}{{with .Word}}<span>{{.}}</span>{{end}}</button>{{end}}
+
+{{define "address"}}
+{{- if .Plain}}<span class="adr"{{template "address tip" .}}>{{template "address text" .}}</span>
+{{- else}}<a class="adr lk" href="/address/{{.Address}}"{{template "address tip" .}}>{{template "address text" .}}</a>{{end}}
+{{- if .Copy}}{{copy .Address "address"}}{{end}}
+{{- end}}
+
+{{define "address tip"}}{{if or .Also (not .Full)}} data-tip="{{.Address}}{{with .Also}}
+{{.}}{{end}}"{{end}}{{end}}
+
+{{define "address text"}}{{.Mark}}{{with .Name}}<span>{{.}}</span>{{end}}
+{{- if .Full}}{{if .Name}} {{end}}<span class="mono">{{.Address}}</span>
+{{- else if not .Name}}<span class="mono">{{short .Address}}</span>
+{{- else if .Tail}}<span class="mono tail opt"> {{.Tail}}</span>{{end}}
+{{- end}}
+
+{{define "operation"}}<a class="lk mono" href="{{path .Op}}" data-tip="{{.Op.Hash}}">{{if .Dot}}{{od (dot .Op)}}{{end}}{{short .Op.Hash}}</a>{{end}}
+
+{{define "transaction"}}<a class="lk mono" href="/tx/{{.Hash}}"{{if not .Full}} data-tip="{{.Hash}}"{{end}}>{{if .Full}}{{.Hash}}{{else}}{{short .Hash}}{{end}}</a>{{if .Copy}}{{copy .Hash "transaction hash"}}{{end}}{{end}}
+
+{{define "age"}}<time datetime="{{.Time.Format "2006-01-02T15:04:05Z"}}" data-tip="{{utc .Time}}{{if .Block}}
+Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}}{{.Tail}}</time>{{end}}
+
+{{define "stat"}}<span class="stat{{if .Bad}} bad{{end}}">{{mark .Outcome}}{{.Word}}</span>{{end}}
+
+{{define "status"}}<span class="stat bad" data-tip="{{.Word}}
+{{.Reason.Raw}}">{{mark .Outcome}}<span class="vh">{{.Word}}, </span><span class="cut">{{.Reason.Label}}</span></span>{{end}}
+
+{{define "badge"}}<span class="badge {{.Outcome}}">{{.Sign}}{{.Word}}</span>{{end}}
+
+{{define "states"}}<ol class="states">{{range .}}<li class="{{.Tone}}"><i>{{.Sign}}</i><b>{{.Name}}</b><span>{{.Word}}</span></li>{{end}}</ol>{{end}}
+
+{{define "call"}}<span class="call"><span class="cut">
+{{- if .Amount}}<span class="opt">Send </span><span{{with .Exact}} data-tip="{{.}} QMS"{{end}}>{{.Amount}}</span><span class="unit opt"> QMS</span>
+{{- else if .Function}}<span class="mono">{{.Function}}</span>
+{{- else}}{{.Text}}{{end}}</span>
+{{- if .Target}} <span class="to"><span{{if .Quiet}} class="opt"{{end}}>{{.Word}} </span>{{.Target}}</span>{{end}}</span>{{end}}
+
+{{/* One call an account was asked to make, with a link to its target. */}}
+{{define "request"}}
+{{- if .Text}}<span>{{.Text}}</span>{{if .Sends}} <span class="dim">with</span> {{.Amount}}{{end}}
+{{- else if .Function}}{{if not .Name}}<span class="dim">Function</span> {{end}}<span class="mono">{{or .Name .Function}}</span>
+  {{- if .Own}} <span class="dim">on the account</span>{{else}} <span class="dim">on</span> {{address .To "contract" "full" "copy"}}{{if .Sends}} <span class="dim">with</span> {{.Amount}}{{end}}{{end}}
+{{- else}}<span>{{if .Sends}}Send {{.Amount}}{{else}}Empty call{{end}}</span> <span class="dim">to</span> {{address .To "contract" "full" "copy"}}{{end}}
+{{- end}}
+
+{{define "signature"}}<span class="sig"><span>{{num .Bytes}}</span> <span class="by">{{.By}}</span></span>{{end}}
+
+{{define "scheme"}}<a class="lk" href="/operations?scheme={{.Name}}"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Name}}</a>{{end}}
+
+{{define "own code"}}<span data-tip="No separate verifier contract was called{{with .Tip}}
+{{.}}{{end}}">Account code{{with .Precompiles}}<span class="mono opt"> {{.}}</span>{{end}}</span>{{end}}
+
+{{define "fee"}}<span data-tip="{{qmsText .GasCost}} QMS, {{num .GasUsed}} gas
+Fee payer: {{if .Paymaster}}Paymaster, {{label .Paymaster "paymaster"}}{{else}}Account{{end}}">{{amount .GasCost}}</span>{{end}}
+
+{{define "ops"}}<div class="tw"{{with .ID}} id="{{.}}"{{end}}><table class="ops">
+<thead><tr>{{range .Heads}}<th class="o-{{.Key}}{{if .Right}} e{{end}}">{{if .Tip}}<span data-tip="{{.Tip}}">{{.Head}}</span>{{else}}{{.Head}}{{end}}</th>{{end}}</tr></thead>
+<tbody>
+{{$heads := .Heads}}{{range $o := .Ops}}<tr data-go data-id="{{.TxHash}}-{{.Index}}"{{if eq (path .) $.Current}} class="current"{{end}}>
+{{- range $heads}}<td class="o-{{.Key}}{{if .Right}} e{{end}}">{{$.Cell $o .Key}}</td>{{end}}</tr>
+{{else}}<tr><td class="empty" colspan="{{len .Heads}}">{{or .Empty "No user operations"}}</td></tr>
+{{end}}</tbody>
+</table></div>{{end}}
+
+{{define "more"}}<div class="more">{{if .Href}}{{if .Total}}<span>{{num .First}} to <span data-shown="{{.First}}">{{num .Shown}}</span> of {{num .Total}}</span>{{end}}<a class="btn" data-more href="{{.Href}}">Show more</a>{{end}}</div>{{end}}
+
+{{define "box"}}<div class="box">{{copy .Value .What}}<pre tabindex="0">{{.Value}}</pre></div>{{end}}
+
+{{define "empty"}}<div class="empty"><b>{{.Title}}</b>{{with .Text}}<p>{{.}}</p>{{end}}</div>{{end}}
+
+{{define "latest"}}<div class="wide latest" id="latest" data-live="head" data-src="/?part=latest">
+  <div><h2>Latest block</h2><p class="fig"><a href="/block/{{.Number}}">{{num .Number}}</a><small>{{age .Time " ago"}}</small></p></div>
+  <div><p class="final" data-tip="Finalized block">Finalized {{num .Final}}</p>
+    <div class="blocks" role="group" aria-label="Last blocks, height by time since the previous block">
+      {{- range .Cells}}<a class="{{.Class}}" href="/block/{{.Number}}" data-tip="{{.Tip}}" aria-label="{{.Tip}}"><svg height="{{.Height}}"></svg></a>{{end}}<i class="next" data-tip="Next block"><svg height="4"></svg></i></div></div>
+</div>{{end}}
+
+{{/* The names of lists that share a card. The open one is its title. */}}
+{{define "tabs"}}{{range .}}
+  {{- if .Open}}<h2 id="n-{{.ID}}" data-live="ops"><span>{{.Text}}</span></h2>
+  {{- else}}<a id="n-{{.ID}}" data-live="ops" href="{{.Href}}"><span>{{.Text}}</span></a>{{end}}{{end}}{{end}}

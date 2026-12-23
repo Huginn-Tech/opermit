@@ -1,0 +1,693 @@
+package web
+
+import (
+	"cmp"
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/bundle"
+	"github.com/Huginn-Tech/cupel/internal/store"
+)
+
+// addressRole is what a role of store.Role means for the page.
+type addressRole struct {
+	Word, Menu string
+	Field      string // name of the filter that lists its operations
+	Columns    string // of that list
+}
+
+const allColumns = "op account call status sig vgas fee payer age"
+
+var addressRoles = map[string]addressRole{
+	"account":    {"Account", "Accounts", "sender", "op block call status sig vgas fee payer age"},
+	"paymaster":  {"Paymaster", "Paymasters", "paymaster", "op account call status sig vgas fee age"},
+	"bundler":    {"Bundler", "Bundlers", "bundler", allColumns},
+	"entrypoint": {"EntryPoint", "EntryPoints", "entryPoint", allColumns},
+	"factory":    {"Factory", "Accounts", "factory", allColumns},
+	"verifier":   {"Verifier", "Validation", "verifier", allColumns},
+	"contract":   {"Contract", "", "target", allColumns},
+}
+
+const (
+	addressOps    = 25  // operations in the list
+	longSignature = 200 // a longer signature is drawn as a field, a shorter one as a line
+)
+
+// address serves /address/{address} for an address in any role.
+func (s *server) address(w http.ResponseWriter, r *http.Request) {
+	given := r.PathValue("address")
+	a, fits := readAddress(given)
+	if a == "" {
+		s.missing(w, r, "Address", given, "An address is 0x and 40 characters.")
+		return
+	}
+	status, err := s.status(r.Context())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	role, err := s.db.Role(r.Context(), a)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if role == "" && !fits {
+		s.missing(w, r, "Address", given, "The checksum of this address is wrong.")
+		return
+	}
+	if given != a {
+		moved(w, r, "/address/"+a)
+		return
+	}
+	p := &addressPage{Address: a, Status: status}
+	if role != "" { // a stranger can ask for any number of unknown ones
+		kept, err := kept(r.Context(), s.cache.visitors(), status, "address "+a, func(ctx context.Context) (addressPage, error) {
+			return s.loadAddress(ctx, status, a, role)
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		p = &kept
+	}
+	if role == "account" {
+		p.State = s.accountState(r.Context(), a)
+	}
+	s.render(w, r, http.StatusOK, "address", page{
+		Title: cmp.Or(p.Name(), p.Word()) + " " + short(a) + " · Cupel", Heading: p.Word(), Menu: addressRoles[role].Menu, Status: showing(status, p.Status), Data: p,
+	})
+}
+
+// readAddress returns an address in lower case, as the index has it, or "". It
+// reports false when it has capital letters that are not those of EIP-55.
+func readAddress(s string) (string, bool) {
+	digits := s
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		digits = s[2:]
+	}
+	a := "0x" + strings.ToLower(digits)
+	if !isAddress.MatchString(a) {
+		return "", false
+	}
+	return a, digits == a[2:] || digits == strings.ToUpper(digits) || "0x"+digits == aa.Checksum(a)
+}
+
+// addressPage is an address with the operations that name it in its role, or
+// for a contract that no operation calls, with those whose validation did.
+type addressPage struct {
+	Address, Role string          // the role as store.Role has it
+	Status        store.Status    // that all of this was loaded with
+	Validates     bool            // only validations called it
+	List          string          // path of the list of its operations
+	State         *bundle.Account // nil when it is not known
+
+	Ops      []store.Op // the latest
+	First    store.Op
+	Counts   store.Counts
+	Figures  store.AddressFigures
+	Sizes    []store.Size // of its included operations, in the order of the page
+	Everyone []store.Size // of all addresses
+	Called   int          // operations that call it, when these are others
+	Drawn    store.Op     // the one whose signature an account shows
+	Activity *activityChart
+}
+
+func (s *server) loadAddress(ctx context.Context, status store.Status, a, role string) (p addressPage, err error) {
+	p = addressPage{Address: a, Role: role, Status: status}
+	field := addressRoles[role].Field
+	f, _ := filter(url.Values{field: {a}})
+	if p.Counts, err = s.db.Count(ctx, f); err != nil {
+		return p, err
+	}
+	if role != "contract" {
+		called, err := s.db.Count(ctx, store.Filter{Target: a})
+		if err != nil {
+			return p, err
+		}
+		p.Called = called.Of("")
+	} else if p.Total() == 0 {
+		p.Validates, field, f = true, "validationCall", store.Filter{ValidationCall: a}
+		if p.Counts, err = s.db.Count(ctx, f); err != nil {
+			return p, err
+		}
+	}
+	p.List = "/operations?" + field + "=" + a
+	if p.Ops, err = s.db.List(ctx, f, addressOps); err != nil || len(p.Ops) == 0 {
+		return p, err
+	}
+	first, err := s.db.First(ctx, f)
+	if err != nil {
+		return p, err
+	}
+	p.First = *first
+	if p.Figures, err = s.db.Address(ctx, f); err != nil {
+		return p, err
+	}
+	if p.Sizes, err = s.db.Sizes(ctx, f); err != nil {
+		return p, err
+	}
+	if p.Everyone, err = s.sizes(ctx, status); err != nil {
+		return p, err
+	}
+	// The latest first, or the most used where only some have room.
+	slices.SortStableFunc(p.Sizes, func(x, y store.Size) int {
+		if role != "account" && len(p.Sizes) > 3 {
+			if d := y.Ops - x.Ops; d != 0 {
+				return d
+			}
+		}
+		return y.Latest.Time.Compare(x.Latest.Time)
+	})
+	for _, z := range p.Sizes {
+		slices.SortStableFunc(z.Parts, func(x, y store.Cost) int { return y.Ops - x.Ops })
+	}
+	p.Drawn = p.Ops[0]
+	if len(p.Sizes) > 0 {
+		p.Drawn = p.Sizes[0].Latest
+	}
+	if role == "account" {
+		whole, err := s.db.OpAt(ctx, p.Drawn.TxHash, int32(p.Drawn.Index)) // with its signature
+		if err != nil {
+			return p, err
+		}
+		if len(whole) > 0 {
+			p.Drawn = whole[0]
+		}
+	}
+	p.Activity, err = s.addressActivity(ctx, f, &p)
+	return p, err
+}
+
+// activityMark is an operation as a dot of the chart.
+func activityMark(o store.Op) activityOp {
+	says := word(o.Outcome)
+	if r := o.Why(); r != nil {
+		says += ": " + r.Label
+	}
+	gas := "No validation gas recorded"
+	if o.ValidationGas > 0 {
+		gas = num(o.ValidationGas) + " validation gas"
+	}
+	return activityOp{
+		ID: fmt.Sprintf("%s-%d", o.TxHash[:12], o.Index), Time: o.Time, Gas: o.ValidationGas, Outcome: o.Outcome, Link: path(o),
+		Tip: fmt.Sprintf("%s, %s\n%s\n%s-byte signature\n%s", short(o.Hash), utc(o.Time), says, num(o.SignatureBytes), gas),
+	}
+}
+
+// addressActivity draws the operations of the last days. A few are seen better
+// in the list: it takes eight on three days, or 15 on two.
+func (s *server) addressActivity(ctx context.Context, f store.Filter, p *addressPage) (*activityChart, error) {
+	const day = 24 * time.Hour
+	now := time.Now().UTC()
+	today := now.Truncate(day)
+	recent := 0
+	days := p.Figures.Days
+	for _, d := range days {
+		recent += d.Ops
+	}
+	if !(recent > 7 && len(days) > 2 || recent > 14 && len(days) > 1) {
+		return nil, nil
+	}
+	age := int(today.Sub(p.First.Time.UTC().Truncate(day)) / day)
+	a := activity{Now: now, Days: min(store.Days, max(7, age+1)), Width: 354, Height: 140, Counts: days, List: p.List + "&day="}
+	ops, err := s.db.Marks(ctx, f, today.AddDate(0, 0, 1-a.Days), maxDots+1)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range ops {
+		a.Marks = append(a.Marks, activityMark(o))
+	}
+	chart := a.Draw()
+	if age >= store.Days {
+		chart.Note += fmt.Sprintf(", last %d days", store.Days)
+	}
+	return &chart, nil
+}
+
+func (p *addressPage) Total() int   { return p.Counts.Of("") }
+func (p *addressPage) Name() string { return aa.Name(p.Address, p.Role) }
+
+// Word is the role as a word. A contract is an address with code: validation
+// ran it and it is no precompile, or an operation called a function of it. One
+// that was only sent something may have none.
+func (p *addressPage) Word() string {
+	code := true
+	switch {
+	case p.Role == "":
+		code = false
+	case p.Validates:
+		code = slices.ContainsFunc(p.Ops[0].ValidationCalls, func(c aa.CallStat) bool { return c.To == p.Address && c.Name == "" })
+	case p.Role == "contract":
+		code = slices.ContainsFunc(p.Figures.Common["function"].Top, isFunction)
+	}
+	if !code {
+		return "Address"
+	}
+	return addressRoles[p.Role].Word
+}
+
+func (p *addressPage) IsFunction(s store.Shared) bool { return isFunction(s) }
+
+func isFunction(s store.Shared) bool { return strings.HasPrefix(s.Value, "0x") }
+
+// Where is the path of the list of its operations with one more filter.
+func (p *addressPage) Where(filter, value string) string { return p.List + "&" + filter + "=" + value }
+
+func (p *addressPage) Table() opTable {
+	t := opTable{ID: "ops", Ops: p.Ops, Columns: addressRoles[p.Role].Columns}
+	if p.Role == "contract" {
+		t.Here = p.Address
+	}
+	return t
+}
+
+// Smallest and Largest are its signature sizes.
+func (p *addressPage) Smallest() int { return slices.MinFunc(p.Sizes, bySize).Bytes }
+func (p *addressPage) Largest() int  { return slices.MaxFunc(p.Sizes, bySize).Bytes }
+
+func bySize(x, y store.Size) int { return x.Bytes - y.Bytes }
+
+// Its cards stand on lines of the same height and have as many of them as the
+// overview: six on an account, five on others.
+
+func (p *addressPage) Account() bool { return p.Role == "account" }
+
+// Long reports whether the signature is drawn as a field.
+func (p *addressPage) Long() bool { return p.Drawn.SignatureBytes > longSignature }
+
+// Split is the class of the row: thirds, or for an account without activity
+// two cards.
+func (p *addressPage) Split() string {
+	switch {
+	case !p.Account() || p.Activity != nil:
+		return "t3"
+	case p.Long():
+		return "l2"
+	}
+	return ""
+}
+
+// Shown are the sizes that have room in the table, Hidden the others.
+func (p *addressPage) Shown() []store.Size  { return p.Sizes[:p.places()] }
+func (p *addressPage) Hidden() []store.Size { return p.Sizes[p.places():] }
+
+func (p *addressPage) places() int {
+	if p.Account() {
+		return min(len(p.Sizes), 2)
+	}
+	return min(len(p.Sizes), 4)
+}
+
+// HiddenSizes names them for a tooltip.
+func (p *addressPage) HiddenSizes() string {
+	var lines []string
+	for _, z := range p.Hidden() {
+		lines = append(lines, num(z.Bytes)+" bytes, "+plural(z.Ops, "operation"))
+		if len(lines) == 8 && len(p.Hidden()) > 8 {
+			lines = append(lines, "and "+num(len(p.Hidden())-8)+" more")
+			break
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Single reports whether no size has more than one operation.
+func (p *addressPage) Single() bool {
+	return !slices.ContainsFunc(p.Sizes, func(z store.Size) bool { return z.Ops > 1 })
+}
+
+// Accounts are those with room in a card, Unlisted is the number of others.
+func (p *addressPage) Accounts() []store.Shared {
+	all := p.Figures.Common["account"].Top
+	return all[:min(4, len(all))]
+}
+
+func (p *addressPage) Unlisted() int { return p.Figures.Accounts - len(p.Accounts()) }
+
+// Functions are listed under the accounts when all have room there, or two.
+func (p *addressPage) Functions() []store.Shared {
+	all := p.Figures.Common["function"].Top
+	room := 3 - p.Figures.Accounts
+	if room < min(2, len(all)) {
+		return nil
+	}
+	return all[:min(room, len(all))]
+}
+
+func (p *addressPage) UnlistedFunctions() int {
+	return p.Figures.Common["function"].All - len(p.Functions())
+}
+
+// addressFact is a line of a card. Of several values it shows the one most
+// operations have, how many these are, and how many other values there are.
+type addressFact struct {
+	Label    string
+	Value    template.HTML
+	Note     string // behind the value
+	Ops      int    // that have the value, 0 when all have it
+	OpsLink  string
+	More     int
+	MoreLink string
+	MoreTip  string
+}
+
+// addressValue is one of several values.
+type addressValue struct {
+	Value template.HTML
+	Name  string // the same as text
+	Ops   int
+	Link  string // to these
+}
+
+// most makes a fact of the first of all values. total is the number of
+// operations that could have it.
+func (p *addressPage) most(one, many string, values []addressValue, all, total int) addressFact {
+	if len(values) == 0 {
+		return addressFact{Label: one}
+	}
+	first := values[0]
+	f := addressFact{Label: one, Value: first.Value}
+	if first.Ops > 0 && first.Ops < total {
+		f.Ops, f.OpsLink = first.Ops, first.Link
+	}
+	if all > 1 {
+		f.Label, f.More, f.MoreLink = many, all-1, p.List
+		var lines []string
+		for _, v := range values[1:min(len(values), 9)] {
+			lines = append(lines, v.Name+", "+plural(v.Ops, "operation"))
+		}
+		if hidden := all - 1 - len(lines); hidden > 0 {
+			lines = append(lines, "and "+num(hidden)+" more")
+		}
+		f.MoreTip = strings.Join(lines, "\n")
+	}
+	return f
+}
+
+// parties is the fact about the addresses in another role.
+func (p *addressPage) parties(role, one, many string) addressFact {
+	common, field := p.Figures.Common[role], addressRoles[role].Field
+	if role == "target" {
+		field, role = "target", "contract"
+	}
+	var values []addressValue
+	for _, c := range common.Top {
+		var also []string
+		if c.Version != "" {
+			also = append(also, "Version "+c.Version)
+		}
+		if c.Ops < p.Total() || field == "target" {
+			also = append(also, plural(c.Ops, "operation"))
+		}
+		values = append(values, addressValue{
+			drawAddress(c.Value, role, strings.Join(also, "\n")), label(c.Value, role), c.Ops, p.Where(field, c.Value)})
+	}
+	return p.most(one, many, values, common.All, p.Total())
+}
+
+// Overview has the same facts in the same order for every address of a role.
+func (p *addressPage) Overview() []addressFact {
+	at, made := p.First.Time.UTC(), p.Account() && p.First.Factory != "" && p.First.Included()
+	first := addressFact{Label: "First operation"}
+	if made {
+		first.Value, first.Note = link(path(p.First), at.Format("2 Jan, 15:04 UTC"), utc(at)+"\nAccount created"), "account created"
+	} else {
+		first.Value = link(path(p.First), at.Format("2 Jan, 15:04 UTC"), "")
+	}
+	entry := p.parties("entrypoint", "EntryPoint", "EntryPoints")
+	bundler := p.parties("bundler", "Bundler", "Bundlers")
+	paymaster := p.parties("paymaster", "Paymaster", "Paymasters")
+	factory := p.parties("factory", "Factory", "Factories")
+	sponsored := addressFact{Label: "Sponsored", Ops: p.Figures.SponsoredOps, OpsLink: p.Where("payer", store.PaidByPaymaster)}
+	switch p.Role {
+	case "account":
+		if made := p.Figures.Common["factory"].Top; len(made) > 0 {
+			factory.Value, factory.Ops = address(made[0].Value, "factory"), 0 // one operation creates the account
+		}
+		called := p.parties("target", "Call target", "Call target")
+		if self := p.Figures.Common["self"]; called.Value == "" && self.All > 0 {
+			called = p.most("Call target", "", []addressValue{{Value: "<span>Itself</span>", Ops: self.Top[0].Ops}}, 1, p.Total())
+		}
+		return []addressFact{first, entry, bundler, paymaster, factory, called}
+	case "paymaster":
+		gas := addressFact{Label: "Paymaster gas", Value: dash}
+		if n := p.Figures.PaymasterGas; n > 0 {
+			gas.Value = template.HTML(`<span data-tip="Gas of the validatePaymasterUserOp call">` + num(n) + `</span><span class="dim">validation, median</span>`)
+		}
+		return []addressFact{first, gas, entry, bundler, factory}
+	case "bundler":
+		return []addressFact{first, entry, paymaster, factory, sponsored}
+	case "entrypoint":
+		version := addressFact{Label: "Version", Value: template.HTML(escaped(p.Ops[0].Version))}
+		return []addressFact{first, version, bundler, paymaster, factory}
+	case "factory":
+		return []addressFact{first, entry, bundler, paymaster, sponsored}
+	}
+	return []addressFact{first, entry, bundler, paymaster, factory}
+}
+
+func link(href, text, tip string) template.HTML {
+	if tip != "" {
+		tip = `" data-tip="` + escaped(tip)
+	}
+	return template.HTML(`<a class="lk" href="` + escaped(href) + tip + `">` + escaped(text) + "</a>")
+}
+
+// Function is the fact beside the activity of an account.
+func (p *addressPage) Function() addressFact {
+	common := p.Figures.Common["function"]
+	var values []addressValue
+	for _, c := range common.Top {
+		v := addressValue{Value: p.FunctionName(c), Name: functionName(c.Value), Ops: c.Ops}
+		if isFunction(c) {
+			v.Link = p.Where("call", c.Value)
+		}
+		values = append(values, v)
+	}
+	return p.most("Function", "Functions", values, common.All, p.Total())
+}
+
+func functionName(value string) string {
+	switch value {
+	case "send":
+		return "Send"
+	case "empty":
+		return "Empty call"
+	case "batch":
+		return "Batch"
+	case "none":
+		return "No call"
+	}
+	if name := aa.Function(value); name != "" {
+		return name
+	}
+	return value
+}
+
+// FunctionName writes a function, with its selector in the tooltip.
+func (p *addressPage) FunctionName(s store.Shared) template.HTML {
+	name := escaped(functionName(s.Value))
+	switch {
+	case !isFunction(s):
+		return template.HTML(name)
+	case name == s.Value:
+		return template.HTML(`<span class="mono cut">` + name + "</span>")
+	}
+	return template.HTML(`<span class="mono cut" data-tip="` + name + "\n" + escaped(s.Value) + "\n" + plural(s.Ops, "operation") + `">` + name + "</span>")
+}
+
+// SizeList is the list of its included operations with one size.
+func (p *addressPage) SizeList(z store.Size) string {
+	return p.Where("size", fmt.Sprint(z.Bytes)+"&outcome="+store.Included)
+}
+
+// The cells of the wide table.
+func (p *addressPage) SizeAlone(z store.Size) template.HTML   { return sizeLink(z.Bytes, "", "") }
+func (p *addressPage) CheckedBy(z store.Size) template.HTML   { return verifierFact(z.Cost) }
+func (p *addressPage) Precompiles(z store.Size) template.HTML { return precompileList(z.Cost) }
+
+// Bytes is the signature that is drawn, for the script.
+func (p *addressPage) Bytes() string { return base64.StdEncoding.EncodeToString(p.Drawn.Signature()) }
+
+// Same are the included operations of all accounts with a signature size, when
+// there are enough to compare with.
+func (p *addressPage) Same(bytes int) *store.Size {
+	i := slices.IndexFunc(p.Everyone, func(z store.Size) bool { return z.Bytes == bytes && z.Ops > 2 })
+	if i < 0 {
+		return nil
+	}
+	return &p.Everyone[i]
+}
+
+// SizeCell is a size and what checked it, for the narrow table. The page of a
+// verifier does not repeat its own name.
+func (p *addressPage) SizeCell(z store.Size) template.HTML {
+	by, name := checker(z.Latest), verifierName(z.Cost)
+	switch {
+	case p.Role == "verifier":
+		by, name = "", ""
+	case len(z.Parts) > 1:
+		var lines []string
+		for _, c := range z.Parts {
+			lines = append(lines, verifierName(c)+", "+plural(c.Ops, "operation"))
+		}
+		name = plural(len(z.Parts), "verifier")
+		by = template.HTML(`<span data-tip="` + escaped(strings.Join(lines, "\n")) + `">` + name + "</span>")
+	}
+	return `<span class="sig"><span>` + sizeLink(z.Bytes, "", name) + `</span> <span class="by">` + by + "</span></span>"
+}
+
+func verifierName(c store.Cost) string {
+	switch {
+	case c.Verifier != "":
+		return label(c.Verifier, "contract")
+	case c.OwnCode:
+		return "Account code"
+	}
+	return "Unknown"
+}
+
+// sizeLink leads to a size on the page of all validation.
+func sizeLink(bytes int, unit, also string) template.HTML {
+	tip := num(bytes) + " bytes on the Validation page"
+	if also != "" {
+		tip += "\n" + also
+	}
+	return link(fmt.Sprintf("/validation#%d", bytes), num(bytes)+unit, tip)
+}
+
+// SizeFacts describes one signature size: that of the signature drawn, or the
+// only one there is. The median stands in the head of the page, so beside
+// facts it comes again only with that of all accounts.
+func (p *addressPage) SizeFacts() []addressFact {
+	drawn := store.Cost{Verifier: p.Drawn.Verifier, Latest: p.Drawn}
+	z := store.Size{Bytes: p.Drawn.SignatureBytes, Cost: drawn, Parts: []store.Cost{drawn}}
+	values := []addressValue{{Value: sizeLink(z.Bytes, " bytes", "")}}
+	if len(p.Sizes) > 0 {
+		z, values = p.Sizes[0], nil
+	}
+	for _, x := range p.Sizes {
+		values = append(values, addressValue{sizeLink(x.Bytes, " bytes", ""), num(x.Bytes) + " bytes", x.Ops, p.SizeList(x)})
+	}
+	facts := []addressFact{p.most("Signature size", "Signature size", values, len(values), p.Total())}
+
+	own := p.Role == "verifier"
+	if !own {
+		var by []addressValue
+		for _, c := range z.Parts {
+			v := addressValue{verifierFact(c), verifierName(c), c.Ops, p.SizeList(z) + "&verifier=" + cmp.Or(c.Verifier, store.None)}
+			by = append(by, v)
+		}
+		facts = append(facts, p.most("Verifier", "Verifiers", by, len(by), z.Ops))
+	}
+	facts = append(facts, addressFact{Label: "Precompiles", Value: "<span>" + precompileList(z.Cost) + "</span>"})
+	same := p.Same(z.Bytes)
+	compare := p.Account() || !own && same != nil && same.Ops > z.Ops
+	if own {
+		all := 0.0
+		for _, x := range p.Everyone {
+			all += x.Gas
+		}
+		facts = append(facts, addressFact{Label: "Lowest gas", Value: gasAmount(z.Low)}, addressFact{Label: "Highest gas", Value: gasAmount(z.High)},
+			addressFact{Label: "Share", Value: template.HTML(pct(z.Gas, all) + `<span class="dim">of all validation gas</span>`)})
+	}
+	if compare || p.Role == "paymaster" {
+		name := "Median gas"
+		if z.Ops < 2 {
+			name = "Validation gas"
+		}
+		facts = append(facts, addressFact{Label: name, Value: gasAmount(z.Median)})
+	}
+	if compare {
+		f := addressFact{Label: "All accounts", Value: dash}
+		if same != nil {
+			f.Value = template.HTML(`<span data-tip="Median of all included operations with this signature size">` + num(same.Median) + "</span>")
+			f.Ops, f.OpsLink = same.Ops, fmt.Sprintf("/operations?size=%d&outcome=%s", z.Bytes, store.Included)
+		}
+		facts = append(facts, f)
+	}
+	return facts
+}
+
+func gasAmount(gas int64) template.HTML {
+	if gas == 0 {
+		return dash
+	}
+	return "<span>" + od(gasTone(gas)) + template.HTML(num(gas)) + "</span>"
+}
+
+// verifierFact is what checked the signatures, for a fact.
+func verifierFact(c store.Cost) template.HTML {
+	switch {
+	case c.Verifier != "":
+		return address(c.Verifier, "contract", "mark")
+	case c.OwnCode:
+		return `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
+	}
+	return dash
+}
+
+// precompileList names those that validation called. Many calls of one are what
+// the validation costs, so their number is said.
+func precompileList(c store.Cost) template.HTML {
+	var all []string
+	for _, p := range c.Precompiles {
+		calls := plural(p.Most, "call")
+		if p.Least < p.Most {
+			calls = num(p.Least) + " to " + calls
+		}
+		text := `<span class="mono">` + escaped(p.Name) + "</span>"
+		if p.Most > 9 {
+			text += `<span class="dim">, ` + calls + "</span>"
+		}
+		all = append(all, `<span data-tip="`+escaped(p.Name)+"\n"+calls+` per operation">`+text+"</span>")
+	}
+	switch {
+	case len(all) > 0:
+		return template.HTML(strings.Join(all, ", "))
+	case len(c.Latest.ValidationCalls) > 0:
+		return `<span class="dim">None</span>`
+	}
+	return dash
+}
+
+const (
+	stateWait = 700 * time.Millisecond // a page is not held up for longer
+	stateRuns = 4                      // questions to the bundle process at a time
+)
+
+var stateSlots = make(chan struct{}, stateRuns)
+
+// accountState asks the bundle process, which has the node, for the state of an
+// address: balance, deposit, code and so on. Visitors who ask for the same one
+// share an answer. It is nil when there is none in time.
+func (s *server) accountState(ctx context.Context, address string) *bundle.Account {
+	if s.bundler == nil {
+		return nil
+	}
+	a, err := cached(ctx, s.cache.visitors(), "state "+address, func(ctx context.Context) (*bundle.Account, error) {
+		select {
+		case stateSlots <- struct{}{}:
+			defer func() { <-stateSlots }()
+		default:
+			return nil, errors.New("too many questions")
+		}
+		ctx, cancel := context.WithTimeout(ctx, stateWait)
+		defer cancel()
+		a := &bundle.Account{}
+		return a, s.bundler.get(ctx, "/account/"+address, a)
+	})
+	if err != nil {
+		return nil
+	}
+	return a
+}

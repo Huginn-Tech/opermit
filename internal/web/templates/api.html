@@ -1,0 +1,208 @@
+{{define "main"}}{{$x := .Data.Examples}}{{$l := .Data.Limits}}{{$base := .Base}}
+<div class="dev">
+<section class="sheet group" id="rest">
+  <header class="sec"><h2>REST</h2><span class="root"><span class="verb">GET</span><code>{{$base}}/api/v1</code>{{copy (print $base "/api/v1") "URL"}}</span>
+    <dl class="terms"><div><dt>Amounts</dt><dd>Wei, as decimal strings</dd></div><div><dt>Gas</dt><dd>JSON numbers</dd></div><div><dt>Key</dt><dd>None</dd></div></dl></header>
+
+  <article class="call" id="operations">
+    <div class="what"><h3><a href="#operations"><span class="verb">GET</span>/api/v1/operations</a></h3>
+      <p>User operations, newest first. Filters can be combined.</p>
+      <dl>
+        <div><dt><code>outcome</code></dt><dd><code>success</code> <code>failed</code> <code>reverted</code> <code>not_executed</code> <code>included</code></dd></div>
+        <div><dt><code>sender</code></dt><dd>Address, as <code>entryPoint</code> <code>paymaster</code> <code>bundler</code> <code>factory</code></dd></div>
+        <div><dt><code>target</code></dt><dd>Address the operation calls</dd></div>
+        <div><dt><code>call</code></dt><dd>Selector of the function called</dd></div>
+        <div><dt><code>validationCall</code></dt><dd>Address called during validation</dd></div>
+        <div><dt><code>scheme</code></dt><dd><code>ML-DSA-44</code> <code>LMS</code> <code>WOTS</code> <code>any</code></dd></div>
+        <div><dt><code>verifier</code></dt><dd>Address, or <code>none</code></dd></div>
+        <div><dt><code>size</code></dt><dd>Bytes of the signature</dd></div>
+        <div><dt><code>payer</code></dt><dd><code>account</code> <code>paymaster</code> <code>none</code> <code>unknown</code></dd></div>
+        <div><dt><code>reason</code></dt><dd>Message of a failure, or <code>none</code></dd></div>
+        <div><dt><code>block</code></dt><dd>Block number</dd></div>
+        <div><dt><code>day</code></dt><dd>UTC, as 2026-12-22</dd></div>
+        {{template "limit"}}
+        <div><dt><code>before</code></dt><dd><code>next</code> of the previous response</dd></div>
+      </dl></div>
+    {{template "example" index $x "operations"}}
+  </article>
+  <article class="call" id="operation">
+    <div class="what"><h3><a href="#operation"><span class="verb">GET</span>/api/v1/operations/{userOpHash}</a></h3>
+      <p>One user operation with its fields, gas and validation calls. One record for every bundle that carried it.</p>
+      <dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    {{template "example" index $x "operation"}}
+  </article>
+  <article class="call" id="bundle">
+    <div class="what"><h3><a href="#bundle"><span class="verb">GET</span>/api/v1/bundles/{transactionHash}</a></h3>
+      <p>A bundle transaction and its user operations.</p>
+      <dl><div><dt><code>transactionHash</code></dt><dd>Hash of the bundle transaction</dd></div></dl></div>
+    {{template "example" index $x "bundle"}}
+  </article>
+  <article class="call" id="account">
+    <div class="what"><h3><a href="#account"><span class="verb">GET</span>/api/v1/accounts/{address}</a></h3>
+      <p>Contract, EntryPoint, scheme, nonce, funds and sponsorship of an account. A call counts as one estimate.</p>
+      <dl><div><dt><code>address</code></dt><dd>Address of the account</dd></div>
+        <div><dt><code>wrongSignature</code></dt><dd><code>refused</code> <code>reverted</code> <code>accepted</code></dd></div></dl></div>
+    {{template "example" index $x "account"}}
+  </article>
+  {{if .Bundler}}<article class="call" id="key">
+    <div class="what"><h3><a href="#key"><span class="verb">POST</span>/api/v1/accounts/{address}/key</a></h3>
+      <p>Compares an ML-DSA-44 public key with the one that signs for an account. A call counts as one estimate.</p>
+      <dl><div><dt><code>address</code></dt><dd>Address of the account</dd></div>
+        <div><dt><code>publicKey</code></dt><dd>{{num (index $l "key")}} bytes in hex</dd></div></dl></div>
+    {{template "example" index $x "key"}}
+  </article>{{end}}
+  <article class="call" id="validation">
+    <div class="what"><h3><a href="#validation"><span class="verb">GET</span>/api/v1/validation</a></h3>
+      <p>Validation gas of included operations by signature size and verifier.</p>
+      <dl><div><dt><code>by</code></dt><dd><code>scheme</code> for signature schemes, each with a placeholder signature</dd></div></dl></div>
+    {{template "example" index $x "validation"}}
+  </article>
+  <article class="call" id="lists">
+    <div class="what"><h3><a href="#lists"><span class="verb">GET</span>/api/v1/{list}</a></h3>
+      <p>Addresses in one role, most operations first.</p>
+      <dl><div><dt><code>list</code></dt><dd><code>accounts</code> <code>paymasters</code> <code>bundlers</code> <code>entrypoints</code> <code>factories</code></dd></div>
+        {{template "limit"}}{{template "after"}}</dl></div>
+    {{template "example" index $x "list"}}
+  </article>
+  <article class="call" id="reasons">
+    <div class="what"><h3><a href="#reasons"><span class="verb">GET</span>/api/v1/reasons</a></h3>
+      <p>Failure messages with their meaning, most frequent first.</p>
+      <dl>{{template "limit"}}{{template "after"}}</dl></div>
+    {{template "example" index $x "reasons"}}
+  </article>
+  <article class="call" id="blocks">
+    <div class="what"><h3><a href="#blocks"><span class="verb">GET</span>/api/v1/blocks</a></h3>
+      <p>Latest blocks with their number of user operations.</p>
+      <dl>{{template "limit"}}</dl></div>
+    {{template "example" index $x "blocks"}}
+  </article>
+  {{if .Bundler}}<article class="call" id="limits">
+    <div class="what"><h3><a href="#limits"><span class="verb">GET</span>/api/v1/bundler</a></h3>
+      <p>Limits of the bundler, the fees it takes now and what is sponsored.</p>
+      <dl><div><dt><code>sender</code></dt><dd>Account address, to learn whether it is sponsored</dd></div>
+        <div><dt><code>factory</code></dt><dd>For an account that does not exist yet</dd></div></dl></div>
+    {{template "example" index $x "bundler"}}
+  </article>{{end}}
+  <article class="call" id="status">
+    <div class="what"><h3><a href="#status"><span class="verb">GET</span>/api/v1/status</a></h3>
+      <p>Latest and finalized block, totals and EntryPoints.</p></div>
+    {{template "example" index $x "status"}}
+  </article>
+
+  <div class="call codes" id="outcomes"><h3 class="what">Outcomes</h3><dl>
+    <div><dt><code>success</code></dt><dd>Validated and executed</dd></div><div><dt><code>failed</code></dt><dd>Included, the call reverted</dd></div>
+    <div><dt><code>reverted</code></dt><dd>Bundle reverted, changes rolled back</dd></div><div><dt><code>not_executed</code></dt><dd>No result was recorded</dd></div>
+  </dl></div>
+  <div class="call codes fields" id="fields"><h3 class="what">Fields</h3><dl>
+    <div><dt><code>call.kind</code></dt><dd><code>send</code> value alone, <code>call</code>, <code>batch</code>, <code>own</code> function of the account, <code>none</code></dd></div>
+    <div><dt><code>call.count</code></dt><dd>Calls in a batch</dd></div>
+    <div><dt><code>factory</code></dt><dd>Contract that created the account in this operation</dd></div>
+    <div><dt><code>failedOperation</code></dt><dd>Index of the operation that reverted the bundle</dd></div>
+    {{if .Bundler}}<div><dt><code>pool</code></dt><dd>State of an operation that is not in a block: <code>pending</code>, <code>sent</code>, <code>included</code>, and with a reason <code>failed</code> or <code>dropped</code></dd></div>{{end}}
+  </dl></div>
+  <div class="call codes" id="rest-errors"><h3 class="what">Errors</h3><dl>
+    <div><dt><code>400</code></dt><dd>Invalid parameter or hash</dd></div><div><dt><code>404</code></dt><dd>Not found</dd></div>
+    <div><dt><code>429</code></dt><dd>Too many requests</dd></div><div><dt><code>503</code></dt><dd>Temporarily unavailable</dd></div>
+  </dl></div>
+</section>
+
+<section class="sheet group" id="rpc">
+  <header class="sec"><h2>Read RPC</h2><span class="root"><span class="verb">POST</span><code>{{$base}}/rpc</code>{{copy (print $base "/rpc") "URL"}}</span>
+    <dl class="terms"><div><dt>Batch</dt><dd>Up to {{index $l "batch"}} requests</dd></div><div><dt>Key</dt><dd>None</dd></div></dl></header>
+
+  <article class="call" id="eth_getUserOperationReceipt">
+    <div class="what"><h3><a href="#eth_getUserOperationReceipt">eth_getUserOperationReceipt</a></h3>
+      <p>Success, reason, fee, gas used and logs of an included user operation, with the receipt of its transaction. <code>null</code> when it was never included.</p>
+      <dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    {{template "example" index $x "receipt"}}
+  </article>
+  <article class="call" id="eth_getUserOperationByHash">
+    <div class="what"><h3><a href="#eth_getUserOperationByHash">eth_getUserOperationByHash</a></h3>
+      <p>The user operation with its EntryPoint, block and transaction. {{if .Bundler}}<code>null</code> until the operation is sent in a bundle. Until then <code>GET /api/v1/operations/{hash}</code> tells its state. The block is <code>null</code> while a sent operation waits for it.{{end}}</p>
+      <dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    {{template "example" index $x "byHash"}}
+  </article>
+  <article class="call" id="eth_supportedEntryPoints">
+    <div class="what"><h3><a href="#eth_supportedEntryPoints">eth_supportedEntryPoints</a></h3>
+      <p>{{if .Bundler}}EntryPoint that user operations can be sent to.{{else}}EntryPoints with user operations.{{end}}</p></div>
+    {{template "example" index $x "points"}}
+  </article>
+  <article class="call" id="eth_chainId">
+    <div class="what"><h3><a href="#eth_chainId">eth_chainId</a></h3>
+      <p>Chain ID of QMS Testnet.</p></div>
+    {{template "example" index $x "chain"}}
+  </article>
+
+  <div class="call codes" id="errors"><h3 class="what">Errors</h3><dl>
+    <div><dt><code>-32700</code></dt><dd>Not valid JSON</dd></div><div><dt><code>-32600</code></dt><dd>Invalid request or batch too large</dd></div>
+    <div><dt><code>-32601</code></dt><dd>Method not available</dd></div><div><dt><code>-32602</code></dt><dd>Invalid parameters or fields</dd></div>
+    <div><dt><code>-32603</code></dt><dd>Internal error</dd></div><div><dt><code>-32002</code></dt><dd>Receipt too large to serve</dd></div>
+  </dl></div>
+</section>
+
+{{if .Bundler}}<section class="sheet group" id="bundler">
+  <header class="sec"><h2>Bundler</h2><span class="root"><span class="verb">POST</span><code>{{$base}}/rpc</code>{{copy (print $base "/rpc") "URL"}}</span>
+    <dl class="terms"><div><dt>Address</dt><dd>{{address .Data.Bundler "bundler"}}</dd></div><div><dt>Key</dt><dd>None</dd></div></dl></header>
+  <div class="figs">
+    <div><h2>EntryPoint</h2><p class="fig word">{{address "0x0000000071727de22e5e9d8baf0edac6f37da032" "entrypoint"}}</p></div>
+    <div><h2 data-tip="Account creation, account and paymaster validation together">Validation gas</h2><p class="fig word">Up to {{num (index $l "validation")}}</p></div>
+    <div><h2 data-tip="initCode, callData, paymasterAndData and signature together">Operation size</h2><p class="fig word">Up to {{num (index $l "bytes")}} bytes</p></div>
+    <div><h2>Transaction gas</h2><p class="fig word">Up to {{num (index $l "transaction")}}</p></div>
+    <div><h2 data-tip="Per IP address, one call at a time">Rate, per minute</h2><p class="fig word">{{index $l "sends"}} sends or {{index $l "estimates"}} estimates</p></div>
+    <div><h2>Batch</h2><p class="fig word">Up to {{index $l "calls"}} calls</p></div>
+  </div>
+
+  <article class="call" id="eth_sendUserOperation">
+    <div class="what"><h3><a href="#eth_sendUserOperation">eth_sendUserOperation</a></h3>
+      <p>Checks a user operation by the rules of ERC-7562, sends it in a bundle and returns its hash. It waits up to {{index $l "minutes"}} minutes for a block.</p>
+      <dl><div><dt><code>userOperation</code></dt><dd>Signed user operation, version 0.7</dd></div>{{template "entry point"}}</dl></div>
+    {{template "example" index $x "send"}}
+  </article>
+  <article class="call" id="eth_estimateUserOperationGas">
+    <div class="what"><h3><a href="#eth_estimateUserOperationGas">eth_estimateUserOperationGas</a></h3>
+      <p>Gas limits for a user operation.</p>
+      <dl><div><dt><code>userOperation</code></dt><dd>Gas and fee fields optional, signature of the right length</dd></div>{{template "entry point"}}</dl></div>
+    {{template "example" index $x "estimate"}}
+  </article>
+  <article class="call" id="cupel_simulateUserOperation">
+    <div class="what"><h3><a href="#cupel_simulateUserOperation">cupel_simulateUserOperation</a></h3>
+      <p>Outcome, reason or broken rule, suggested changes, gas and fee of a user operation. Nothing is sent.</p>
+      <dl><div><dt><code>userOperation</code></dt><dd>Signature and gas optional</dd></div>{{template "entry point"}}<div><dt><code>block</code></dt><dd>Hex number or <code>latest</code>, may be left out</dd></div></dl></div>
+    {{template "example" index $x "simulate"}}
+  </article>
+  <article class="call" id="pm_getPaymasterStubData">
+    <div class="what"><h3><a href="#pm_getPaymasterStubData">pm_getPaymasterStubData</a></h3>
+      <p>Paymaster fields to estimate gas with, for a sponsored operation (ERC-7677).</p>
+      <dl><div><dt><code>userOperation</code></dt><dd>Gas, fees and signature optional</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    {{template "example" index $x "stub"}}
+  </article>
+  <article class="call" id="pm_getPaymasterData">
+    <div class="what"><h3><a href="#pm_getPaymasterData">pm_getPaymasterData</a></h3>
+      <p>The paymaster's approval, in the fields of <code>pm_getPaymasterStubData</code>. With it the paymaster pays for the operation. It holds for {{index $l "approval"}} minutes and covers every field but the signature.</p>
+      <dl><div><dt><code>userOperation</code></dt><dd>With gas and fees, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    {{template "example" index $x "approval"}}
+  </article>
+
+  <div class="call codes" id="bundler-errors"><h3 class="what">Errors</h3><dl>
+    <div><dt><code>-32500</code></dt><dd>Refused by EntryPoint or account</dd></div><div><dt><code>-32501</code></dt><dd>Refused by the paymaster</dd></div>
+    <div><dt><code>-32502</code></dt><dd>Breaks a rule of ERC-7562</dd></div><div><dt><code>-32503</code></dt><dd>Outside its valid time</dd></div>
+    <div><dt><code>-32504</code></dt><dd>Limit of an address or of sponsorship</dd></div><div><dt><code>-32505</code></dt><dd>Stake too low</dd></div>
+    <div><dt><code>-32506</code></dt><dd>Aggregators are not supported</dd></div><div><dt><code>-32507</code></dt><dd>Invalid signature</dd></div>
+    <div><dt><code>-32508</code></dt><dd>Paymaster deposit too low</dd></div><div><dt><code>-32521</code></dt><dd>The call reverted, estimates only</dd></div>
+    <div><dt><code>-32005</code></dt><dd>Too many requests</dd></div>
+  </dl></div>
+</section>{{end}}
+</div>
+{{end}}
+
+{{define "limit"}}<div><dt><code>limit</code></dt><dd>1 to 100, 25 when left out</dd></div>{{end}}
+{{define "after"}}<div><dt><code>after</code></dt><dd><code>next</code> of the previous response</dd></div>{{end}}
+{{define "entry point"}}<div><dt><code>entryPoint</code></dt><dd>Address of EntryPoint v0.7</dd></div>{{end}}
+{{define "chain and context"}}<div><dt><code>chainId</code></dt><dd>In hex</dd></div><div><dt><code>context</code></dt><dd>Empty object</dd></div>{{end}}
+
+{{/* A request with its answer. The first one of the page is open. */}}
+{{define "example"}}{{if .Path}}<div class="code">
+  <div class="cmd"><span class="forms">{{copy .Curl "curl command" "curl"}}{{if .Body}}{{copy .Body "request body" "Body"}}{{else}}{{copy .URL "URL" "URL"}}{{end}}</span><pre tabindex="0">{{.Shown}}</pre></div>
+  {{if .Answer}}<div class="reply">{{with .Op}}<span class="note"><a class="lk" href="{{path .}}">Included in block {{num .Block}}</a>, nonce used</span>{{else}}{{if not .Body}}<a class="run" href="{{.Path}}">Open</a>{{end}}{{end}}
+    <details{{if eq .Path "/api/v1/operations?outcome=failed&limit=1"}} open{{end}}><summary>{{icon "next"}}<b>Response</b> <span>{{plural .Lines "line"}}</span></summary><pre tabindex="0">{{.JSON}}</pre></details></div>{{end}}
+</div>{{end}}{{end}}

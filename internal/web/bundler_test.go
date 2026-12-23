@@ -1,12 +1,10 @@
 package web
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"html/template"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -75,6 +73,10 @@ func newServer(t *testing.T, answer func(method string) string) (*server, *recei
 	t.Helper()
 	got := &received{}
 	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet { // its status
+			http.NotFound(w, r)
+			return
+		}
 		body, _ := io.ReadAll(r.Body)
 		var q rpcRequest
 		if err := json.Unmarshal(body, &q); err != nil || r.Method != http.MethodPost {
@@ -198,7 +200,11 @@ func TestForwardError(t *testing.T) {
 func TestForwardFails(t *testing.T) {
 	check := func(name string, s *server) {
 		t.Helper()
-		if a := ask(t, s, client, send); a.code() != -32603 || a.Error.Message != "internal error" {
+		want := "internal error"
+		if name == "down" {
+			want = "the bundler does not answer now, try again shortly"
+		}
+		if a := ask(t, s, client, send); a.code() != -32603 || a.Error.Message != want {
 			t.Errorf("%s: got %+v", name, a.Error)
 		}
 	}
@@ -261,23 +267,36 @@ func TestForwardQueue(t *testing.T) {
 	for range maxRunning {
 		<-entered
 	}
-	for len(s.bundler.places) < maxRunning+maxWaiting {
+	for len(s.bundler.estimates.places) < maxRunning+maxWaiting {
 		time.Sleep(time.Millisecond)
 	}
 	time.Sleep(50 * time.Millisecond) // for a call too many to arrive
 	if n := len(got.all()); n != maxRunning {
 		t.Errorf("%d calls at a time", n)
 	}
-	if a := ask(t, s, "192.0.2.99:1000", send); a.code() != aa.Throttled {
+	if a := ask(t, s, "192.0.2.99:1000", estimate); a.code() != limitExceeded {
 		t.Errorf("beyond the queue: got %+v", a.Error)
+	}
+	// None of them is in the way of a send.
+	wg.Go(func() {
+		if a := ask(t, s, "192.0.2.99:1000", send); a.Error != nil {
+			t.Errorf("send: got %+v", a.Error)
+		}
+	})
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Error("a send waits for estimates")
 	}
 	close(release)
 	wg.Wait()
-	if n := len(got.all()); n != maxRunning+maxWaiting {
+	if n := len(got.all()); n != maxRunning+maxWaiting+1 {
 		t.Errorf("%d calls forwarded", n)
 	}
-	if len(s.bundler.places) != 0 || len(s.bundler.slots) != 0 {
-		t.Error("places are still taken")
+	for _, q := range []queue{s.bundler.sends, s.bundler.estimates} {
+		if len(q.places) != 0 || len(q.slots) != 0 {
+			t.Error("places are still taken")
+		}
 	}
 }
 
@@ -298,7 +317,7 @@ func TestForwardOneEach(t *testing.T) {
 		})
 		<-entered
 	}
-	if a := ask(t, s, client, send); a.code() != aa.Throttled || !strings.HasPrefix(a.Error.Message, "too many requests") {
+	if a := ask(t, s, client, send); a.code() != limitExceeded || !strings.HasPrefix(a.Error.Message, "too many requests") {
 		t.Errorf("a second call: got %+v", a.Error)
 	}
 	close(release)
@@ -357,7 +376,7 @@ func TestClientBudget(t *testing.T) {
 		}
 	}
 	for _, body := range []string{estimate, send} {
-		if a := ask(t, s, "192.0.2.1:2000", body); a.code() != aa.Throttled {
+		if a := ask(t, s, "192.0.2.1:2000", body); a.code() != limitExceeded {
 			t.Errorf("over budget: got %+v", a.Error)
 		}
 	}
@@ -471,7 +490,7 @@ func TestOperationInPool(t *testing.T) {
 			t.Errorf("%s: receipt %s, %+v", name, a.Result, a.Error)
 		}
 	}
-	shown := `{"blockHash":null,"blockNumber":null,"entryPoint":"` + bundle.EntryPoint + `","transactionHash":null,"userOperation":{"nonce":"0x1"}}`
+	shown := `{"blockHash":null,"blockNumber":null,"entryPoint":"` + entryPoint + `","transactionHash":null,"userOperation":{"nonce":"0x1"}}`
 
 	check("unknown", "null")
 	for state, want := range map[string]string{
@@ -509,10 +528,196 @@ func TestOperationInPool(t *testing.T) {
 	}
 }
 
+func TestApprove(t *testing.T) {
+	refusing := false
+	s, got := newServer(t, func(string) string {
+		if refusing {
+			return `"error":{"code":-32504,"message":"no"}`
+		}
+		return `"result":{}`
+	})
+	ask7677 := func(from, sender, factory string) *rpcError {
+		clear(s.bundler.spent)
+		return ask(t, s, from, fmt.Sprintf(
+			`{"id":1,"method":"pm_getPaymasterData","params":[{"sender":%q,"factory":%s},"0xe","0x1",{}]}`, sender, factory)).Error
+	}
+	refusing = true
+	for range clientApprovals {
+		ask7677(client, "0xA", `"0xf"`) // costs nothing
+	}
+	refusing = false
+	for i := range clientNewAccounts {
+		for range 2 {
+			if e := ask7677(client, fmt.Sprint("0xA", i), `"0xf"`); e != nil {
+				t.Fatalf("account %d: %v", i, e)
+			}
+		}
+	}
+	if e := ask7677(client, "0xb", `"0xf"`); e == nil || !strings.Contains(e.Message, "new accounts") {
+		t.Errorf("one account more: %v", e)
+	}
+	for i := range clientApprovals - 2*clientNewAccounts {
+		if e := ask7677(client, "0xb", "null"); e != nil {
+			t.Fatalf("operation %d: %v", i, e)
+		}
+	}
+	n := len(got.all())
+	if e := ask7677(client, "0xb", "null"); e == nil || !strings.Contains(e.Message, fmt.Sprintf("at most %d sponsored", clientApprovals)) || len(got.all()) != n {
+		t.Errorf("one operation more: %v", e)
+	}
+	if e := ask7677("192.0.2.2:1", "0xb", "null"); e != nil {
+		t.Errorf("another client: %v", e)
+	}
+	for i := range clientApprovals { // tunnels give a /48 to anybody
+		if e := ask7677(fmt.Sprintf("[2001:db8:1:%x::1]:1", i), "0xb", "null"); e != nil {
+			t.Fatalf("network %d: %v", i, e)
+		}
+	}
+	if e := ask7677("[2001:db8:1:ffff::1]:1", "0xb", "null"); e == nil {
+		t.Error("another network of the same /48 got more")
+	}
+	if e := ask7677("[2001:db8:2::1]:1", "0xb", "null"); e != nil {
+		t.Errorf("another /48: %v", e)
+	}
+	stub := `{"id":1,"method":"pm_getPaymasterStubData","params":[{},"0xe","0x1",{}]}`
+	if a := ask(t, s, client, stub); a.Error != nil {
+		t.Errorf("stub: %v", a.Error)
+	}
+
+	s.bundler.day = s.bundler.day.Add(-24 * time.Hour)
+	if e := ask7677(client, "0xb", `"0xf"`); e != nil {
+		t.Errorf("the next day: %v", e)
+	}
+}
+
+func TestAPIBundler(t *testing.T) {
+	const start = `{"address":"0xad","fees":{"maxFeePerGas":"9","maxPriorityFeePerGas":"2"}`
+	status := start + "}"
+	var paths []string
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.String())
+		if r.URL.Path != "/status" {
+			status = `{"sender":"0x01","sponsored":false,"reason":"why"}`
+		}
+		io.WriteString(w, status)
+	}))
+	defer listener.Close()
+	s := &server{rpcDB: &memoryDB{}, bundler: newBundler(listener.URL + "/")}
+	get := func(query string) (int, string) {
+		rec := httptest.NewRecorder()
+		s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/bundler"+query, nil))
+		return rec.Code, rec.Body.String()
+	}
+	code, body := get("")
+	if code != 200 || !strings.Contains(body, `"verificationGas":12000000`) || !strings.Contains(body, `"maxFeePerGas":"9"`) || strings.Contains(body, "sponsorship") {
+		t.Errorf("%d %s", code, body)
+	}
+	for _, query := range []string{"?sender=", "?sender=0x1", "?sender=" + entryPoint + "&factory=/../status"} {
+		if code, _ := get(query); code != 400 {
+			t.Errorf("%s: %d", query, code)
+		}
+	}
+	code, body = get("?sender=" + entryPoint + "&factory=" + entryPoint)
+	if code != 200 || !strings.Contains(body, `"account":{"sender":"0x01","sponsored":false,"reason":"why"}`) {
+		t.Errorf("%d %s", code, body)
+	}
+	address := strings.ToLower(entryPoint)
+	if want := []string{"/status", "/sponsorship/" + address + "?factory=" + address}; !slices.Equal(paths, want) {
+		t.Errorf("asked for %v", paths)
+	}
+
+	// The methods of ERC-7677 are named only where they do something.
+	const unknown = `{"id":1,"method":"eth_call"}`
+	if a := ask(t, s, client, unknown); strings.Contains(a.Error.Message, "pm_") {
+		t.Errorf("got %q", a.Error.Message)
+	}
+	s.cache, status = cache{}, start+`,"sponsorship":{}}`
+	if a := ask(t, s, client, unknown); a.code() != -32601 || !strings.Contains(a.Error.Message, "pm_getPaymasterData") {
+		t.Errorf("got %+v", a.Error)
+	}
+
+	s.bundler = nil
+	if code, _ := get(""); code != 404 {
+		t.Errorf("without a bundler: %d", code)
+	}
+}
+
+// The page and the REST API tell where an operation stands before it is
+// indexed, and none of its fields.
+func TestPending(t *testing.T) {
+	s, _ := newServer(t, accept)
+	db := &memoryDB{}
+	s.rpcDB = db
+	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{}, nil })
+	h := s.handler()
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path+strings.ToUpper(opHash[2:]), nil))
+		return rec
+	}
+	at := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	const sender = "0xa11ce00000000000000000000000000000000001"
+	db.pool = []store.PoolOp{{
+		Hash: opHash, Sender: sender, Nonce: "987654321", Paymaster: "0xfeed", Received: at, Updated: at.Add(time.Minute),
+		UserOp: json.RawMessage(`{"callData":"0xsecret"}`),
+	}}
+	db.pool[0].Max, db.pool[0].Tip = 424242424, 424242424
+	for _, c := range []struct {
+		state, reason, want, page string
+	}{
+		{store.Pending, "", "", "Waiting"},
+		{store.Sent, "", "", "Sent"},
+		{store.Included, "", "", "Sent"},
+		{store.Failed, "AA23 reverted: <b>", `"reason":"AA23 reverted: \u003cb\u003e",`, "validation reverted</b>"},
+		{store.Dropped, "expires too soon", `"reason":"expires too soon",`, "Not included within its valid time"},
+	} {
+		db.pool[0].State, db.pool[0].Reason = c.state, c.reason
+		want := `{"operations":[],"pool":{` + c.want + `"received":"2026-12-23T10:00:00Z","sender":"` + sender +
+			`","state":"` + c.state + `","updated":"2026-12-23T10:01:00Z"}}` + "\n"
+		if rec := get("/api/v1/operations/0x"); rec.Code != 200 || rec.Body.String() != want {
+			t.Errorf("%s: %d %s", c.state, rec.Code, rec.Body)
+		}
+		rec := get("/op/0x")
+		body := rec.Body.String()
+		if rec.Code != 200 || !strings.Contains(body, sender) || !strings.Contains(body, c.page) {
+			t.Errorf("%s: page %d", c.state, rec.Code)
+		}
+		for _, field := range []string{"secret", "987654321", "424242424", "0xfeed", "&lt;b&gt;"} {
+			if strings.Contains(body, field) {
+				t.Errorf("%s: the page shows %s", c.state, field)
+			}
+		}
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/rpc", strings.NewReader(byHash("eth_getUserOperationByHash"))))
+	if !strings.Contains(rec.Body.String(), `"result":null`) {
+		t.Errorf("the RPC answers %s", rec.Body)
+	}
+
+	// The index takes over, but for an event of another contract and for a
+	// reverted bundle of an operation that still waits.
+	for _, c := range []struct {
+		name, state string
+		op          store.Op
+		gone        bool
+	}{
+		{"included", store.Pending, store.Op{EntryPoint: bundle.EntryPoint, Outcome: aa.Success}, true},
+		{"false event", store.Pending, store.Op{EntryPoint: "0x01", Outcome: aa.Success}, false},
+		{"reverted before", store.Pending, store.Op{EntryPoint: bundle.EntryPoint, Outcome: aa.Reverted}, false},
+		{"reverted", store.Failed, store.Op{EntryPoint: bundle.EntryPoint, Outcome: aa.Reverted}, true},
+	} {
+		db.pool[0].State, c.op.Hash = c.state, opHash
+		db.indexed = []store.Op{c.op}
+		if o, err := s.pending(context.Background(), opHash); err != nil || (o == nil) != c.gone {
+			t.Errorf("%s: got %+v, %v", c.name, o, err)
+		}
+	}
+}
+
 // A batch of receipts ends before they are too large together. The logs of the
 // operation count twice, as the reply holds them twice.
 func TestReadLimit(t *testing.T) {
-	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Success, TxHash: "0xc", Nonce: "1", GasCost: "1", LogEnd: 1, UserOp: json.RawMessage(`{}`)}}}
+	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Success, TxHash: "0xc", EntryPoint: bundle.EntryPoint, Nonce: "1", GasCost: "1", LogEnd: 1, UserOp: json.RawMessage(`{}`)}}}
 	s := &server{rpcDB: db}
 	receipt := byHash("eth_getUserOperationReceipt")
 	batch := "[" + strings.Repeat(receipt+",", 49) + receipt + "]"
@@ -541,15 +746,14 @@ func TestHandler(t *testing.T) {
 	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{}, nil })
 	h := s.handler()
 	for path, code := range map[string]int{
-		"/developers":                          200,
-		"/none":                                404,
-		"/api/v1/none":                         404,
-		"/static/style.css":                    200,
-		"/static/site.js":                      200,
-		"/static/fonts/geist.woff2":            200,
-		"/static/fonts/":                       404,
-		"/static/%2e%2e/templates/layout.html": 404,
-		"/static/%2e%2e/static/style.css":      404,
+		"/none":                                 404,
+		"/api/v1/none":                          404,
+		"/static/style.css":                     200,
+		"/static/site.js":                       200,
+		"/static/fonts/instrument-sans-1.woff2": 200,
+		"/static/fonts/":                        404,
+		"/static/%2e%2e/templates/layout.html":  404,
+		"/static/%2e%2e/static/style.css":       404,
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -572,35 +776,6 @@ func TestHandler(t *testing.T) {
 		// The policy stops inline scripts.
 		if strings.Contains(rec.Body.String(), "<script>") {
 			t.Errorf("%s: inline script", path)
-		}
-	}
-}
-
-func TestOtherCalls(t *testing.T) {
-	op := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/op.html"))
-	v := view(store.Op{ValidationCalls: []aa.CallStat{{To: "0x02", Name: "sha256", Count: 1}, {Name: "Other calls", Count: 7}}})
-	var buf bytes.Buffer
-	if err := op.ExecuteTemplate(&buf, "layout", page{Data: map[string]any{"Op": v}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{`sha256 <span class="faint">precompile</span>`, `Other calls <span class="soft">×7</span>`} {
-		if !strings.Contains(buf.String(), want) {
-			t.Errorf("no %s", want)
-		}
-	}
-}
-
-func TestDevelopersPage(t *testing.T) {
-	developers := template.Must(template.New("").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/developers.html"))
-	for _, enabled := range []bool{false, true} {
-		var buf bytes.Buffer
-		if err := developers.ExecuteTemplate(&buf, "layout", page{Data: "https://example.org", Bundler: enabled}); err != nil {
-			t.Fatal(err)
-		}
-		for _, method := range []string{"eth_sendUserOperation", "eth_estimateUserOperationGas"} {
-			if strings.Contains(buf.String(), method) != enabled {
-				t.Errorf("with a bundler %t: %s", enabled, method)
-			}
 		}
 	}
 }

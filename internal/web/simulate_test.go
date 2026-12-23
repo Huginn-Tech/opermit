@@ -1,0 +1,153 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/internal/bundle"
+	"github.com/Huginn-Tech/cupel/internal/store"
+)
+
+const refusedAnswer = `"result":{"outcome":"refused","step":"validation","code":-32507,"reason":"AA24 signature error","field":"verificationGasLimit",
+	"changes":[{"field":"verificationGasLimit","value":"0x1645eb"}],"block":194959,"userOpHash":"0x2f8bef24d3e5338ba95e7ab7d62e8f9b2c02de0fdc5d8ce4e2e5fcbfb3bb8d11",
+	"scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
+	"gas":{"accountValidation":604200,"preVerification":92842},
+	"validationCalls":[{"to":"0xdc1ccdcebaff06356563a85489f329dda01be18c","selector":"0x5ade6633","count":1,"gas":590000}],
+	"stopped":{"to":"0xdc1ccdcebaff06356563a85489f329dda01be18c","selector":"0x5ade6633","error":"out of gas"},
+	"payer":"0x492263885c6134b307bb8469948e6cdcc5ac3e19","prefund":"3600000000000000"}`
+
+// simulateServer has the operation of the templates in its index.
+func simulateServer(t *testing.T, answer string) (http.Handler, *received) {
+	s, got := newServer(t, func(string) string { return answer })
+	op, _ := json.Marshal(map[string]string{
+		"sender": "0x492263885c6134b307bb8469948e6cdcc5ac3e19", "nonce": "0x5", "callData": "0x", "callGasLimit": "0x10000",
+		"verificationGasLimit": "0x180000", "preVerificationGas": "0x20000", "maxFeePerGas": "0x3b9aca00", "maxPriorityFeePerGas": "0x3b9aca00",
+		"signature": "0x" + strings.Repeat("a0", 2420),
+	})
+	s.rpcDB = &memoryDB{indexed: []store.Op{
+		{Hash: sampled, EntryPoint: bundle.EntryPoint, Block: 194960, UserOp: op}, {Hash: sampledGas, EntryPoint: bundle.EntryPoint, Block: 200610, UserOp: op},
+	}}
+	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 200000}, nil })
+	return s.handler(), got
+}
+
+func visit(h http.Handler, path string) string {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	return rec.Body.String()
+}
+
+func submit(h http.Handler, form url.Values) string {
+	r := httptest.NewRequest(http.MethodPost, "/simulate", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec.Body.String()
+}
+
+func has(t *testing.T, page string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(page, w) {
+			t.Errorf("no %q in the page", w)
+		}
+	}
+}
+
+func TestSimulatePage(t *testing.T) {
+	h, got := simulateServer(t, refusedAnswer)
+	page := visit(h, "/simulate?t=gas")
+	has(t, page, `<a href="/simulate?t=gas" aria-current="true">Low gas limit</a>`, `data-line="6"`, "&#34;verificationGasLimit&#34;: &#34;0x927c0&#34;",
+		"AA24 signature error", "The verifier ran out of gas and the account took that for a wrong signature.", "MLDSA44Verifier", "ML-DSA-44",
+		`<span class="mono">validateUserOp</span>`, `<span class="bad">out of gas</span>`, "1,459,691", `value="verificationGasLimit 0x1645eb"`, "Not reached",
+		`<option value="200609" selected>Block 200,609</option>`, "2,420</span></span>")
+	if strings.Contains(page, "style=") {
+		t.Error("an inline style, which the policy refuses")
+	}
+	calls := got.all()
+	if len(calls) != 1 || !strings.HasSuffix(calls[0], `"0x30fa1"]`) || !strings.Contains(calls[0], "cupel_simulateUserOperation") {
+		t.Fatalf("the bundler got %d calls", len(calls))
+	}
+	// Everybody gets the same answer to a template, and to an operation.
+	for range 30 {
+		visit(h, "/simulate?t=gas")
+		visit(h, "/simulate")
+		visit(h, "/simulate?h="+sampled)
+	}
+	if n := len(got.all()); n != 3 {
+		t.Errorf("the bundler got %d calls", n)
+	}
+	has(t, visit(h, "/simulate?h=0x"+strings.Repeat("1", 64)), "No v0.7 operation with this hash", "Valid")
+}
+
+func TestSimulateForm(t *testing.T) {
+	h, got := simulateServer(t, refusedAnswer)
+	op := "{\r\n  \"sender\": \"0x492263885c6134b307bb8469948e6cdcc5ac3e19\",\r\n  \"verificationGasLimit\" : \"0x1\",\r\n  \"signature\": \"0xab\"\r\n}"
+	page := submit(h, url.Values{"op": {op}, "block": {"latest"}, "at": {"77"}, "use": {"verificationGasLimit 0x1645eb callGasLimit 0x36d3 nonce <b>"}})
+	has(t, page, "&#34;verificationGasLimit&#34;: &#34;0x1645eb&#34;", "&#34;callGasLimit&#34;: &#34;0x36d3&#34;,\n  &#34;sender&#34;", `<option value="77">Block 77</option>`, `data-line="4"`)
+	if calls := got.all(); len(calls) != 1 || !strings.HasSuffix(calls[0], `"latest"]`) || !strings.Contains(calls[0], `"0x36d3"`) {
+		t.Errorf("the bundler got %q", calls)
+	}
+
+	for text, want := range map[string]string{
+		"":                                   "No operation",
+		"{\r\n\"sender\": \"0x\",\r\nnonce}": "Not valid JSON, line 3",
+		`[1]`:                                "No operation in this JSON",
+		"null":                               "No operation in this JSON",
+		`{"sender":"0x",` + "\r\n" + `"nonce":5}`: "nonce is not a string, line 2",
+		`{"initCode":"0x"}`:                       "initCode is not a field of the v0.7 RPC format, line 1",
+		`{"params":[{"sender":"0x"},"0x01"]}`:     "EntryPoint v0.7 only",
+		strings.Repeat(" ", 1+64<<10) + "{}":      "More than 64 KB",
+		strings.Repeat("\"", 256<<10):             "More than 64 KB",
+		"</textarea><script>x":                    "Not valid JSON, line 1",
+	} {
+		page := submit(h, url.Values{"op": {text}, "block": {"latest"}})
+		has(t, page, `id="problem">`+want+`</p>`)
+		if strings.Contains(page, "<script>x") {
+			t.Error("the text is not escaped")
+		}
+	}
+	if n := len(got.all()); n != 1 {
+		t.Errorf("the bundler got %d calls", n)
+	}
+
+	h, _ = simulateServer(t, `"error":{"code":-32602,"message":"invalid field nonce","data":{"field":"nonce"}}`)
+	has(t, submit(h, url.Values{"op": {"[{\n\"sender\":\"0x\",\n\"nonce\":\"5\"}, \"" + entryPoint + "\"]"}}), "Invalid field nonce, line 3", "No answer yet")
+	h, _ = simulateServer(t, `"error":{"code":-32000,"message":""}`)
+	has(t, visit(h, "/simulate"), "No reason given")
+	h, _ = simulateServer(t, `"unknown":1`)
+	has(t, visit(h, "/simulate"), "No answer. Try again shortly.")
+}
+
+// A form is worked on before its client's budget is asked.
+func TestChangeIsBounded(t *testing.T) {
+	text := "{" + strings.Repeat(`"nonce":null,`, 4500) + "}"
+	values := strings.Fields(strings.Repeat("nonce 0x"+strings.Repeat("1", 64)+" ", 1000))
+	started := time.Now()
+	got := change(text, values)
+	if took := time.Since(started); took > time.Second || len(got) > len(text)+70*len(opFields) {
+		t.Errorf("%d bytes became %d in %s", len(text), len(got), took)
+	}
+	if got := change(`{"nonce":null}`, []string{"nonce", "0x5"}); got != `{"nonce": "0x5"}` {
+		t.Error(got)
+	}
+}
+
+func TestSimulateNeedsBundler(t *testing.T) {
+	s := &server{rpcDB: &memoryDB{}}
+	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 1}, nil })
+	has(t, visit(s.handler(), "/simulate"), "No page at this address.")
+}
+
+func TestSimulateCurl(t *testing.T) {
+	a := simulated{Op: opPage{Fields: map[string]string{"sender": "0x'; rm x"}}}
+	if c := a.Curl("https://example.org"); strings.Count(c, "'") != 4 || !strings.Contains(c, "cupel_simulateUserOperation") {
+		t.Error(c)
+	}
+}

@@ -1,0 +1,51 @@
+{{define "main"}}{{with .Data}}
+<div class="simulate">
+<form class="sheet edit" id="simulate" method="post" action="/simulate">
+  <header class="sec"><h2>User operation</h2><p>v0.7</p></header>
+  {{with .Templates}}<nav class="seg" id="templates" aria-label="Templates">{{range .}}<a href="/simulate?t={{.Key}}"{{if $.Data.Current .}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
+  <textarea class="mono" name="op" wrap="off" data-line="{{.Line}}" maxlength="65536" spellcheck="false" autocomplete="off" aria-label="User operation as JSON" aria-describedby="problem">
+{{.Text}}</textarea>
+  <p class="bytes" id="size">{{with .Answer}}<span><span data-size>{{num .Size}}</span> <span class="dim">of {{num .MaxSize}} bytes</span></span><span class="dim">signature <span data-size="signature">{{num .Op.SignatureBytes}}</span></span>{{else}}{{dash}}{{end}}</p>
+  <div class="send">
+    <span class="state"><select name="block" aria-label="State"><option value="latest"{{if .Latest}} selected{{end}}>Latest block</option>{{with .At}}<option value="{{.}}"{{if not $.Data.Latest}} selected{{end}}>Block {{num .}}</option>{{end}}</select>{{icon "next"}}</span>
+    <input type="hidden" name="at" value="{{.At}}">
+    <button class="btn main run" type="submit">Simulate</button>
+  </div>
+  <p class="problem bad" id="problem">{{.Problem}}</p>
+</form>
+<div id="answer">{{with .Answer}}{{$a := .}}
+<section class="sheet verdict" aria-label="Outcome">
+  <header class="sec id">{{.Badge}}{{with .UserOpHash}}<span class="hash whole">{{.}}</span><span class="hash part" data-tip="{{.}}">{{short .}}</span>{{copy . "operation hash"}}{{end}}
+    <div class="acts"><button class="btn" type="button" data-copy="{{.Curl $.Base}}" aria-label="Copy request">{{icon "copy"}}curl</button></div></header>
+  <dl class="facts">
+    <div><dt>Account</dt><dd>{{address .Op.Sender "account" "full"}}<span class="note">Block <a class="lk" href="/block/{{.Block}}">{{num .Block}}</a></span></dd></div>
+    <div{{if gt .Op.Calls 1}} class="several"{{end}}><dt>Call</dt><dd><div class="lines">{{range .Op.Requests}}<p>{{template "request" .}}</p>{{end}}{{if gt .Op.CallsLeft 0}}<p class="dim">{{num .Op.CallsLeft}} more</p>{{end}}</div></dd></div>
+    <div><dt>Signature</dt><dd>{{num .Op.SignatureBytes}} bytes <span>{{with .Scheme}}<a class="lk" href="/operations?scheme={{.}}">{{.}}</a>{{if $a.Verifier}}, {{end}}{{end}}{{if .Verifier}}{{address .Verifier "contract"}}{{end}}</span></dd></div>
+    {{with .Reason}}<div class="why"><dt>Reason</dt><dd><b class="raw">{{.}}</b>{{with $a.Meaning}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
+    {{if .Stopped}}<div><dt>Stopped at</dt><dd>{{with .Within}}<span class="mono">{{.}}</span>{{icon "next"}}{{end}}<span>{{.At}}</span>{{with .Said}}<span class="bad">{{.}}</span>{{end}}</dd></div>{{end}}
+    {{with .Proposed}}<div class="change"><dt>Change</dt><dd>{{range .}}<span class="to"><span class="mono">{{.Field}}</span>{{with .Was}}<span class="dim">{{.}}</span>{{icon "next"}}{{end}}<b>{{.Value}}</b></span>{{end}}<button class="btn" form="simulate" name="use" value="{{$a.Use}}">Use</button>{{if $a.Op.SignatureBytes}}<p>The signature has to be over the changed operation.</p>{{end}}</dd></div>{{end}}
+    {{if eq .Outcome "accepted"}}<div><dt>Valid until</dt><dd>{{.Until}}</dd></div>{{end}}
+  </dl>
+  {{.States}}
+  <div class="figs">
+    <div><h2>Validation gas</h2><p class="fig{{if not .Gas.Account}} word{{end}}">{{if .Gas.Account}}{{num .Gas.Account}}{{else}}–{{end}}</p></div>
+    <div><h2>Fee payer</h2><p class="fig word">{{if .Op.Paymaster}}{{address .Op.Paymaster "paymaster"}}{{else}}Account{{end}}</p></div>
+    <div><h2 data-tip="All gas limits at maxFeePerGas">Highest fee</h2><p class="fig word">{{qms .Prefund}}<small>QMS</small></p></div>
+  </div>
+</section>
+{{with .GasRows}}<section class="sheet">
+  <header class="sec"><h2>Gas</h2>{{if gt (len $a.ValidationCalls) 1}}<p class="nest">Calls include the calls made inside them</p>{{end}}</header>
+  <div class="tw"><table class="gas">
+    <thead><tr><th class="phase">Phase</th><th class="share">Of gas used</th><th class="used e">Used</th><th class="limit e">Limit</th><th class="of e">Of limit</th></tr></thead>
+    <tbody>{{range .}}
+      <tr{{with .Class}} class="{{.}}"{{end}}>
+        <td>{{if .Call}}<span class="in"><span>{{.Who}}</span><span class="dim">{{.What}}{{if gt .Call.Count 1}} <span class="n">{{plural .Call.Count "call"}}</span>{{end}}{{with .Bad}} <span class="n bad">{{.}}</span>{{end}}</span></span>{{else if .Tip}}<span data-tip="{{.Tip}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td>
+        <td class="share">{{if .Call}}{{.Bar}}{{else}}<span class="track">{{.Bar}}</span>{{end}}</td><td class="e">{{num .Used}}</td>
+        <td class="e">{{if .Limit}}<span{{if .Low}} class="bad"{{end}}>{{num .Limit}}</span>{{end}}</td><td class="e">{{if .Limit}}<span class="{{if .Low}}bad{{else}}mid{{end}}">{{.OfLimit}}</span>{{.Dial}}{{end}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+</section>{{end}}
+{{else}}<section class="sheet"><header class="sec"><h2>Outcome</h2></header>{{empty "No answer yet"}}</section>{{end}}</div>
+</div>
+<script src="{{asset "simulate.js"}}" defer></script>
+{{end}}{{end}}

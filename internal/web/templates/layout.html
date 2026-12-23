@@ -4,70 +4,75 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="Outcome, revert reason, fee payer, gas and validation cost of every ERC-4337 user operation on QMS Testnet.">
-<link rel="icon" href="/static/mark.svg" type="image/svg+xml">
-<link rel="preload" href="/static/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/static/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/site.js"></script>
+<meta name="description" content="ERC-4337 user operations on QMS Testnet, with post-quantum signatures: outcome, failure reason, fee payer and validation gas of every operation.">
+<meta name="theme-color" content="#0b3b2b">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:image" content="{{.Base}}/static/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/touch.png">
+<link rel="preload" href="/static/fonts/instrument-sans-1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/chivo-mono-1.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "style.css"}}">
+<script src="{{asset "site.js"}}"></script>
 </head>
-<body>
-<svg hidden>
-  <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.5" y="5.5" width="8" height="8" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.2v-.2A1.5 1.5 0 0 0 9 1.5H4A2.5 2.5 0 0 0 1.5 4v5A1.5 1.5 0 0 0 3 10.5h.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
-  <symbol id="i-ok" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
-  <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
-  <symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor"/></symbol>
-</svg>
+<body{{if .Live.Late}} class="late"{{end}} data-state="{{.Live}}">
+<svg width="0" height="0" hidden>
+{{template "signs"}}</svg>
+<div class="vh" id="say" role="status"></div>
+<a class="skip" href="#content">Skip to content</a>
 <header class="top"><div class="wrap">
-  <a class="brand" href="/">{{template "mark"}}Cupel</a>
-  <span class="net">QMS Testnet</span>
-  {{block "topsearch" .}}{{template "search" .}}{{end}}
-  <nav>
-    <a href="/operations">Operations</a>
-    <a href="/developers">API</a>
+  <a class="brand" href="/" aria-label="Cupel, home">{{template "logo" 27}}</a>
+  <button class="icon burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav">{{icon "menu"}}</button>
+  <nav class="nav" id="nav" aria-label="Main">
+    {{range menu}}<a href="{{.Href}}"{{if eq .Text $.Menu}} aria-current="true"{{end}}>{{.Text}}</a>{{end}}
   </nav>
-  <button class="theme" type="button" aria-label="Switch theme"><svg><use href="#i-theme"/></svg></button>
+  <div class="end">
+    <button class="icon look" type="button" aria-label="Search" data-tip="Search /">{{icon "find"}}</button>
+    <a class="net" href="/block/{{.Status.Head}}" data-tip="Latest block"><b>QMS Testnet</b><span data-head>{{num .Status.Head}}</span></a>
+    <button class="icon theme" type="button" aria-label="Switch between light and dark">{{icon "theme"}}</button>
+  </div>
 </div></header>
-<main class="wrap">{{template "main" .}}</main>
+<div class="band"><div class="wrap">
+  <div class="title"><h1>{{.Heading}}</h1>{{with .Note}}<span class="count">{{.}}</span>{{end}}{{if .Tab}}<nav class="also" aria-label="Developers">{{range tabs}}<a href="{{.Href}}"{{if eq .Text $.Tab}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}</div>
+  <form class="find" action="/search" role="search">
+    {{icon "find"}}
+    <input name="q" value="{{.Query}}" placeholder="Hash, address, block, verifier, signature size or reason" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sug" aria-label="Search" maxlength="200" autocomplete="off" spellcheck="false">
+    <kbd>/</kbd>
+    <div class="sug" id="sug" role="listbox" aria-label="Matches" hidden></div>
+  </form>
+</div></div>
+<main id="content" tabindex="-1"><div class="wrap" id="main">
+{{template "main" .}}
+</div></main>
 <footer class="foot"><div class="wrap">
-  <span>Cupel · ERC-4337 user operations on QMS Testnet</span>
-  <span>Block {{num .Status.Head}} · finalized {{num .Status.Finalized}} · <a href="https://huginn.tech">Huginn Tech</a></span>
+  <div>
+    <a class="brand" href="/" aria-label="Cupel, home">{{template "logo" 24}}</a>
+    <p>ERC-4337 on QMS Testnet, chain ID 19480</p>
+    <p>By <a href="https://huginn.tech">Huginn</a>, {{with source}}<a href="{{.}}/blob/main/LICENSE">Apache-2.0</a>{{else}}Apache-2.0{{end}}</p>
+  </div>
+  <ul>
+    <li><h2>Operations</h2><a href="/operations">User operations</a><a href="/blocks">Blocks</a><a href="/validation">Validation</a><a href="/reasons">Failure reasons</a></li>
+    <li><h2>ERC-4337</h2><a href="/accounts">Accounts</a><a href="/paymasters">Paymasters</a><a href="/bundlers">Bundlers</a><a href="/entrypoints">EntryPoints</a><a href="/factories">Factories</a></li>
+    <li><h2>Developers</h2>{{range tabs}}<a href="{{.Href}}">{{.Text}}</a>{{end}}<a href="/try">Try</a>{{with source}}<a href="{{.}}">Source</a>{{end}}</li>
+  </ul>
 </div></footer>
 </body>
 </html>{{end}}
 
-{{define "mark"}}<svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 10.5h5.2c1.3 2 2.9 3 4.8 3s3.5-1 4.8-3H22l-2.2 9.5H4.2z"/><circle cx="12" cy="7.3" r="3.3"/></svg>{{end}}
+{{define "logo"}}<svg height="{{.}}" viewBox="0 0 98 27" fill="currentColor" role="img" aria-label="Cupel"><path d="M0 0H4A20 20 0 0 0 24 20V24H12A12 12 0 0 1 0 12Z"/><circle class="bead" cx="17" cy="7" r="7"/><path transform="translate(33 21)" d="M9.89 0.31Q7.27 0.31 5.24 -0.89Q3.21 -2.08 2.06 -4.18Q0.9 -6.27 0.9 -9Q0.9 -11.72 2.06 -13.81Q3.21 -15.91 5.23 -17.1Q7.25 -18.3 9.87 -18.3Q11.72 -18.3 13.31 -17.64Q14.91 -16.99 16.1 -15.82Q17.3 -14.65 17.94 -13.13L14.67 -11.92Q14.24 -12.88 13.52 -13.58Q12.8 -14.29 11.87 -14.69Q10.95 -15.09 9.87 -15.09Q8.3 -15.09 7.08 -14.3Q5.86 -13.52 5.18 -12.16Q4.5 -10.79 4.5 -9Q4.5 -7.2 5.19 -5.82Q5.89 -4.45 7.12 -3.66Q8.35 -2.88 9.95 -2.88Q11.05 -2.88 11.96 -3.3Q12.88 -3.73 13.58 -4.47Q14.29 -5.22 14.73 -6.19L17.99 -5.01Q17.35 -3.44 16.15 -2.24Q14.96 -1.03 13.36 -0.36Q11.77 0.31 9.89 0.31ZM23.77 0.31Q22.23 0.31 21.16 -0.31Q20.1 -0.93 19.53 -2.22Q18.97 -3.52 18.97 -5.58L18.97 -12.85L22.36 -12.85L22.36 -6.27Q22.36 -4.99 22.65 -4.25Q22.95 -3.52 23.5 -3.2Q24.06 -2.88 24.75 -2.88Q26.09 -2.85 26.78 -3.69Q27.47 -4.52 27.47 -6.12L27.47 -12.85L30.87 -12.85L30.87 0L27.68 0L27.55 -1.75Q26.91 -0.77 25.94 -0.23Q24.98 0.31 23.77 0.31ZM33.02 5.14L33.02 -12.85L36.21 -12.85L36.37 -11.03Q37.01 -12.05 38 -12.61Q38.99 -13.16 40.3 -13.16Q42.07 -13.16 43.37 -12.34Q44.67 -11.51 45.39 -10.01Q46.11 -8.51 46.11 -6.42Q46.11 -4.37 45.39 -2.85Q44.67 -1.34 43.37 -0.51Q42.07 0.31 40.3 0.31Q39.01 0.31 38.04 -0.23Q37.06 -0.77 36.42 -1.75L36.42 5.14ZM39.42 -2.8Q40.35 -2.8 41.06 -3.26Q41.76 -3.73 42.17 -4.55Q42.58 -5.37 42.58 -6.42Q42.58 -7.48 42.19 -8.3Q41.79 -9.12 41.08 -9.57Q40.37 -10.02 39.45 -10.02Q38.58 -10.02 37.88 -9.56Q37.19 -9.1 36.8 -8.29Q36.42 -7.48 36.42 -6.42Q36.42 -5.37 36.8 -4.55Q37.19 -3.73 37.87 -3.26Q38.55 -2.8 39.42 -2.8ZM53.25 0.31Q51.35 0.31 49.88 -0.55Q48.42 -1.41 47.58 -2.93Q46.75 -4.45 46.75 -6.42Q46.75 -8.4 47.61 -9.92Q48.47 -11.44 49.97 -12.3Q51.48 -13.16 53.43 -13.16Q55.13 -13.16 56.55 -12.27Q57.98 -11.39 58.84 -9.68Q59.7 -7.97 59.7 -5.53L50.29 -5.53Q50.42 -4.24 51.4 -3.48Q52.38 -2.72 53.61 -2.72Q54.66 -2.72 55.33 -3.17Q56 -3.62 56.36 -4.34L59.39 -3.16Q58.85 -2.08 57.99 -1.3Q57.13 -0.51 55.95 -0.1Q54.77 0.31 53.25 0.31ZM50.47 -8.04L56.03 -8.04Q55.95 -8.84 55.51 -9.33Q55.08 -9.82 54.48 -10.05Q53.89 -10.28 53.33 -10.28Q52.79 -10.28 52.16 -10.06Q51.53 -9.84 51.05 -9.35Q50.58 -8.87 50.47 -8.04ZM60.78 0L60.78 -17.99L64.17 -17.99L64.17 0Z"/></svg>{{end}}
 
-{{define "search"}}<form class="search" action="/search" role="search">
-  <svg><use href="#i-search"/></svg>
-  <input name="q" value="{{.Query}}" placeholder="Search by user operation hash, transaction hash or address" autocomplete="off" spellcheck="false" aria-label="Search">
-</form>{{end}}
-
-{{define "copy"}}<button class="copy" type="button" data-copy="{{.}}" aria-label="Copy"><svg><use href="#i-copy"/></svg></button>{{end}}
-
-{{/* hex shows an address or hash, shortened further on small screens. */}}
-{{define "hex"}}<span class="mono"><span class="full">{{mid .}}</span><span class="cut">{{short .}}</span></span>{{end}}
-
-{{/* address links an address to the block explorer. */}}
-{{define "address"}}{{with scan .}}<a href="{{.}}" rel="noopener">{{template "hex" $}}</a>{{else}}{{template "hex" .}}{{end}}{{template "copy" .}}{{end}}
-
-{{define "when"}}<p class="meta"><span>Block {{num .Block}}</span><span>{{utc .Time}}</span><span>{{ago .Time}} ago</span></p>{{end}}
-
-{{define "ops"}}<div class="scroll"><table class="list">
-<thead><tr><th>Status</th><th>User operation</th><th class="c2">Sender</th><th class="c3">Paid by</th><th class="r c3">Validation gas</th><th class="r c2">Gas used</th><th class="r c2">Fee</th><th class="r c1">Age</th></tr></thead>
-<tbody>
-{{range .}}<tr>
-  <td><span class="st {{.Tone}}">{{.Verdict}}</span>{{if .Cause}}<span class="why">{{.Cause}}</span>{{end}}</td>
-  <td class="mono"><a href="{{.Link}}">{{if .Hash}}{{short .Hash}}{{else}}{{short .TxHash}} #{{.Position}}{{end}}</a></td>
-  <td class="mono c2"><a href="/account/{{.Sender}}">{{short .Sender}}</a></td>
-  <td class="c3">{{if not .GasUsed}}<span class="faint">—</span>{{else if .Paymaster}}<a class="mono" href="/paymaster/{{.Paymaster}}">{{short .Paymaster}}</a>{{else}}Sender{{end}}</td>
-  <td class="r c3">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r c2">{{if .GasUsed}}{{num .GasUsed}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r c2">{{if .GasUsed}}{{fee .GasCost}}{{else}}<span class="faint">—</span>{{end}}</td>
-  <td class="r soft c1" title="{{utc .Time}}">{{ago .Time}}</td>
-</tr>
-{{else}}<tr><td colspan="8" class="soft">No user operations.</td></tr>
-{{end}}</tbody>
-</table></div>{{end}}
-
-{{define "older"}}{{if .}}<p class="more"><a href="{{.}}">Older operations</a></p>{{end}}{{end}}
+{{/* Lines of 1.5 px in the colour of the text around them. */}}
+{{define "signs"}}
+<symbol id="i-x" viewBox="0 0 9 9"><path d="M1 1l7 7M8 1L1 8"/></symbol>
+<symbol id="i-ok" viewBox="0 0 11 9"><path d="M1 4.5l3 3L10 1"/></symbol>
+<symbol id="i-none" viewBox="0 0 9 9"><path d="M1 4.5h7"/></symbol>
+<symbol id="i-back" viewBox="0 0 10 10"><path d="M1.5 3.5h4.25a2.6 2.6 0 0 1 0 5.2H3"/><path d="M3.8 1L1.3 3.5 3.8 6"/></symbol>
+<symbol id="i-copy" viewBox="0 0 14 14"><path d="M4.75 4.75h8v8h-8z"/><path d="M9.25 4.75v-3.5h-8v8h3.5"/></symbol>
+<symbol id="i-link" viewBox="0 0 14 14"><path d="M6 8a2.6 2.6 0 0 0 3.9.3l2-2a2.7 2.7 0 0 0-3.8-3.8L7 3.6"/><path d="M8 6a2.6 2.6 0 0 0-3.9-.3l-2 2a2.7 2.7 0 0 0 3.8 3.8L7 10.4"/></symbol>
+<symbol id="i-prev" viewBox="0 0 6 10"><path d="M5 1L1 5l4 4"/></symbol>
+<symbol id="i-next" viewBox="0 0 6 10"><path d="M1 1l4 4-4 4"/></symbol>
+<symbol id="i-find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="5"/><path d="M10.8 10.8L15 15"/></symbol>
+<symbol id="i-theme" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2"/><path d="M8 1.8a6.2 6.2 0 0 1 0 12.4z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-menu" viewBox="0 0 16 16"><path d="M1.5 4h13M1.5 8h13M1.5 12h13"/></symbol>
+{{end}}

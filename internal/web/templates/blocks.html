@@ -1,0 +1,22 @@
+{{define "main"}}{{with .Data}}<section class="sheet list" data-hold>
+<header class="sec tabs">{{template "tabs" .Tabs}}</header>
+<div class="held"><button type="button" class="new" data-new hidden></button></div>
+<div id="rows" data-live="{{.Live}}">
+<div class="tw"><table class="blocks-list">
+<thead><tr><th class="c-block">Block</th><th class="c-op">User operations</th><th class="c-status">Status</th><th class="c-tx">Bundle transaction</th><th class="c-bundler">Bundler</th><th class="c-vgas e">Validation gas</th><th class="c-used e"><span data-tip="Gas used by the included user operations of the block">Gas used</span></th><th class="c-age e">Age</th></tr></thead>
+<tbody>
+{{$finalized := .Finalized}}{{range .Rows}}<tr data-go data-id="{{.Number}}">
+  <td class="c-block">{{blockLink .Number}}</td>
+  <td class="c-op">{{operation .First}}{{.Plus .Ops}}</td>
+  <td class="c-status">{{.Status}}{{if gt .Number $finalized}}{{finality .Number $finalized}}{{end}}</td>
+  <td class="c-tx">{{transaction .TxHash}}{{.Plus .Bundles}}</td>
+  <td class="c-bundler">{{address .Bundler "bundler"}}{{.Plus .Bundlers}}</td>
+  <td class="e strong">{{vgas .ValidationGas}}</td>
+  <td class="c-used e">{{if .GasUsed}}{{num .GasUsed}}{{else}}{{dash}}{{end}}</td>
+  <td class="c-age e">{{age .Time}}</td></tr>
+{{else}}<tr><td class="empty" colspan="8">No blocks</td></tr>
+{{end}}</tbody>
+</table></div>
+{{if .More.Href}}{{.More.Draw}}{{end}}
+</div>
+</section>{{end}}{{end}}

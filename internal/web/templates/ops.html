@@ -1,0 +1,17 @@
+{{define "main"}}{{with .Data}}<section class="sheet list" data-hold>
+<header class="sec tabs">{{template "tabs" .Tabs}}<div class="acts"><a class="btn" href="{{.JSON}}" data-tip="Latest 100">JSON</a></div></header>
+<form class="filters" action="/operations" autocomplete="off" data-auto>
+  <div class="seg" role="group" aria-label="Status">{{range .Status}}<a href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Text}}<span class="widest" id="n-{{or .ID "all"}}" data-live="ops" data-widest="{{num .Widest}}">{{num .N}}</span></a>{{end}}</div>
+  {{range .Pickers}}<label class="pick {{.Key}}{{if .Value}} on{{end}}"{{if .Value}} data-tip="{{.Name}}: {{.Full}}"{{end}}><span>{{if .Value}}<span class="of">{{.Name}}: </span>{{.Text}}{{else}}{{.Name}}{{end}}</span>{{icon "next"}}
+    <select name="{{.Key}}" aria-label="{{.Name}}"><option value="">{{.Name}}: all</option>{{$value := .Value}}{{range .Options}}<option value="{{.Value}}"{{if eq .Value $value}} selected{{end}}>{{.Text}}</option>{{end}}</select></label>
+  {{end}}{{range .Hidden}}<input type="hidden" name="{{.Value}}" value="{{.Text}}">
+  {{end}}<button class="btn go-btn">Apply</button>
+  <a class="clear{{if not .Filtered}} none{{end}}" href="/operations">Clear</a>
+  {{with .Chips}}<div class="chips">{{range .}}<a class="chip" href="{{.Href}}" data-tip="Remove this filter">{{.Name}}: {{.Text}}{{icon "x"}}</a>{{end}}</div>{{end}}
+</form>
+<div class="held"><button type="button" class="new" data-new hidden></button></div>
+<div id="ops" data-live="ops">
+{{.Table.Draw}}
+{{if .More.Href}}{{.More.Draw}}{{else if not .Table.Ops}}<div class="more"><a class="btn" href="/operations">All user operations</a></div>{{end}}
+</div>
+</section>{{end}}{{end}}

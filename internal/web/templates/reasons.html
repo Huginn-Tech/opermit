@@ -1,0 +1,21 @@
+{{define "main"}}{{with .Data}}<section class="sheet list" data-hold>
+<header class="sec tabs">{{template "tabs" .Tabs}}</header>
+<div class="held"><button type="button" class="new" data-new hidden></button></div>
+<div id="rows" data-live="ops">
+<div class="tw"><table class="reasons fails">
+<thead><tr><th class="c-reason">Reason</th><th class="c-meaning">Meaning</th><th class="c-status">Status</th><th class="c-days">Last 14 days</th><th class="c-accounts e">Accounts</th><th class="c-ops e">Operations</th><th class="c-last e">Last operation</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr data-go data-id="{{.Raw}}">
+  <td class="c-reason"{{with .Raw}} data-tip="{{.}}"{{end}}><a class="lk" href="{{.List}}">{{.Text}}</a></td>
+  <td class="c-meaning mid">{{or .Meaning dash}}</td>
+  <td class="c-status">{{range .Outcomes}}{{stat .}} {{end}}</td>
+  <td class="c-days">{{.Days}}</td>
+  <td class="c-accounts e">{{num .Accounts}}</td>
+  <td class="c-ops e strong"><a class="lk" href="{{.List}}">{{num .Ops}}</a></td>
+  <td class="c-last e">{{age .Last " ago"}}</td></tr>
+{{else}}<tr><td class="empty" colspan="7">No failures</td></tr>
+{{end}}</tbody>
+</table></div>
+{{if .More.Href}}{{.More.Draw}}{{end}}
+</div>
+</section>{{end}}{{end}}

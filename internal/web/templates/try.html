@@ -1,0 +1,48 @@
+{{define "main"}}{{with .Data}}<div class="try">
+<section class="sheet need">
+  <header class="sec"><h2>Browser not supported</h2></header>
+  <p>Needs JavaScript and Chrome or Edge 123, Firefox 120, Safari 17.5 or newer.</p>
+</section>
+<section class="sheet mine" aria-label="Account" data-kit="{{asset "mldsa44.js"}}">
+  <header class="sec id">
+    <svg class="glyph blank" id="mark" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x=".5" y=".5" width="25" height="25"/></svg>
+    <h2 id="address">New account</h2>
+    <p id="about">No wallet or balance needed</p>
+    <div class="acts">
+      <button class="btn" id="file" type="button">Open key file</button>
+      <button class="btn main" id="next" type="button">Create account</button>
+      <input id="pick" type="file" accept=".json,application/json" aria-label="Key file" hidden>
+    </div>
+  </header>
+  <div class="held-key"><b id="number">Key 1</b><span class="tag">ML-DSA-44</span><span class="dim" id="key">1,312 bytes</span><p class="note" id="where">The key is only in this page and in the key file you save.</p></div>
+  <canvas class="sign" id="public" data-bytes="1312" role="img" aria-label="Public key, 1,312 bytes"></canvas>
+</section>
+<div class="split both">
+  <div class="sec tabs">{{range .Cards}}<button type="button" data-tab="{{.Key}}" aria-pressed="{{eq .Key "create"}}">{{.Title}}<i></i></button>{{end}}</div>
+  {{range .Cards}}<section class="{{if eq .Key "create"}}on{{end}}" data-card="{{.Key}}" aria-label="{{.Title}}">
+    <header class="sec"><h2>{{.Title}}</h2><div class="acts"></div></header>
+    <p class="says">{{.Text}}</p>
+    <ol class="steps">
+      {{range .Steps}}<li data-step="{{.Key}}">{{mark "wait"}}<b>{{.Name}}</b><span class="dim">{{.Text}}</span><em></em></li>
+      {{if eq .Key "sign"}}<li class="drawn"><canvas class="sign" data-bytes="2420" role="img" aria-label="Signature, 2,420 bytes"></canvas></li>
+      {{end}}{{end}}
+    </ol>
+  </section>
+  {{end}}
+</div>
+<section class="figs costs" aria-label="Gas and balance">
+  {{range .Figures}}<div><h2 data-tip="{{.Tip}}">{{.Name}}</h2><i>{{.When}}</i><p class="fig all" data-fig="{{.Key}}">{{if .Of}}<span data-tip="Median of {{plural .Of "operation"}}">{{num .Median}}</span><small>median</small>{{else}}{{dash}}{{end}}</p></div>
+  {{end}}<div><h2 data-tip="Balance of the account. SponsorPaymaster pays its fees">Balance</h2><p class="fig" data-fig="balance">0<small>QMS</small></p></div>
+  {{.Latest.Draw}}
+</section>
+</div>
+<template id="signs">
+  <i data-name="wait">{{mark "wait"}}</i><i data-name="run"><i class="mark wait run"></i></i><i data-name="ok">{{mark "success"}}</i><i data-name="bad">{{mark "failed"}}</i>
+  <i data-name="success">{{badge "success"}}</i><i data-name="failed">{{badge "failed"}}</i><i data-name="reverted">{{badge "reverted"}}</i>
+  <i data-name="pending"><span class="badge">Pending</span></i><i data-name="dropped"><span class="badge failed">{{icon "x"}}Dropped</span></i>
+  <i data-name="saved">{{icon "ok"}}</i><i data-name="copy address">{{copy "" "address"}}</i><i data-name="copy key">{{copy "" "key hash"}}</i>
+</template>
+<script type="module" src="{{asset "try.js"}}"></script>
+{{end}}{{end}}
+
+{{define "part-mark"}}{{glyph .Query 26}}{{end}}

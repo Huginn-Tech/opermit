@@ -1,0 +1,37 @@
+{{/* The first card of the operation page (op.html), with the same rows at the
+     same places: that page takes its place once a block holds the operation. */}}
+{{define "main"}}{{with .Data}}
+<div id="operation" data-live="ops head">{{if .Accepted}}
+<section class="sheet verdict" aria-label="Outcome">
+  <header class="sec id">{{if .Refusal}}<span class="badge failed">{{icon "x"}}Dropped</span>{{else}}<span class="badge">Pending</span>{{end}}<span class="hash">{{.Hash}}</span>{{copy .Hash "operation hash"}}
+    <div class="acts">
+      <button class="btn" type="button" data-copy="{{$.Base}}/op/{{.Hash}}">{{icon "link"}}Copy link</button><a class="btn" href="/api/v1/operations/{{.Hash}}">JSON</a>
+    </div>
+  </header>
+  <dl class="facts">
+    <div><dt>Account</dt><dd>{{address .Accepted.Sender "account" "full" "copy"}}<span class="note">Accepted {{age .Accepted.Received " ago"}}</span></dd></div>
+    {{if .Refusal}}<div class="why"><dt>Reason</dt><dd><div class="says"><b>{{.Refusal.Label}}</b></div>{{with .Refusal.Meaning}}<p class="then">{{.}}</p>{{end}}</dd></div>
+    {{- else}}<div><dt>Call</dt><dd><span class="dim">Shown when the operation is in a block</span></dd></div>{{end}}
+  </dl>
+  <div class="six">
+    <ol class="states">
+      <li><i>{{icon "none"}}</i><b>Validation</b><span>–</span></li>
+      <li><i>{{icon "none"}}</i><b>Execution</b><span>–</span></li>
+      {{if .Refusal}}<li class="bad"><i>{{icon "x"}}</i><b>Bundle</b><span>Not included</span></li>
+      {{- else}}<li class="wait"><i class="run"></i><b>Bundle</b><span>{{if eq .Accepted.State "pending"}}Waiting{{else}}Sent{{end}}</span></li>{{end}}
+      <li><i>{{icon "none"}}</i><b>Finality</b><span>–</span></li>
+    </ol>
+    <div class="figs">
+      <div><h2>Validation gas</h2><p class="fig word">–</p></div>
+      <div><h2>Fee payer</h2><p class="fig word">–</p></div>
+      <div><h2>Fee</h2><p class="fig word">–</p></div>
+    </div>
+  </div>
+</section>
+{{else}}
+<section class="sheet">
+  <header class="sec id"><span class="hash">{{.Hash}}</span>{{copy .Hash "operation hash"}}</header>
+  {{empty "Not found yet" "No user operation with this hash yet."}}
+</section>
+{{end}}</div>
+{{end}}{{end}}

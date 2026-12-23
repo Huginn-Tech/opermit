@@ -7,33 +7,71 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
 func (s *server) api(mux *http.ServeMux) {
-	mux.HandleFunc("GET /api/v1/status", s.apiStatus)
-	mux.HandleFunc("GET /api/v1/blocks", s.apiBlocks)
-	mux.HandleFunc("GET /api/v1/operations", s.apiList)
-	mux.HandleFunc("GET /api/v1/operations/{hash}", s.apiOp)
-	mux.HandleFunc("GET /api/v1/bundles/{hash}", s.apiBundle)
+	mux.HandleFunc("GET /api/v1/status", s.takes(s.apiStatus))
+	mux.HandleFunc("GET /api/v1/blocks", s.takes(s.apiBlocks, "limit"))
+	mux.HandleFunc("GET /api/v1/operations", s.takes(s.apiList, append(filterNames(), "limit")...))
+	mux.HandleFunc("GET /api/v1/operations/{hash}", s.takes(s.apiOp))
+	mux.HandleFunc("GET /api/v1/bundles/{hash}", s.takes(s.apiBundle))
+	mux.HandleFunc("GET /api/v1/bundler", s.takes(s.apiBundler, "sender", "factory"))
+	mux.HandleFunc("GET /api/v1/validation", s.takes(s.apiValidation, "by"))
+	mux.HandleFunc("GET /api/v1/reasons", s.takes(s.apiReasons, "limit", "after"))
+	mux.HandleFunc("GET /api/v1/accounts", s.takes(s.apiRank("accounts", "account"), "limit", "after"))
+	mux.HandleFunc("GET /api/v1/paymasters", s.takes(s.apiRank("paymasters", "paymaster"), "limit", "after"))
+	mux.HandleFunc("GET /api/v1/bundlers", s.takes(s.apiRank("bundlers", "bundler"), "limit", "after"))
+	mux.HandleFunc("GET /api/v1/entrypoints", s.takes(s.apiRank("entryPoints", "entrypoint"), "limit", "after"))
+	mux.HandleFunc("GET /api/v1/factories", s.takes(s.apiRank("factories", "factory"), "limit", "after"))
 	mux.HandleFunc("POST /rpc", s.rpc)
-	mux.HandleFunc("OPTIONS /rpc", func(w http.ResponseWriter, r *http.Request) {
-		h := w.Header()
-		h.Set("Access-Control-Allow-Origin", "*")
-		h.Set("Access-Control-Allow-Methods", "POST")
-		h.Set("Access-Control-Allow-Headers", "Content-Type")
-		h.Set("Access-Control-Max-Age", "86400")
-		w.WriteHeader(http.StatusNoContent)
-	})
+	mux.HandleFunc("GET /api/v1/accounts/{address}", s.takes(s.apiAccount))
+	mux.HandleFunc("POST /api/v1/accounts/{address}/key", s.takes(s.apiKey))
+	// What a browser asks before it lets the page of another site post JSON.
+	for _, path := range []string{"/rpc", "/api/v1/accounts/{address}/key"} {
+		mux.HandleFunc("OPTIONS "+path, func(w http.ResponseWriter, r *http.Request) {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", "*")
+			h.Set("Access-Control-Allow-Methods", "POST")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+			h.Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+}
+
+// takes lets a route answer only requests whose parameters it knows. A misspelt
+// filter would otherwise return every operation, which looks like a result.
+func (s *server) takes(handler http.HandlerFunc, names ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		for _, name := range slices.Sorted(maps.Keys(q)) {
+			if !slices.Contains(names, name) {
+				s.invalid(w, name)
+				return
+			}
+		}
+		if err != nil {
+			s.apiError(w, http.StatusBadRequest, "invalid query")
+			return
+		}
+		handler(w, r)
+	}
+}
+
+// invalid answers a request with a parameter that is unknown or cannot be read.
+func (s *server) invalid(w http.ResponseWriter, parameter string) {
+	s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter", "parameter": parameter})
 }
 
 func (s *server) json(w http.ResponseWriter, code int, v any) {
@@ -43,9 +81,13 @@ func (s *server) json(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+func (s *server) apiError(w http.ResponseWriter, code int, message string) {
+	s.json(w, code, map[string]string{"error": message})
+}
+
 func (s *server) apiFail(w http.ResponseWriter, err error) {
 	slog.Error("api", "err", err)
-	s.json(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily unavailable"})
+	s.apiError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 }
 
 // operation is a user operation as the REST API returns it. Amounts in wei
@@ -65,9 +107,14 @@ type operation struct {
 	ValidationGas          int64           `json:"validationGas,omitempty"`
 	PaymasterValidationGas int64           `json:"paymasterValidationGas,omitempty"`
 	ValidationCalls        []aa.CallStat   `json:"validationCalls,omitempty"`
+	Verifier               string          `json:"verifier,omitempty"` // known contract that checked the signature
+	Scheme                 string          `json:"scheme,omitempty"`   // signature scheme it accepted
 	SignatureBytes         int             `json:"signatureBytes"`
+	Call                   *aa.Call        `json:"call,omitempty"`
 	TransactionHash        string          `json:"transactionHash"`
 	Index                  int             `json:"index"`
+	BundleOperations       int             `json:"bundleOperations"`
+	FailedOperation        *int            `json:"failedOperation,omitempty"` // index that the revert of the bundle names
 	Bundler                string          `json:"bundler"`
 	BlockNumber            int64           `json:"blockNumber"`
 	BlockTime              time.Time       `json:"blockTime"`
@@ -79,16 +126,20 @@ func operations(ops []store.Op, finalized int64, full bool) []operation {
 	out := make([]operation, len(ops))
 	for i, o := range ops {
 		out[i] = operation{
-			UserOpHash: o.Hash, Outcome: o.Outcome, Reason: view(o).Cause,
+			UserOpHash: o.Hash, Outcome: o.Outcome, Reason: o.Reason,
 			Sender: o.Sender, Nonce: o.Nonce, EntryPoint: o.EntryPoint, EntryPointVersion: o.Version,
 			Paymaster: o.Paymaster, Factory: o.Factory,
 			ActualGasUsed: o.GasUsed, ValidationGas: o.ValidationGas,
 			PaymasterValidationGas: o.PaymasterValidationGas, SignatureBytes: o.SignatureBytes,
-			TransactionHash: o.TxHash, Index: o.Index, Bundler: o.Bundler,
+			Verifier: o.Verifier, Scheme: o.Scheme, Call: o.Call,
+			TransactionHash: o.TxHash, Index: o.Index, BundleOperations: o.BundleOps, Bundler: o.Bundler,
 			BlockNumber: o.Block, BlockTime: o.Time.UTC(), Finalized: o.Block <= finalized,
 		}
 		if o.GasUsed > 0 {
 			out[i].ActualGasCost = o.GasCost
+		}
+		if o.FailedOp >= 0 {
+			out[i].FailedOperation = &ops[i].FailedOp
 		}
 		if full {
 			out[i].ValidationCalls, out[i].UserOperation = o.ValidationCalls, o.UserOp
@@ -133,7 +184,7 @@ func pageSize(q url.Values) (int, bool) {
 func (s *server) apiBlocks(w http.ResponseWriter, r *http.Request) {
 	limit, ok := pageSize(r.URL.Query())
 	if !ok {
-		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
+		s.invalid(w, "limit")
 		return
 	}
 	st, err := s.status(r.Context())
@@ -162,10 +213,13 @@ func (s *server) apiBlocks(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	f, ok := filter(q)
-	limit, valid := pageSize(q)
-	if !ok || !valid {
-		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid parameter"})
+	f, wrong := filter(q)
+	limit, ok := pageSize(q)
+	if !ok {
+		wrong = "limit"
+	}
+	if wrong != "" {
+		s.invalid(w, wrong)
 		return
 	}
 	st, err := s.status(r.Context())
@@ -189,7 +243,7 @@ func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 func (s *server) found(w http.ResponseWriter, r *http.Request, load func(context.Context, string) ([]store.Op, error)) ([]store.Op, int64) {
 	hash := strings.ToLower(r.PathValue("hash"))
 	if !isHash.MatchString(hash) {
-		s.json(w, http.StatusBadRequest, map[string]string{"error": "invalid hash"})
+		s.apiError(w, http.StatusBadRequest, "invalid hash")
 		return nil, 0
 	}
 	st, err := s.status(r.Context())
@@ -203,12 +257,15 @@ func (s *server) found(w http.ResponseWriter, r *http.Request, load func(context
 		return nil, 0
 	}
 	if len(ops) == 0 {
-		s.json(w, http.StatusNotFound, map[string]string{"error": "not found"})
+		s.apiError(w, http.StatusNotFound, "not found")
 	}
 	return ops, st.Finalized
 }
 
 func (s *server) apiOp(w http.ResponseWriter, r *http.Request) {
+	if s.apiPending(w, r) {
+		return
+	}
 	if ops, finalized := s.found(w, r, s.db.OpsByHash); len(ops) > 0 {
 		s.json(w, http.StatusOK, map[string]any{"operations": operations(ops, finalized, true)})
 	}
@@ -219,7 +276,7 @@ func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
 	if len(ops) == 0 {
 		return
 	}
-	b := view(ops[0])
+	b := ops[0]
 	res := map[string]any{
 		"transactionHash": b.TxHash, "success": b.BundleOK,
 		"entryPoint": b.EntryPoint, "entryPointVersion": b.Version,
@@ -241,6 +298,7 @@ const (
 	maxBody  = maxCalls*maxCall + 64<<10 // bytes, room for a full batch
 	bodyTime = 10 * time.Second          // to receive them
 	rpcTime  = 30 * time.Second          // to answer, but for a forwarded call that is running then
+	maxBatch = 50                        // requests
 	maxRead  = 2 << 20                   // bytes of operations and receipts in a batch
 )
 
@@ -286,8 +344,8 @@ func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
 		s.json(w, http.StatusOK, s.answer(ctx, c, body))
 	default:
 		var batch []json.RawMessage
-		if json.Unmarshal(body, &batch); len(batch) == 0 || len(batch) > 50 {
-			refuse(-32600, "expected 1 to 50 requests")
+		if json.Unmarshal(body, &batch); len(batch) == 0 || len(batch) > maxBatch {
+			refuse(-32600, fmt.Sprintf("expected 1 to %d requests", maxBatch))
 			return
 		}
 		out := make([]map[string]any, len(batch))
@@ -323,12 +381,17 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	methods := "eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"
 	if s.bundler != nil {
 		switch q.Method {
-		case "eth_sendUserOperation", "eth_estimateUserOperationGas":
+		case "eth_sendUserOperation", "eth_estimateUserOperationGas", "cupel_simulateUserOperation", "pm_getPaymasterStubData":
 			return s.bundler.forward(ctx, c, q)
+		case "pm_getPaymasterData":
+			return s.bundler.approve(ctx, c, q)
 		case "eth_supportedEntryPoints":
 			return []string{entryPoint}, nil
 		}
-		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, " + methods
+		if status, err := s.bundlerStatus(ctx); err == nil && status.Sponsorship != nil {
+			methods = "pm_getPaymasterStubData, pm_getPaymasterData, " + methods
+		}
+		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, cupel_simulateUserOperation, " + methods
 	}
 	switch q.Method {
 	case "eth_chainId":
@@ -342,7 +405,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 
 	var params []string
 	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
-		return nil, rpcError{Code: -32602, Message: "expected one 32-byte user operation hash"}
+		return nil, rpcError{Code: -32602, Message: "missing/invalid userOpHash: expected 32 bytes in hex"}
 	}
 	tooMuch := rpcError{Code: -32600, Message: fmt.Sprintf("the batch returns more than %d bytes, ask for the rest in another", maxRead)}
 	if c.read > maxRead {
@@ -370,7 +433,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	o := ops[0]
 	if q.Method == "eth_getUserOperationByHash" {
 		return map[string]any{
-			"userOperation": o.UserOp, "entryPoint": o.EntryPoint,
+			"userOperation": o.UserOp, "entryPoint": aa.Checksum(o.EntryPoint),
 			"blockNumber": quantity(o.Block), "blockHash": o.BlockHash, "transactionHash": o.TxHash,
 		}, nil
 	}
@@ -405,7 +468,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	nonce, _ := new(big.Int).SetString(o.Nonce, 10)
 	cost, _ := new(big.Int).SetString(o.GasCost, 10)
 	res := map[string]any{
-		"userOpHash": o.Hash, "entryPoint": o.EntryPoint, "sender": o.Sender,
+		"userOpHash": o.Hash, "entryPoint": aa.Checksum(o.EntryPoint), "sender": o.Sender,
 		"nonce": "0x" + nonce.Text(16), "actualGasCost": "0x" + cost.Text(16),
 		"actualGasUsed": quantity(o.GasUsed), "success": o.Outcome == aa.Success,
 		"logs": logs, "receipt": receipt,
@@ -428,7 +491,7 @@ func (s *server) sent(ctx context.Context, hash string) (any, error) {
 		return nil, err
 	}
 	return map[string]any{
-		"userOperation": o.UserOp, "entryPoint": bundle.EntryPoint,
+		"userOperation": o.UserOp, "entryPoint": entryPoint,
 		"blockNumber": nil, "blockHash": nil, "transactionHash": nil,
 	}, nil
 }

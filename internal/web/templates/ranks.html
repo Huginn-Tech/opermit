@@ -1,0 +1,15 @@
+{{define "main"}}{{with .Data}}<section class="sheet list" data-hold>
+<header class="sec tabs">{{template "tabs" .Tabs}}{{with .Beside}}<a class="lk" id="n-{{.ID}}" data-live="ops" href="{{.Href}}">{{.Text}}</a>{{end}}</header>
+<div class="held"><button type="button" class="new" data-new hidden></button></div>
+<div id="rows" data-live="ops">
+<div class="tw"><table class="ranks {{.Kind}}">
+<thead><tr>{{range .Columns}}<th class="c-{{.Key}} {{.Class}}"{{if .On}} aria-sort="{{if .Up}}ascending{{else}}descending{{end}}"{{end}}>
+  {{- if .Href}}<a class="sort{{if .On}} on{{if .Up}} up{{end}}{{end}}" href="{{.Href}}"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Head}}{{icon "next"}}</a>{{else}}{{.Head}}{{end}}</th>{{end}}</tr></thead>
+<tbody>
+{{$columns := .Columns}}{{range $row := .Rows}}<tr data-go data-id="{{.Address}}">{{range $columns}}<td class="c-{{.Key}} {{.Class}}{{if .On}} strong{{end}}">{{$row.Cell .Key}}</td>{{end}}</tr>
+{{else}}<tr><td class="empty" colspan="{{len .Columns}}">No {{.Many}}</td></tr>
+{{end}}</tbody>
+</table></div>
+{{if .More.Href}}{{.More.Draw}}{{end}}
+</div>
+</section>{{end}}{{end}}

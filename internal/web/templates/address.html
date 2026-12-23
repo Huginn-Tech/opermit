@@ -1,0 +1,110 @@
+{{define "main"}}{{with .Data}}{{if not .Ops}}<div id="page" data-live="ops">
+<section class="sheet">{{template "address head" $}}{{empty "No user operations"}}</section>
+</div>{{else}}<div id="page">
+<section class="sheet">
+  {{- template "address head" $}}
+  <div class="figs" id="totals" data-live="ops">
+    <div><h2>User operations</h2><p class="fig">{{template "address count" .}}</p></div>
+    {{- if .Account}}
+    <div><h2{{with .State}} data-tip="At block {{num .Block}}"{{end}}>Balance</h2><p class="fig">{{with .State}}{{qms .Balance.String}}<small>QMS</small>{{else}}{{dash}}{{end}}</p></div>
+    {{- else if eq .Role "factory"}}
+    <div><h2>Accounts created</h2><p class="fig">{{num .Figures.Included}}</p></div>
+    {{- else}}
+    <div><h2>Accounts</h2><p class="fig">{{num .Figures.Accounts}}{{with .Figures.Created}}<small>{{num .}} created</small>{{end}}</p></div>
+    {{- end}}
+    {{- $fees := .Figures}}
+    {{- if eq .Role "paymaster"}}
+    <div><h2>Fees paid</h2><p class="fig">{{qms $fees.Sponsored}}<small>QMS</small></p></div>
+    {{- else if gt (.Counts.Of "included") 1}}
+    <div><h2 data-tip="Validation gas of the included operations, median">Median validation gas</h2><p class="fig">{{template "address gas" $fees.ValidationGas}}</p></div>
+    {{- else}}
+    <div><h2 data-tip="Validation gas of the included operations">Validation gas</h2><p class="fig">{{template "address gas" $fees.ValidationGas}}</p></div>
+    {{- end}}
+    {{- if not .Account}}
+    <div>{{if not .Sizes}}<h2>Signature size</h2><p class="fig">{{dash}}</p>
+      {{- else if eq (len .Sizes) 1}}<h2>Signature size</h2><p class="fig">{{num .Smallest}}<small>bytes</small></p>
+      {{- else}}<h2>Signature sizes</h2><p class="fig">{{num (len .Sizes)}}<small>{{num .Smallest}} to {{num .Largest}} bytes</small></p>{{end}}</div>
+    {{- else if or $fees.FeeOps (not $fees.SponsoredOps)}}
+    <div><h2{{if $fees.SponsoredOps}} data-tip="Sponsored fees {{qmsText $fees.Sponsored}} QMS, {{plural $fees.SponsoredOps "operation"}}"{{end}}>Fees paid</h2><p class="fig">
+      {{- if $fees.FeeOps}}{{qms $fees.Fees}}<small>QMS</small>{{else}}{{dash}}{{end}}</p></div>
+    {{- else}}
+    <div><h2>Sponsored fees</h2><p class="fig">{{qms $fees.Sponsored}}<small>QMS</small></p></div>
+    {{- end}}
+    {{- with index .Ops 0}}
+    <div><h2>Last operation</h2><p class="fig">{{day .Time}}<small>{{age .Time " ago"}}</small></p></div>
+    {{- end}}
+  </div>
+</section>
+
+<section class="sheet split who {{.Split}}" id="cards" data-live="ops">
+  {{- if .Account}}{{template "address signature" .}}{{end}}
+  <div><header class="sec"><h2>Overview</h2></header>{{template "address facts" .Overview}}</div>
+  {{- if not .Account}}
+  <div><header class="sec"><h2>{{if eq .Role "verifier"}}Signatures checked{{else}}Account signatures{{end}}</h2></header>
+    {{- if gt (len .Sizes) 1}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>
+  {{- end}}
+  {{- if .Activity}}
+  <div><header class="sec"><h2>Activity</h2><p data-tip="{{.Activity.Tip}}">{{.Activity.Note}}</p></header>
+    <div class="act">{{.Activity.Key}}{{.Activity.SVG}}</div>
+    {{- if .Account}}<dl class="facts">{{template "address fact" .Function}}</dl>{{end}}</div>
+  {{- else if not .Account}}{{template "address accounts" .}}{{end}}
+</section>
+
+<section class="sheet" data-hold>
+  <header class="sec"><h2>User operations</h2><button class="new" type="button" data-new hidden></button>
+    <div class="acts" id="all" data-live="ops">
+    {{if gt .Total (len .Ops)}}{{if .List}}<a class="lk" href="{{.List}}">All {{num .Total}}</a>{{else}}<span class="dim">Latest {{len .Ops}} of {{num .Total}}</span>{{end}}{{end}}</div></header>
+  <div id="list" data-live="ops">{{.Table.Draw}}</div>
+</section>
+</div>{{end}}{{end}}{{end}}
+
+{{define "address head"}}{{with .Data}}<header class="sec id">{{glyph .Address 26}}<h2 class="addr">{{.Address}}</h2>{{copy .Address "address"}}
+  {{- with .Name}}<span class="tag">{{.}}</span>{{end}}
+  {{- with .State}}{{with .Delegate}}<span class="tag pair">Delegated code{{address . "contract"}}</span>{{end}}{{end}}
+  <span id="also" data-live="ops">{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{end}}</span>
+  <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
+    {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{end}}</div></header>{{end}}{{end}}
+
+{{define "address count"}}{{$p := .}}<a href="{{.List}}">{{num .Total}}</a>
+{{- if or .Counts.Failed .Counts.Reverted}}<small>
+  {{- with .Counts.Failed}}<a class="bad" href="{{$p.Where "outcome" "failed"}}">{{num .}} failed</a>{{end}}
+  {{- if and .Counts.Failed .Counts.Reverted}}, {{end}}
+  {{- with .Counts.Reverted}}<a class="bad" href="{{$p.Where "outcome" "reverted"}}">{{num .}} reverted</a>{{end}}</small>{{end}}{{end}}
+
+{{define "address gas"}}{{if .}}{{num .}}{{else}}{{dash}}{{end}}{{end}}
+
+{{define "address facts"}}<dl class="facts">{{range .}}{{template "address fact" .}}{{end}}</dl>{{end}}
+
+{{define "address fact"}}<div><dt>{{.Label}}</dt><dd>
+{{- if .Value}}{{.Value}}{{else if not .Ops}}<span class="dim">None</span>{{end}}
+{{- with .Note}}<span class="give n">{{.}}</span>{{end}}
+{{- if .Ops}}{{if .OpsLink}}<a class="give n" href="{{.OpsLink}}">{{plural .Ops "operation"}}</a>{{else}}<span class="give n">{{plural .Ops "operation"}}</span>{{end}}{{end}}
+{{- if .More}}<a class="give" href="{{.MoreLink}}" data-tip="{{.MoreTip}}">+{{num .More}}</a>{{end}}</dd></div>{{end}}
+
+{{define "address signature"}}<div>
+  <header class="sec"><h2>{{if gt .Total 1}}Latest signature{{else}}Signature{{end}}</h2>
+    {{- if eq .Split "l2"}}<p>One shape per byte</p>{{end}}<p class="at">{{operation .Drawn}}</p></header>
+  <div class="pic{{if .Long}} long{{if gt (len .Shown) 1}} two{{end}}{{end}}"><canvas class="sign" data-sig="{{.Bytes}}" data-id="{{.Drawn.TxHash}}-{{.Drawn.Index}}-signature" role="img" aria-label="Signature, {{plural .Drawn.SignatureBytes "byte"}}"></canvas></div>
+  {{- if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
+
+{{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}">
+<thead><tr><th><span{{if not (or $wide .Hidden)}} data-tip="Size of the signature, and what checked it"{{end}}>Signature, bytes</span>
+  {{- if .Hidden}} <a class="of" href="{{.List}}" data-tip="{{.HiddenSizes}}">+{{num (len .Hidden)}}</a>{{end}}</th>
+  {{- if $wide}}<th><span data-tip="What checked the signature">Verifier</span></th><th>Precompiles</th>{{end}}
+  <th class="e"><span data-tip="Validation gas, median of the included operations">{{if .Single}}Validation gas{{else}}Median gas{{end}}</span></th>
+  {{- if $wide}}<th class="e every"><span data-tip="Median validation gas of all included operations with this signature size">All accounts</span></th>{{end}}
+  <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>
+<tbody>{{range .Shown}}<tr{{if $wide}} data-go{{end}}>
+  {{- if $wide}}<td>{{$p.SizeAlone .}}</td><td>{{$p.CheckedBy .}}</td><td>{{$p.Precompiles .}}</td>{{else}}<td>{{$p.SizeCell .}}</td>{{end}}
+  <td class="e strong">{{vgas .Median}}</td>
+  {{- if $wide}}<td class="e every">{{with $p.Same .Bytes}}{{num .Median}}{{else}}{{dash}}{{end}}</td>{{end}}
+  <td class="e"><a class="lk" href="{{$p.SizeList .}}">{{num .Ops}}</a></td></tr>{{end}}</tbody></table></div>{{end}}
+
+{{define "address accounts"}}{{$p := .}}{{$functions := .Functions}}{{$who := index .Figures.Common "account"}}{{$hidden := .Unlisted}}<div>
+  <header class="sec"><h2>{{if $functions}}Accounts and calls{{else}}Accounts{{end}}</h2></header>
+  <div class="tw"><table class="few"><thead><tr><th>Account{{if $hidden}} <span class="of" data-tip="{{plural $hidden "more account"}}">+{{num $hidden}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+  <tbody>{{range .Accounts}}<tr data-go data-id="{{.Value}}"><td>{{address .Value "account"}}</td><td class="e"><a class="lk" href="{{$p.Where "sender" .Value}}">{{num .Ops}}</a></td></tr>{{end}}</tbody></table></div>
+  {{- if $functions}}
+  <div class="tw"><table class="few"><thead><tr><th>Function{{with .UnlistedFunctions}} <span class="of" data-tip="{{plural . "more function"}}">+{{num .}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+  <tbody>{{range $functions}}<tr><td>{{$p.FunctionName .}}</td><td class="e">{{if $p.IsFunction .}}<a class="lk" href="{{$p.Where "call" .Value}}">{{num .Ops}}</a>{{else}}{{num .Ops}}{{end}}</td></tr>{{end}}</tbody></table></div>
+  {{- end}}</div>{{end}}

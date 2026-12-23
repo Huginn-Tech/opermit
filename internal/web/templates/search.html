@@ -1,0 +1,10 @@
+{{define "main"}}<section class="sheet">
+{{if .Data}}  <header class="sec"><h2>{{plural (len .Data) "match" "matches"}}</h2></header>
+  <div class="tw"><table>
+  <thead><tr><th>Kind</th><th>Match</th><th class="e">Note</th></tr></thead>
+  <tbody>{{range .Data}}<tr data-go><td>{{.Kind}}</td><td><a class="lk{{if .Code}} mono{{end}}" href="{{.Href}}">{{.Text}}</a></td><td class="e">{{.Note}}</td></tr>
+  {{end}}</tbody></table></div>
+{{else}}  {{empty "No match" "Hash, address, block, verifier, signature size or reason"}}
+{{end}}</section>{{end}}
+
+{{define "part-matches"}}{{range .Data}}<a role="option" href="{{.Href}}"><span class="k">{{.Kind}}</span><span{{if .Code}} class="mono"{{end}}>{{.Text}}</span>{{with .Note}}<span class="m">{{.}}</span>{{end}}</a>{{else}}<p><b>No match</b><br>Hash, address, block, verifier, signature size or reason</p>{{end}}{{end}}

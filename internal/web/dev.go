@@ -1,0 +1,753 @@
+package web
+
+import (
+	"cmp"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"log/slog"
+	"math/big"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Huginn-Tech/cupel/account"
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/bundle"
+	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/cupel/internal/store"
+)
+
+// The page for developers says what an account needs to use the public endpoint
+// and checks one against it.
+
+// QMS Testnet as its operators run it.
+const (
+	chainID  = 19480
+	nodeRPC  = "https://rpc.testnet.qms.finance"
+	faucet   = "https://faucet.testnet.qms.finance"
+	explorer = "https://testnet.qmsscan.io"
+)
+
+type developersPage struct {
+	Host     string
+	Endpoint string
+	Limits   map[string]int
+	Bundler  *bundle.Status // nil without an answer
+	Schemes  []schemeRow
+	Top      int64 // highest median
+	Starter  *starter
+	Receipt  string // hash of an operation that has one
+
+	Asked   string // as it was typed
+	Check   *accountCheck
+	Problem template.HTML // in place of a check
+	Key     *bundle.KeyCheck
+	KeyWord string // what is wrong with the key that was given
+	Tries   []example
+}
+
+func (s *server) developers(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	status, err := s.status(ctx)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	p := developersPage{Host: r.Host, Endpoint: "https://" + r.Host + "/rpc", Limits: limits()}
+	if p.Schemes, err = s.schemes(ctx, status); err != nil {
+		s.fail(w, err)
+		return
+	}
+	for _, row := range p.Schemes {
+		p.Top = max(p.Top, row.Median)
+	}
+	known, err := kept(ctx, &s.cache, status, "developers", s.loadDevelopers)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	p.Starter, p.Receipt, p.Tries = known.Starter, known.Receipt, known.Tries
+	if s.bundler != nil {
+		if p.Bundler, err = s.bundlerStatus(ctx); err != nil {
+			slog.Warn("developers", "err", err)
+			p.Bundler = nil
+		}
+	}
+	p.Asked = strings.TrimSpace(r.URL.Query().Get("account"))
+	if p.Asked != "" {
+		p.Check, p.Problem = s.checkTyped(ctx, clientOf(r), p.Asked)
+	}
+	if r.Method == http.MethodPost {
+		r.Body = http.MaxBytesReader(w, r.Body, 2*maxKeyBody)
+		p.Key, p.KeyWord = s.compareTyped(ctx, clientOf(r), p.Check, r.PostFormValue("key"))
+	}
+	s.render(w, r, http.StatusOK, "developers", page{
+		Title: "Developers · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Guide", Status: status, Data: p,
+	})
+}
+
+func (s *server) loadDevelopers(ctx context.Context) (*developersPage, error) {
+	p := &developersPage{}
+	var err error
+	if p.Starter, err = s.starter(ctx); err != nil {
+		return nil, err
+	}
+	for _, f := range []store.Filter{{Outcome: aa.Success, EntryPoint: bundle.EntryPoint, Bundler: s.bundlerAddress(ctx)}, {Outcome: aa.Success, EntryPoint: bundle.EntryPoint}} {
+		ops, err := s.db.List(ctx, f, 1)
+		if err != nil {
+			return nil, err
+		}
+		if len(ops) > 0 {
+			p.Receipt = ops[0].Hash
+			break
+		}
+	}
+	// One account for each answer the check can give.
+	try := func(name string, pick func(store.Op) bool, f store.Filter) error {
+		ops, err := s.db.List(ctx, f, 100)
+		if i := slices.IndexFunc(ops, pick); i >= 0 {
+			p.Tries = append(p.Tries, example{name, "/developers?account=" + ops[i].Sender + "#account"})
+		}
+		return err
+	}
+	canonical := func(o store.Op) bool { return o.EntryPoint == bundle.EntryPoint }
+	other := func(o store.Op) bool { return !canonical(o) }
+	if err := cmp.Or(
+		try(aa.MLDSA44, canonical, store.Filter{Scheme: aa.MLDSA44, EntryPoint: bundle.EntryPoint}),
+		try(aa.LMS, canonical, store.Filter{Scheme: aa.LMS, EntryPoint: bundle.EntryPoint}),
+		try("Other EntryPoint", other, store.Filter{Outcome: store.Included}),
+	); err != nil {
+		return nil, err
+	}
+	p.Tries = append(p.Tries, example{"No contract", "/developers?account=" + aa.Cupel + "#account"}) // a wallet
+	return p, nil
+}
+
+// ---------- signature schemes ----------
+
+// schemeRow is a signature scheme as operations used it. The API returns the
+// same.
+type schemeRow struct {
+	Name        string   `json:"scheme"`
+	Verifiers   []string `json:"verifiers"` // empty: the account's own code
+	Sizes       []int    `json:"signatureBytes"`
+	Low         int64    `json:"lowestValidationGas"`
+	Median      int64    `json:"medianValidationGas"`
+	High        int64    `json:"highestValidationGas"`
+	Ops         int      `json:"operations"`
+	Accounts    int      `json:"accounts"`
+	Sent        int      `json:"sentByBundler"`                  // of all, by the public endpoint
+	Placeholder string   `json:"placeholderSignature,omitempty"` // to estimate gas with
+}
+
+// schemes are the most expensive first.
+func (s *server) schemes(ctx context.Context, status store.Status) ([]schemeRow, error) {
+	return kept(ctx, &s.cache, status, "scheme rows", func(ctx context.Context) ([]schemeRow, error) {
+		all, err := s.db.Schemes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows := []schemeRow{}
+		for _, x := range all {
+			if x.Name == "" { // the sum
+				continue
+			}
+			row := schemeRow{Name: x.Name, Verifiers: []string{}, Median: x.Median, Ops: x.Ops, Accounts: x.Accounts}
+			sizes, err := s.db.Sizes(ctx, store.Filter{Scheme: x.Name})
+			if err != nil {
+				return nil, err
+			}
+			row.add(sizes)
+			sent, err := s.db.Count(ctx, store.Filter{Scheme: x.Name, Bundler: s.bundlerAddress(ctx), Outcome: store.Included})
+			if err != nil {
+				return nil, err
+			}
+			row.Sent = sent.Of(store.Included)
+			rows = append(rows, row)
+		}
+		slices.SortStableFunc(rows, func(a, b schemeRow) int { return cmp.Compare(b.Median, a.Median) })
+		return rows, nil
+	})
+}
+
+func (row *schemeRow) add(sizes []store.Size) {
+	for _, z := range sizes {
+		row.Sizes = append(row.Sizes, z.Bytes)
+		row.High = max(row.High, z.High)
+		if row.Low == 0 || z.Low > 0 && z.Low < row.Low {
+			row.Low = z.Low
+		}
+		for _, part := range z.Parts {
+			if part.Verifier != "" && !slices.Contains(row.Verifiers, part.Verifier) {
+				row.Verifiers = append(row.Verifiers, part.Verifier)
+			}
+		}
+	}
+	slices.Sort(row.Sizes)
+	slices.Sort(row.Verifiers)
+	for _, n := range row.Sizes {
+		if b := bundle.Placeholder(n); b != nil && row.Placeholder == "" {
+			row.Placeholder = eth.Hex(b)
+		}
+	}
+}
+
+// Bytes is the range of the signature sizes.
+func (row schemeRow) Bytes() string {
+	if len(row.Sizes) == 0 {
+		return "–"
+	}
+	low, high := row.Sizes[0], row.Sizes[len(row.Sizes)-1]
+	if low == high {
+		return num(low)
+	}
+	return num(low) + " to " + num(high)
+}
+
+// Checker names what checks the signatures.
+func (row schemeRow) Checker() template.HTML {
+	switch len(row.Verifiers) {
+	case 0:
+		return "Account code"
+	case 1:
+		return address(row.Verifiers[0], "contract")
+	}
+	if name := aa.Name(row.Verifiers[0], "contract"); name != "" {
+		return template.HTML(escaped(fmt.Sprintf("%d × %s", len(row.Verifiers), name)))
+	}
+	return template.HTML(plural(len(row.Verifiers), "verifier"))
+}
+
+func (row schemeRow) PlaceholderBytes() int { return len(row.Placeholder)/2 - 1 }
+
+// ---------- contracts ----------
+
+type contractRow struct{ Name, Address string }
+
+// Contracts are the addresses a developer needs. Those of the table of names
+// are found by it.
+func (developersPage) Contracts() []contractRow {
+	rows := []contractRow{{aa.Name(account.Verifier, "contract"), account.Verifier}}
+	for _, a := range aa.Named() {
+		if n := aa.Name(a, "factory"); n == "MLDSA44AccountFactory" || n == "PQAccountV2Factory" || n == "SimpleAccountFactory" {
+			rows = append(rows, contractRow{n, a})
+		}
+	}
+	rows = append(rows,
+		contractRow{"SenderCreator v0.7", "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c"},
+		contractRow{"CREATE2 deployer", "0x4e59b44847b379578588920ca78fbf26c0b4956c"},
+		contractRow{"Multicall3", "0xca11bde05977b3631167028862be2a173976ca11"},
+		contractRow{"Permit2", "0x000000000022d473030f116ddee9f6b43ac78ba3"},
+		contractRow{"ecrecover", "0x0000000000000000000000000000000000000001"},
+		contractRow{"P256VERIFY", "0x0000000000000000000000000000000000000100"},
+	)
+	for i := range rows {
+		rows[i].Address = aa.Checksum(rows[i].Address)
+	}
+	return rows
+}
+
+func (developersPage) EntryPoint() string { return entryPoint }
+func (developersPage) Chain() int         { return chainID }
+func (developersPage) Node() string       { return nodeRPC }
+func (developersPage) Faucet() string     { return faucet }
+func (developersPage) Explorer() string   { return explorer }
+
+// ---------- account check ----------
+
+// accountCheck is what is known of an account: from the index, and when there
+// is a bundler from the chain.
+type accountCheck struct {
+	Address string
+	Ops     int
+	Last    time.Time
+	Factory string // that created it in an operation, or empty
+
+	EntryPoint string // of its operations, the latest first, until the contract says so
+	Schemes    []string
+	Verifiers  []string
+	Sizes      []int // of its signatures
+	Gas        int64 // median of its validation
+	Largest    int   // bytes of the largest of its latest operations
+
+	State    *bundle.Account // nil when it is not known, and so are the next two
+	Contract *bundle.Contract
+	Sponsor  *bundle.SponsorDecision
+	Today    int             // operations sponsored in the last day
+	Fields   json.RawMessage // of the last operation
+}
+
+// checkedOps is how many of an account's operations are read in full.
+const checkedOps = 5
+
+// indexedAccount returns a copy of its own. The figures of a busy account take
+// the database long, so they are kept; one without operations takes no room.
+func (s *server) indexedAccount(ctx context.Context, a string) (*accountCheck, error) {
+	ops, err := s.db.List(ctx, store.Filter{Sender: a}, checkedOps)
+	if err != nil || len(ops) == 0 {
+		return &accountCheck{Address: a}, err
+	}
+	status, err := s.status(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c, err := kept(ctx, s.cache.visitors(), status, "check "+a, func(ctx context.Context) (accountCheck, error) { return s.accountFigures(ctx, a, ops) })
+	if err != nil {
+		return nil, err
+	}
+	last, err := s.db.OpAt(ctx, ops[0].TxHash, int32(ops[0].Index))
+	if err == nil && len(last) > 0 && ops[0].EntryPoint == bundle.EntryPoint {
+		c.Fields = last[0].UserOp
+	}
+	return &c, err
+}
+
+func (s *server) accountFigures(ctx context.Context, a string, ops []store.Op) (c accountCheck, err error) {
+	c.Address = a
+	f := store.Filter{Sender: a}
+	c.Last, c.EntryPoint = ops[0].Time, ops[0].EntryPoint
+	count, err := s.db.Count(ctx, f)
+	if err != nil {
+		return c, err
+	}
+	c.Ops = count.Of("")
+	if first, err := s.db.First(ctx, f); err != nil {
+		return c, err
+	} else if first != nil {
+		c.Factory = first.Factory
+	}
+	figures, err := s.db.Address(ctx, f)
+	if err != nil {
+		return c, err
+	}
+	c.Gas = figures.ValidationGas
+	sizes, err := s.db.Sizes(ctx, f)
+	if err != nil {
+		return c, err
+	}
+	for _, z := range sizes {
+		c.Sizes = append(c.Sizes, z.Bytes)
+		for _, part := range z.Parts {
+			if part.Scheme != "" && !slices.Contains(c.Schemes, part.Scheme) {
+				c.Schemes = append(c.Schemes, part.Scheme)
+			}
+			if part.Verifier != "" && !slices.Contains(c.Verifiers, part.Verifier) {
+				c.Verifiers = append(c.Verifiers, part.Verifier)
+			}
+		}
+	}
+	for _, o := range ops {
+		full, err := s.db.OpAt(ctx, o.TxHash, int32(o.Index))
+		if err != nil {
+			return c, err
+		}
+		if len(full) > 0 {
+			var fields map[string]string
+			json.Unmarshal(full[0].UserOp, &fields)
+			c.Largest = max(c.Largest, operationBytes(fields))
+		}
+	}
+	return c, nil
+}
+
+// operationBytes counts an operation as the bundler's limit does: initCode,
+// callData, paymasterAndData and signature.
+func operationBytes(fields map[string]string) int {
+	n := 0
+	for _, name := range []string{"initCode", "factory", "factoryData", "callData", "paymaster", "paymasterData", "paymasterAndData", "signature"} {
+		n += len(strings.TrimPrefix(fields[name], "0x")) / 2
+	}
+	if fields["paymaster"] != "" {
+		n += 32 // its two gas limits
+	}
+	return n
+}
+
+var errNoAnswer = errors.New("the bundler did not answer")
+
+// checkAccount costs its client as much as an estimate, as it makes the node
+// run a validation. That is asked first: the index has work with it too.
+func (s *server) checkAccount(ctx context.Context, client netip.Prefix, a string) (*accountCheck, error) {
+	if s.bundler == nil {
+		return s.indexedAccount(ctx, a)
+	}
+	done, err := s.bundler.turn(ctx, client, s.bundler.estimates, estimateCost)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTime)
+	defer cancel()
+	c, err := s.indexedAccount(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	if c.State = s.accountState(ctx, a); c.State == nil {
+		return nil, errNoAnswer
+	}
+	if c.State.Code == 0 {
+		return c, nil
+	}
+	c.Contract, c.Sponsor = &bundle.Contract{}, &bundle.SponsorDecision{}
+	last := c.Fields
+	if len(last) > maxCall { // the bundler does not read it
+		last = nil
+	}
+	if err := s.bundler.ask(ctx, http.MethodPost, "/contract/"+a, last, c.Contract); err != nil {
+		return nil, errors.Join(errNoAnswer, err)
+	}
+	c.EntryPoint = cmp.Or(c.Contract.EntryPoint, c.EntryPoint)
+	if c.Sponsor, err = s.sponsorDecision(ctx, a, ""); err != nil {
+		return nil, errors.Join(errNoAnswer, err)
+	}
+	if status, err := s.bundlerStatus(ctx); err == nil && status.Sponsorship != nil {
+		if _, c.Today, err = s.db.SponsoredSender(ctx, bundle.EntryPoint, status.Sponsorship.Paymaster, a); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+// checkTyped checks what a visitor typed, or says what is wrong with it.
+func (s *server) checkTyped(ctx context.Context, client netip.Prefix, typed string) (*accountCheck, template.HTML) {
+	if h := strings.ToLower(typed); isHash.MatchString(h) {
+		return nil, template.HTML(`<span class="bad">This is a hash.</span> <a class="lk" href="/op/` + h + `">Open the operation</a>`)
+	}
+	a, fits := readAddress(typed)
+	switch {
+	case a == "":
+		return nil, `<span class="bad">An address is 0x and 40 characters.</span>`
+	case !fits:
+		return nil, `<span class="bad">The checksum of this address is wrong.</span>`
+	}
+	c, err := s.checkAccount(ctx, client, a)
+	var busy rpcError
+	if errors.As(err, &busy) {
+		return nil, `<span class="bad">Too many requests.</span> <span>Try again in a minute.</span>`
+	} else if err != nil {
+		slog.Warn("account check", "err", err)
+		return nil, template.HTML(`<span class="bad">No answer.</span> <a class="lk" href="/developers?account=` + a + `#account">Try again</a>`)
+	}
+	return c, ""
+}
+
+// need is one requirement of the public endpoint and how an account meets it.
+type need struct {
+	Name, Text string
+	Met        string // "yes", "no", or empty where nothing is to be met or it is not known
+	Got        template.HTML
+	End        string // small, at the right
+}
+
+// Needs lists the requirements, with the answers for the account when there is
+// one. An unmet one is repeated beside its answer.
+func (p developersPage) Needs() []need {
+	l := p.Limits
+	rows := []need{
+		{Name: "Account", Text: "With or without operations so far"},
+		{Name: "Contract", Text: "At the address, or created by the first operation"},
+		{Name: "EntryPoint", Text: "v0.7 at the canonical address"},
+		{Name: "Signature", Text: "Any scheme"},
+		{Name: "Operation size", Text: "Up to " + num(l["bytes"]) + " bytes"},
+		{Name: "Validation gas", Text: "Up to " + num(l["validation"])},
+		{Name: "Wrong signature", Text: "validateUserOp returns 1 and does not revert"},
+		{Name: "Nonce", Text: fmt.Sprintf("Any key; %d waiting operations on different keys", l["sender"])},
+		{Name: "Funds", Text: "Balance, deposit or a paymaster"},
+		{Name: "Sponsorship", Text: "Account from a covered factory"},
+	}
+	if p.Check == nil {
+		return rows
+	}
+	for i, got := range p.Check.answers(l) {
+		got.Name, got.Text = rows[i].Name, rows[i].Text
+		if got.Met == "no" && got.End == "" {
+			got.End = got.Text
+		}
+		rows[i] = got
+	}
+	return rows
+}
+
+// answers follow the order of the requirements.
+func (c *accountCheck) answers(limits map[string]int) [10]need {
+	small := func(s string) template.HTML {
+		return template.HTML(` <span class="dim">` + escaped(s) + `</span>`)
+	}
+	met := func(ok bool) string {
+		if ok {
+			return "yes"
+		}
+		return "no"
+	}
+	var n [10]need
+	for i := range n {
+		n[i].Got = dash
+	}
+	none := c.State != nil && c.State.Code == 0
+	n[0] = need{Got: address(c.Address, "account")}
+	if c.Ops > 0 {
+		n[0].Got += small(plural(c.Ops, "operation"))
+	}
+	switch {
+	case none:
+		n[1] = need{Met: "no", Got: "None"}
+	case c.Factory != "":
+		n[1] = need{Met: "yes", Got: "Created by " + address(c.Factory, "factory")}
+	case c.State != nil:
+		n[1] = need{Met: "yes", Got: "Deployed"}
+	}
+	switch {
+	case c.EntryPoint != "":
+		n[2] = need{Met: met(c.EntryPoint == bundle.EntryPoint), Got: address(c.EntryPoint, "entrypoint"), End: "needs v0.7, " + short(entryPoint)}
+		if n[2].Met == "yes" {
+			n[2].End = ""
+		}
+	case c.Contract != nil:
+		n[2] = need{Met: "no", Got: "Not readable"}
+	}
+	if len(c.Sizes) > 0 {
+		sizes := make([]string, len(c.Sizes))
+		for i, b := range c.Sizes {
+			sizes[i] = num(b)
+		}
+		by := template.HTML("Account code")
+		if len(c.Schemes) > 0 {
+			by = template.HTML(escaped(strings.Join(c.Schemes, ", ")))
+		} else if len(c.Verifiers) > 0 {
+			by = address(c.Verifiers[0], "contract")
+		}
+		n[3] = need{Met: "yes", Got: by + small(strings.Join(sizes[:min(3, len(sizes))], ", ")+" bytes")}
+	} else if c.Contract != nil && c.Contract.Key != "" {
+		n[3] = need{Met: "yes", Got: aa.MLDSA44}
+	}
+	if c.Largest > 0 {
+		n[4] = need{Met: met(c.Largest <= limits["bytes"]), Got: template.HTML(num(c.Largest)+" bytes") + small("largest so far")}
+	}
+	if c.Gas > 0 {
+		n[5] = need{Met: met(c.Gas <= int64(limits["validation"])), Got: template.HTML(num(c.Gas)) + small("median")}
+	}
+	if c.Contract != nil {
+		switch c.Contract.Mismatch {
+		case bundle.SignatureRefused:
+			n[6] = need{Met: "yes", Got: "Returns 1"}
+		case bundle.SignatureReverted:
+			n[6] = need{Met: "no", Got: "Reverts"}
+		case bundle.SignatureAccepted:
+			n[6] = need{Met: "no", Got: "Accepted"}
+		}
+	}
+	if c.State != nil {
+		if c.counts() {
+			n[7] = need{Met: "yes", Got: template.HTML("Next "+num(c.State.Nonce)) + small("on key 0")}
+		}
+		switch {
+		case c.funds() > 0:
+			n[8] = need{Met: "yes"}
+			if c.State.Balance.Sign() > 0 {
+				n[8].Got += coin(c.State.Balance.String()) + small("balance ")
+			}
+			if c.State.Deposit.Sign() > 0 {
+				n[8].Got += coin(c.State.Deposit.String()) + small("deposit")
+			}
+		case c.sponsored():
+			n[8] = need{Met: "yes", Got: "None, the paymaster pays"}
+		default:
+			n[8] = need{Met: "no", Got: "None"}
+		}
+	}
+	if c.Sponsor != nil {
+		if n[9] = (need{Met: "no", Got: "Not covered"}); c.Sponsor.Sponsored {
+			n[9] = need{Met: "yes", Got: "Covered" + small(fmt.Sprintf("%d of %d operations today", c.Today, limits["sponsored"]))}
+		}
+	}
+	return n
+}
+
+// counts says whether the nonce is the account's: it is read at EntryPoint
+// v0.7, where an account of another one has none.
+func (c *accountCheck) counts() bool { return c.EntryPoint == "" || c.EntryPoint == bundle.EntryPoint }
+
+func (c *accountCheck) sponsored() bool { return c.Sponsor != nil && c.Sponsor.Sponsored }
+
+// funds is the sign of what the account can pay with.
+func (c *accountCheck) funds() int {
+	return new(big.Int).Add(c.State.Balance, c.State.Deposit).Sign()
+}
+
+// verdict is the result of a check and the next step.
+type verdict struct {
+	OK         bool
+	Word, Next string
+}
+
+func (p developersPage) Verdict() verdict {
+	c := p.Check
+	switch {
+	case c.State == nil: // no bundler: only the index was asked
+		if c.Ops == 0 {
+			return verdict{false, "No operations", "The address has sent none so far."}
+		}
+		if c.EntryPoint == bundle.EntryPoint {
+			return verdict{true, "Supported", "Estimate with the placeholder, sign, send."}
+		}
+	case c.State.Code == 0:
+		return verdict{false, "No contract", "factory and factoryData go into the first operation."}
+	case c.EntryPoint == "":
+		return verdict{false, "Not an account", "entryPoint() does not answer."}
+	}
+	switch {
+	case c.EntryPoint != bundle.EntryPoint:
+		return verdict{false, "Other EntryPoint", "An account for v0.7 comes from a new factory."}
+	case c.Largest > p.Limits["bytes"] || c.Gas > int64(p.Limits["validation"]):
+		return verdict{false, "Over a limit", "Its operations so far are larger than the endpoint takes."}
+	case c.funds() == 0 && !c.sponsored():
+		return verdict{true, "Supported", "QMS on the account or a paymaster, then estimate, sign, send."}
+	case c.Contract.Mismatch == bundle.SignatureReverted:
+		return verdict{true, "Supported", "A wrong signature reverts, so set the gas limits, sign, send."}
+	}
+	return verdict{true, "Supported", "Estimate with the placeholder, sign, send."}
+}
+
+// ---------- key comparison ----------
+
+const maxKeyBody = 4 << 10 // bytes: a public key in hex has 2,624
+
+// readKey reads an ML-DSA-44 public key in hex, or says what is wrong. The
+// input is never repeated: it may be a secret by mistake.
+func readKey(typed string) ([]byte, string) {
+	digits := strings.TrimPrefix(strings.Join(strings.Fields(typed), ""), "0x")
+	key, err := hex.DecodeString(digits)
+	switch {
+	case digits == "":
+		return nil, "Public key missing."
+	case err != nil || len(key) != account.PublicKeySize:
+		return nil, "A public key is " + num(account.PublicKeySize) + " bytes in hex."
+	}
+	return key, ""
+}
+
+func (s *server) compareKey(ctx context.Context, client netip.Prefix, a string, key []byte) (*bundle.KeyCheck, error) {
+	done, err := s.bundler.turn(ctx, client, s.bundler.estimates, estimateCost)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTime)
+	defer cancel()
+	k := &bundle.KeyCheck{}
+	if err := s.bundler.ask(ctx, http.MethodPost, "/contract/"+a+"/key", key, k); err != nil {
+		return nil, errors.Join(errNoAnswer, err)
+	}
+	return k, nil
+}
+
+func (s *server) compareTyped(ctx context.Context, client netip.Prefix, c *accountCheck, typed string) (*bundle.KeyCheck, string) {
+	key, wrong := readKey(typed)
+	switch {
+	case wrong != "":
+		return nil, wrong
+	case c == nil:
+		return nil, "Account address missing."
+	case c.Contract == nil || c.Contract.Key == "":
+		return nil, "This account has no ML-DSA-44 key contract."
+	}
+	k, err := s.compareKey(ctx, client, c.Address, key)
+	if err != nil {
+		return nil, "No answer. Try again shortly."
+	}
+	return k, ""
+}
+
+// ---------- the same in the API ----------
+
+// apiAccount serves the check of an account.
+func (s *server) apiAccount(w http.ResponseWriter, r *http.Request) {
+	a, fits := readAddress(r.PathValue("address"))
+	if a == "" || !fits {
+		s.apiError(w, http.StatusBadRequest, "invalid address")
+		return
+	}
+	c, err := s.checkAccount(r.Context(), clientOf(r), a)
+	if err != nil {
+		s.busy(w, err)
+		return
+	}
+	out := map[string]any{"address": c.Address, "operations": c.Ops}
+	set := func(name string, v any, known bool) {
+		if known {
+			out[name] = v
+		}
+	}
+	set("lastOperation", c.Last.UTC(), c.Ops > 0)
+	set("factory", c.Factory, c.Factory != "")
+	set("entryPoint", c.EntryPoint, c.EntryPoint != "")
+	set("schemes", c.Schemes, len(c.Schemes) > 0)
+	set("verifiers", c.Verifiers, len(c.Verifiers) > 0)
+	set("signatureBytes", c.Sizes, len(c.Sizes) > 0)
+	set("medianValidationGas", c.Gas, c.Gas > 0)
+	set("largestOperation", c.Largest, c.Largest > 0)
+	if st := c.State; st != nil {
+		out["block"], out["deployed"] = st.Block, st.Code > 0
+		set("nonce", st.Nonce, c.counts())
+		out["balance"], out["deposit"] = st.Balance.String(), st.Deposit.String()
+	}
+	if k := c.Contract; k != nil {
+		set("keyContract", k.Key, k.Key != "")
+		set("wrongSignature", k.Mismatch, k.Mismatch != "")
+	}
+	if d := c.Sponsor; d != nil {
+		sponsorship := map[string]any{"sponsored": d.Sponsored, "today": c.Today}
+		if d.Reason != "" {
+			sponsorship["reason"] = d.Reason
+		}
+		out["sponsorship"] = sponsorship
+	}
+	s.json(w, http.StatusOK, out)
+}
+
+// busy answers for a call that did not reach the node.
+func (s *server) busy(w http.ResponseWriter, err error) {
+	var limit rpcError
+	if errors.As(err, &limit) {
+		s.apiError(w, http.StatusTooManyRequests, limit.Message)
+		return
+	}
+	s.apiFail(w, err)
+}
+
+// apiKey compares a public key with the one that signs for an account.
+func (s *server) apiKey(w http.ResponseWriter, r *http.Request) {
+	if s.bundler == nil {
+		s.apiError(w, http.StatusNotFound, "bundler not available")
+		return
+	}
+	a, fits := readAddress(r.PathValue("address"))
+	if a == "" || !fits {
+		s.apiError(w, http.StatusBadRequest, "invalid address")
+		return
+	}
+	var body struct {
+		PublicKey string `json:"publicKey"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBody)).Decode(&body); err != nil {
+		s.apiError(w, http.StatusBadRequest, "expected {\"publicKey\": \"0x…\"}")
+		return
+	}
+	key, wrong := readKey(body.PublicKey)
+	if wrong != "" {
+		s.apiError(w, http.StatusBadRequest, wrong)
+		return
+	}
+	k, err := s.compareKey(r.Context(), clientOf(r), a, key)
+	if err != nil {
+		s.busy(w, err)
+		return
+	}
+	s.json(w, http.StatusOK, k)
+}

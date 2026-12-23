@@ -1,0 +1,219 @@
+/* The pages for developers: the API (.group, .call) and what an account needs
+   (.net4, .first, .check, .schemes). All sheets are one file, so every rule starts
+   with .dev, the frame of both pages. */
+
+/* code with its copy buttons, and the answer to it */
+.dev .code { position: relative; align-self: start; min-width: 0; border: 1px solid var(--cell); border-radius: var(--r2); background: var(--sunk); }
+.dev .cmd { position: relative; }
+.dev .cmd pre { max-height: calc(9px + 15 * 20.8px); padding: 9px 48px 9px 14px; overflow: auto; animation: down linear; animation-timeline: scroll(self); }
+.dev .cmd > .copy, .dev .forms { position: absolute; right: 6px; top: 6px; z-index: 1; margin: 0; background: var(--sunk); }
+.dev .forms { display: flex; }
+.dev .forms .copy { margin: 0; }
+.dev .forms + pre { padding-right: 140px; word-break: break-all; }
+.dev .code i { font-style: normal; color: var(--ink3); }
+
+
+/* ---------- API ---------- */
+
+.dev .group { padding-bottom: 0; }
+.dev .group .sec { gap: 14px; margin-bottom: 0; }
+.dev .root { display: inline-flex; align-items: center; color: var(--ink2); }
+.dev .root .copy { margin-left: 4px; }
+.dev .verb { margin-right: 9px; font: 500 12px/16px var(--sans); color: var(--ink3); }
+.dev .terms { display: flex; gap: 24px; margin-left: auto; font-size: 13px; line-height: 20px; }
+.dev .terms div { display: flex; gap: 8px; }
+.dev .terms dt { color: var(--ink3); }
+.dev .group .figs { padding-block: 16px 14px; }
+.dev .group .fig.word { font-size: 14px; line-height: 20px; }
+
+.dev .call {
+  display: grid;
+  grid-template-columns: calc((100% + 2 * var(--pad)) / 3 - 2 * var(--pad)) minmax(0, 1fr);
+  gap: 0 calc(2 * var(--pad));
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  scroll-margin-top: 56px;
+}
+.dev .sec + .call { border-top: 0; }
+.dev .what { position: sticky; top: 72px; align-self: start; }
+.dev .what h3 { font: 500 13px/22px var(--mono); word-spacing: 0; overflow-wrap: anywhere; }
+.dev .what h3 a:hover { color: var(--link); }
+.dev .what p { margin-top: 4px; color: var(--ink2); }
+.dev .what :is(p, dd) code { font-size: 12px; color: var(--ink); }
+.dev .what dl { margin-top: 8px; border-top: 1px solid var(--line); }
+.dev .what dl div {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 20px;
+}
+.dev .what dl div:last-child { border: 0; }
+.dev .what dd { color: var(--ink2); }
+
+.dev .reply { position: relative; border-top: 1px solid var(--cell); font-size: 13px; }
+.dev .reply summary { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px; cursor: pointer; list-style: none; }
+.dev .reply summary::-webkit-details-marker { display: none; }
+.dev .reply summary b { font-weight: 500; }
+.dev .reply summary span { color: var(--ink3); font-variant-numeric: tabular-nums; }
+.dev .reply summary svg { color: var(--ink3); rotate: 90deg; }
+.dev .reply [open] > summary svg { rotate: -90deg; }
+.dev .reply summary:hover b { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.dev .reply summary:focus-visible { outline-offset: -2px; }
+.dev .reply > :is(.run, .note) { position: absolute; right: 6px; top: 5px; z-index: 1; }
+.dev .reply > .note { top: 8px; right: 14px; }
+.dev .run {
+  padding: 0 10px;
+  border: 1px solid var(--line2);
+  border-radius: var(--r2);
+  background: var(--sheet);
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--link);
+}
+.dev .run:hover { border-color: var(--link); }
+.dev .reply .k { color: var(--ink3); }
+/* like a long command, a long answer ends on a whole line and fades there
+   until it is scrolled to its end */
+.dev .reply pre {
+  max-height: calc(12px + 19 * 20.8px);
+  padding: 12px 14px;
+  border-top: 1px solid var(--cell);
+  border-radius: 0 0 5px 5px;
+  background: var(--sheet);
+  color: var(--ink2);
+  overflow: auto;
+  animation: down linear;
+  animation-timeline: scroll(self);
+}
+
+.dev .codes h3 { font: 500 13px/26px var(--sans); }
+.dev .codes dl { columns: 2; column-gap: calc(2 * var(--pad)); }
+.dev .codes dl div { display: grid; grid-template-columns: 104px minmax(0, 1fr); break-inside: avoid; font-size: 13px; line-height: 26px; }
+.dev .codes dd { color: var(--ink2); }
+.dev .codes dd code { font-size: 12px; }
+.dev .codes.fields dl div { grid-template-columns: 128px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
+
+
+/* ---------- developers ---------- */
+
+.dev .tight { display: none; }
+.dev .net4 .facts dd { flex-wrap: nowrap; white-space: nowrap; }
+.dev .contracts .facts > div { grid-template-columns: 172px minmax(0, 1fr); }
+
+/* The languages stand in one place: the card has the height of the longest, so
+   a change of language moves nothing. */
+.dev .langs { display: grid; }
+.dev .langs > * { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
+.dev .first:has([value="curl"]:checked) .langs > .curl,
+.dev .first:has([value="go"]:checked) .langs > .go,
+.dev .first:has([value="typescript"]:checked) .langs > .typescript { visibility: visible; }
+.dev .seg label { position: relative; }
+.dev .step { display: flex; gap: 12px; align-items: baseline; margin: 14px 0 6px; white-space: nowrap; }
+.dev .step:first-child { margin-top: 0; }
+.dev .step h3 { font: 500 14px/20px var(--sans); }
+.dev .step p { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink3); }
+.dev .step:last-child p { white-space: normal; }
+.dev .langs pre { max-height: none; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
+/* its helper at the end scrolls, or the card would be longer for all three */
+.dev .langs > .go .code:last-child pre { max-height: 482px; }
+
+/* Account check: the list of requirements is the frame of the answer, row for
+   row. The margin keeps the page at its top while the card is in view there. */
+.dev .check { display: flex; flex-direction: column; scroll-margin-top: 400px; }
+.dev .split > .check { padding-bottom: 0; }
+.dev .tries { display: flex; gap: 16px; margin-left: auto; }
+.dev .ask { display: flex; gap: 8px; }
+.dev .ask input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 1px 12px 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--r2);
+  outline-offset: -1px;
+  background: var(--sheet);
+  text-overflow: ellipsis;
+}
+.dev .ask input::placeholder { font: 400 14px var(--sans); color: var(--ink3); opacity: 1; }
+.dev .ask input:hover { border-color: var(--ink3); }
+.dev .ask .btn { width: 92px; height: 36px; }
+.dev .result { display: flex; align-items: center; gap: 12px; min-height: 46px; font-size: 13px; }
+.dev .result .badge { flex: none; }
+.dev .needs { display: grid; flex: 1; border-top: 1px solid var(--line); }
+.dev .needs > div { grid-template-columns: 124px minmax(0, 1fr); }
+.dev .needs dd { flex-wrap: nowrap; }
+.dev .needs .end { margin-left: auto; font-size: 13px; }
+.dev .ask.key { margin-top: auto; padding-top: 10px; scroll-margin-top: 60vh; }
+.dev .key + .result { min-height: 36px; }
+
+.dev .t-scheme { width: 150px; }
+.dev .t-by { width: 262px; }
+.dev .t-bytes { width: 140px; }
+.dev .t-gas, .dev .t-ops { width: 96px; }
+.dev .t-sent { width: 122px; }
+.dev .t-copy { width: 140px; }
+.dev .t-copy .copy { position: relative; top: -1px; margin-right: -8px; }
+.dev .keys { padding: 10px 0 4px; border-top: 1px solid var(--line); font-size: 13px; }
+.dev .keys div { display: grid; grid-template-columns: 150px minmax(0, 1fr); line-height: 24px; }
+.dev .keys dt { color: var(--ink3); }
+
+/* ---------- narrower windows ---------- */
+
+@media (max-width: 1240px) {
+  .dev .terms { display: none; }
+}
+@media (max-width: 1100px) {
+  .dev .call { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
+  .dev .what { position: static; }
+  .dev .check { scroll-margin-top: 72px; }
+  .dev .t-by, .dev .t-bar { display: none; }
+  .dev .t-scheme { width: auto; }
+  .dev .t-bytes { width: 128px; }
+  .dev .t-sent { width: 104px; }
+  .dev .ask.key { margin-top: 4px; }
+}
+@media (max-width: 767px) {
+  .dev .group .root code { overflow-wrap: anywhere; }
+  .dev .cmd pre { max-height: 240px; }
+  .dev .forms + pre { padding-top: 38px; padding-right: 14px; }
+  .dev .codes dl { columns: 1; }
+  .dev .what dl div { grid-template-columns: 112px minmax(0, 1fr); }
+
+  .dev .wide { display: none; }
+  .dev .tight { display: inline; }
+  .dev .net4 .facts > div { grid-template-columns: 84px minmax(0, 1fr); }
+  .dev .net4 .two { flex-direction: column; align-items: flex-start; gap: 4px; }
+  .dev .contracts .facts > div { grid-template-columns: 168px minmax(0, 1fr); }
+  .dev .tries { flex-wrap: wrap; gap: 2px 16px; width: 100%; }
+  .dev .tries span { display: none; }
+  .dev .step { flex-wrap: wrap; gap: 0 10px; }
+  .dev .step p { white-space: normal; }
+  .dev .langs pre { white-space: pre; overflow-wrap: normal; }
+  .dev .result { flex-wrap: wrap; gap: 4px 12px; padding-block: 9px; }
+  .dev .ask .btn { width: 84px; }
+  .dev .needs > div { grid-template-columns: 110px minmax(0, 1fr); }
+  .dev .needs dd { line-height: 20px; }
+  .dev .needs .end { display: none; }
+
+  /* a scheme is three lines: name and gas, its bar, bytes and placeholder */
+  .dev .schemes .tw { overflow: visible; margin: 0; padding: 0; }
+  .dev .schemes :is(table, tbody) { display: block; }
+  .dev .schemes thead { position: absolute; clip-path: inset(50%); }
+  .dev .schemes tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding-block: 9px; border-bottom: 1px solid var(--line); }
+  .dev .schemes tr:last-child { border-bottom: 0; }
+  .dev .schemes td { width: auto; height: 26px; padding: 0; border: 0; line-height: 26px; }
+  .dev .schemes td .lk { padding-block: 0; }
+  .dev .schemes .t-gas { order: 1; }
+  .dev .schemes td.t-bar { display: block; order: 2; grid-column: 1 / -1; height: 14px; line-height: 14px; }
+  .dev .schemes .t-bytes { order: 3; font-size: 13px; color: var(--ink2); }
+  .dev .schemes .t-bytes::after { content: " bytes"; }
+  .dev .schemes .t-copy { order: 4; }
+  .dev .schemes td:is(.t-by, .t-ops, .t-sent) { display: none; }
+  .dev .keys div { grid-template-columns: minmax(0, 1fr); margin-bottom: 6px; line-height: 20px; }
+}
+@media (max-width: 374px) {
+  .dev .net4 .facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

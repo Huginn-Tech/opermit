@@ -1,0 +1,107 @@
+/* The page of an address. */
+
+/* the head: what it is, and the figures one line high */
+.sec .tag + .tag { margin-left: -4px; }
+.pair { display: inline-flex; align-items: center; padding-right: 0; }
+.pair .adr { margin-left: 7px; padding: 0 8px; border-left: 1px solid var(--line2); font-weight: 400; }
+#also:empty { display: none; }
+#totals { padding-block: 14px 4px; }
+#totals .bad { position: relative; z-index: 1; }
+#totals a.bad:hover, a.give:hover, .who a.of:hover {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+#all { font-size: 13px; font-weight: 500; }
+#all .dim { font-weight: 400; }
+
+.sheet:has(> #list) { padding-bottom: 3px; }
+
+/* The row of cards stands on lines of 42 px: a fact, the head of a table, one
+   of its rows. The signature and the chart are whole steps of them, so the
+   lines of the cards meet. */
+.who > div { padding-bottom: 3px; }
+.who > div > .sec { margin-bottom: 0; }
+.who th { height: 42px; padding-bottom: 12px; }
+.who .of { margin-left: 3px; font-weight: 400; color: var(--ink3); }
+.who a.of:hover { color: var(--link); }
+.who .tw + .tw th, .act + .facts { box-shadow: inset 0 1px 0 var(--line); }
+.who .facts > div { grid-template-columns: 104px minmax(0, 1fr); gap: 12px; height: 42px; padding: 0; }
+.who dd { flex-wrap: nowrap; white-space: nowrap; }
+.who dd > :not(.cut) { flex: none; }
+.who dd .od { margin-right: 7px; }
+/* Behind a name: how many operations have it, and how many other values there
+   are. A count without room breaks into a second line that is not shown; it is
+   in the tooltip of the name. */
+.who dd:has(> .adr, > .lk) {
+  flex-wrap: wrap;
+  row-gap: 14px;
+  height: 22px;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.give { font-size: 13px; color: var(--ink3); }
+a.give:hover { color: var(--link); }
+
+.siz th:nth-last-child(2) { width: 98px; }
+.siz th:last-child, .few th:last-child { width: 74px; }
+.siz.wide { --min: 676px; }
+.siz.wide th:first-child { width: 150px; }
+.siz.wide th:nth-child(3) { width: 182px; }
+.siz.wide th:nth-child(4) { width: 104px; }
+.siz.wide th.every { width: 92px; }
+
+.sec > .at { margin-left: auto; }
+.pic { display: flex; align-items: center; height: 42px; border-bottom: 1px solid var(--line); }
+.pic .sign { height: 10px; }
+.t3 .pic .sign { height: 7px; } /* a shape of 65 bytes is as wide there */
+.pic.long { height: 168px; }
+.pic.long .sign { height: 136px; }
+.pic.two { height: 126px; }
+.pic.two .sign { height: 94px; }
+
+.act { height: 210px; padding: 14px 0 6px; }
+.act .key { gap: 14px; height: 20px; margin-bottom: 8px; font-size: 12px; }
+.act .fl { padding-left: 14px; }
+.act + .facts > div { grid-template-columns: auto minmax(0, 1fr); gap: 16px; }
+
+/* What gives way as the cards get narrower: a count beside "+4" first. */
+@media (max-width: 1480px) {
+  .who .adr:has(.opt) ~ .n:has(+ .give) { display: none; }
+}
+@media (max-width: 1435px) {
+  .act + .facts .n:has(+ .give) { display: none; }
+}
+@media (max-width: 1420px) {
+  .siz .opt { position: absolute; clip-path: inset(50%); }
+  .act .key { gap: 10px; }
+  .act .od { margin-right: 5px; }
+  .act .fl { padding-left: 10px; }
+  .act .key span:has(+ span) { display: none; }
+  .act .key span + span { display: inline; }
+}
+@media (max-width: 1380px) {
+  .who .facts > div { grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
+  .siz.wide th:first-child { width: 126px; }
+  .t3 .siz th:last-child { width: 68px; }
+  .t3 .siz .by { font-size: 13px; }
+}
+@media (max-width: 1265px) {
+  .t3 .siz .by { position: absolute; clip-path: inset(50%); }
+}
+@media (max-width: 1260px) {
+  .who .adr ~ .n:has(+ .give) { display: none; }
+}
+/* the head takes a second line when it has several marks */
+@media (max-width: 1240px) {
+  .sec.id:has(.addr) { flex-wrap: wrap; row-gap: 6px; height: auto; min-height: 56px; padding-block: 10px; }
+  .siz .every { display: none; }
+  .act .key { gap: 8px; }
+  .act .fl { padding-left: 7px; }
+  .who dd > span ~ .n { display: none; }
+}
+/* five figures in one row */
+@media (min-width: 1101px) and (max-width: 1240px) {
+  #totals > div { padding-inline: 9px; }
+  #totals .fig { gap: 4px; }
+}

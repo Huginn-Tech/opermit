@@ -1,0 +1,168 @@
+/* The pages of an operation, a bundle and a block. What /simulate shows too, the
+   verdict and the table of gas, is in blocks.css. */
+
+
+/* ---------- the first card of an operation: account, call, reason, states and figures ---------- */
+
+.acts .steps { display: flex; align-items: center; gap: 8px; }
+.steps:empty { display: none; }
+.facts .why { align-items: baseline; padding-block: 10px; }
+.facts .why dd { display: block; }
+.why .raw { font: 500 14px/22px var(--mono); font-variant-ligatures: none; word-spacing: 0; color: var(--bad); }
+.why .then { color: var(--ink3); }
+.why .says { display: flex; align-items: baseline; gap: 24px; }
+.says b { min-width: 0; font: 600 14px/22px var(--sans); overflow-wrap: anywhere; }
+.says .lk { flex: none; margin-left: auto; font-size: 13px; font-weight: 500; }
+
+.verdict .adr span + .mono, .data .adr span + .mono { margin-left: 6px; color: var(--ink3); } /* the address behind a name */
+
+.verdict .six { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 4px 0 6px; }
+.verdict .six .states { padding-top: 11px; }
+.verdict .six .figs { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; }
+.verdict .six .figs > div { grid-column: auto; }
+/* what went as it should is said quietly */
+.verdict .six .states li:not(.ok, .bad) > span { font-weight: 500; }
+.verdict .six .states .back > span { font-weight: 600; color: var(--ink); }
+.verdict .six .fig { flex-wrap: wrap; }
+.verdict .six .fig.word { line-height: 28px; }
+.verdict .six h2:has(em) { display: flex; justify-content: space-between; gap: 8px; width: auto; white-space: nowrap; }
+.verdict .six em { font-style: normal; font-weight: 400; }
+
+#finality { display: flex; }
+
+/* before a block holds the operation: a hand that goes round */
+.states .run, .mark.run { position: relative; }
+.states .run::before, .mark.run::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  top: 3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 0 7px 0 0;
+  background: var(--b3);
+  transform-origin: 0 100%;
+  animation: turn 1.6s steps(4) infinite;
+}
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { :is(.states .run, .mark.run)::before { animation: none; } }
+
+.attempts th:nth-child(1) { width: 110px; }
+.attempts th:nth-child(2) { width: 110px; }
+.attempts th:nth-child(3) { width: 120px; }
+.attempts th:nth-child(5) { width: 170px; }
+.attempts th:nth-child(6) { width: 190px; }
+.attempts { --min: 860px; }
+
+
+/* ---------- overview: one line for each fact ---------- */
+
+.over .facts dd { flex-wrap: nowrap; white-space: nowrap; }
+.over .tight { display: none; }
+/* the signature: its size and who checked it on the line of the first facts */
+.sheet.over .drawn { padding-bottom: 16px; }
+.drawn p { display: flex; align-items: center; gap: 14px; height: 42px; padding-bottom: 1px; white-space: nowrap; }
+.drawn .name { font-size: 13px; color: var(--ink3); }
+.drawn .who { margin-left: auto; }
+.drawn .copy { margin-inline: 6px -6px; }
+.drawn .sign { height: 160px; }
+
+
+/* ---------- operation data: its parts ----------
+   Each part is a <details>, so no script is needed. Where the browser can place
+   the content of one apart from its summary, the summaries stand beside the
+   title as tabs and the open part under them. */
+
+.sheet.data { padding-bottom: 0; }
+.data h2, .data summary { line-height: 44px; }
+.data h2 { white-space: nowrap; font: 600 16px/44px var(--sans); letter-spacing: -.01em; }
+.data summary { list-style: none; font-weight: 500; color: var(--link); white-space: nowrap; cursor: pointer; }
+.data summary::-webkit-details-marker { display: none; }
+.data summary span { margin-left: 5px; font-size: 13px; font-weight: 400; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.data details > div { padding: 8px 0 6px; scroll-margin-top: 130px; }
+.data .box { margin-top: 8px; }
+.data .json pre { max-height: none; word-break: normal; }
+.data .json i { font-style: normal; color: var(--ink3); }
+.data .open { padding: 4px 0 10px; font-size: 13px; font-weight: 500; }
+.data .lines p { min-height: 26px; }
+.data .nth { min-height: 0; border: 0; padding: 14px 0 4px; }
+.data .nth dt { font-weight: 500; color: var(--ink); }
+/* five whole lines of long bytes, fading until they are scrolled to the end */
+.data .box:not(.json) pre {
+  max-height: calc(12px + 5 * 20.8px);
+  animation: down linear;
+  animation-timeline: scroll(self);
+}
+@keyframes down {
+  0%, 98% { mask-image: linear-gradient(to top, transparent, #000 42px); }
+  100% { mask-image: none; }
+}
+
+@supports selector(::details-content) {
+  @media (min-width: 768px) {
+    .sheet.data { display: grid; grid-template-columns: repeat(6, auto) minmax(0, 1fr); column-gap: 24px; }
+    .data { position: relative; isolation: isolate; }
+    .data::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto;
+      z-index: -1;
+      height: 45px;
+      border-radius: calc(var(--r) - 1px);
+      background: var(--sunk);
+    }
+    .data:has([open])::before { border-bottom: 1px solid var(--edge); border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0; }
+    .data > h2 { grid-row: 1; }
+    .data details { display: contents; }
+    .data details::details-content { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
+    .data summary { grid-row: 1; height: 45px; border-bottom: 2px solid transparent; }
+    /* as long as none is open they are links, then they are tabs */
+    .data:has([open]) summary { color: var(--ink3); }
+    .data summary:hover, .data:has([open]) summary:hover { color: var(--link); }
+    .data [open] > summary { color: var(--ink); border-bottom-color: var(--link); z-index: 1; }
+  }
+}
+
+
+/* ---------- narrower windows ---------- */
+
+/* the first figure has a note beside its label and needs the wider place */
+@media (min-width: 1241px) and (max-width: 1360px) {
+  .verdict .six .figs { grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(0, 1.16fr); }
+}
+@media (max-width: 1380px) {
+  .over .facts dd { column-gap: 7px; }
+  .drawn p { gap: 10px; }
+}
+@media (min-width: 1101px) and (max-width: 1439px) { .drawn:has(.scheme) .name { display: none; } }
+@media (min-width: 1101px) and (max-width: 1180px) { .drawn .scheme ~ .copy { display: none; } }
+@media (max-width: 1280px) { .acts > .btn + .steps .note { display: none; } }
+@media (min-width: 1101px) and (max-width: 1265px) { .drawn .name { display: none; } }
+@media (max-width: 1240px) {
+  .steps .note { display: none; }
+  .verdict .six { grid-template-columns: minmax(0, 1fr); }
+  .over .facts > div { grid-template-columns: 116px minmax(0, 1fr); gap: 8px; }
+  .over .facts:last-child > div { grid-template-columns: 140px minmax(0, 1fr); }
+  .over .wide { display: none; }
+  .over .tight { display: inline; }
+}
+/* just before the parts go under each other the time needs the room of the padding */
+@media (min-width: 1101px) and (max-width: 1145px) { .over.parts.t3 > :last-child { padding-left: 12px; } }
+@media (max-width: 1100px) {
+  .over .facts > div, .over .facts:last-child > div { grid-template-columns: 144px minmax(0, 1fr); gap: 14px; }
+  .drawn .name { width: 144px; }
+  .over.parts.t3 > * { padding-inline: var(--pad); }
+}
+@media (min-width: 768px) and (max-width: 900px) { .sheet.data { column-gap: 16px; } }
+/* a phone */
+@media (max-width: 767px) {
+  .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }
+  .over .facts dd { white-space: normal; }
+  .verdict .six .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .verdict .six .figs > div:nth-child(1) { grid-column: 1 / -1; }
+  .verdict .six .figs > div:nth-child(3):last-child { grid-column: auto; }
+  .over .facts > div, .over .facts:last-child > div { grid-template-columns: 124px minmax(0, 1fr); gap: 8px; }
+  .drawn p { flex-wrap: wrap; gap: 0 10px; height: auto; padding-block: 10px; line-height: 24px; }
+  .drawn .name { width: 122px; }
+  .drawn .who { flex-basis: 100%; margin-left: 0; }
+}
