@@ -291,10 +291,10 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 		}
 	}
 	if b.sponsor.owns(op.Factory) {
-		perFactory = maxOwn
+		perFactory = MaxOwn
 	}
 	if b.sponsor.pays(op.Paymaster) {
-		perPaymaster = maxOwn
+		perPaymaster = MaxOwn
 		live = slices.DeleteFunc(live, func(o store.PoolOp) bool { return o.Hash == replaces })
 		// Counted here again: an approval reserves nothing.
 		left, err := b.sponsorLeft(ctx, live)

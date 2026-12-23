@@ -3,6 +3,7 @@ package bundle
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -31,7 +32,9 @@ const (
 type Contract struct {
 	EntryPoint string `json:"entryPoint"` // of entryPoint(), or empty
 	Key        string `json:"key"`        // contract that holds its ML-DSA-44 key, or empty
+	Validates  bool   `json:"validates"`  // whether validateUserOp answers at all, as in no factory and no paymaster
 	Mismatch   string `json:"mismatch"`   // one of the answers above, or empty when it was not tried
+	Size       int    `json:"size"`       // bytes of the signature tried, or 0 when its form is not known
 }
 
 // KeyCheck says whether a public key signs for an account.
@@ -79,9 +82,10 @@ func (b *Bundler) contract(w http.ResponseWriter, r *http.Request) {
 
 // readContract tries a wrong signature: the one of the last operation, with
 // the hash of another. So it has the form that the account expects, whatever
-// the scheme. An account without operations gets a placeholder for its key.
+// the scheme. An account without operations gets a placeholder for its key, or
+// the one of ECDSA when that is not known.
 func readContract(ctx context.Context, node *eth.Client, address string, last []byte) (*Contract, error) {
-	// view returns nothing when the contract reverts.
+	// view returns the data of a revert too.
 	view := func(from, to, input string) (out []byte, reverted bool, err error) {
 		tx := map[string]string{"to": to, "input": input, "gas": hexGas(viewGas)}
 		if from != "" {
@@ -90,43 +94,57 @@ func readContract(ctx context.Context, node *eth.Client, address string, last []
 		var s string
 		var refused *eth.Error
 		if err := node.Call(ctx, &s, "eth_call", tx, "latest"); errors.As(err, &refused) {
-			return nil, true, nil
+			json.Unmarshal(refused.Data, &s)
+			return eth.Bytes(s), true, nil
 		} else if err != nil {
 			return nil, false, err
 		}
 		return eth.Bytes(s), false, nil
 	}
 	c := &Contract{}
-	out, _, err := view("", address, selector("entryPoint()"))
+	out, reverted, err := view("", address, selector("entryPoint()"))
 	if err != nil {
 		return nil, err
 	}
-	if len(out) == 32 && !bytes.ContainsFunc(out[:12], func(r rune) bool { return r != 0 }) {
+	if !reverted && len(out) == 32 && !bytes.ContainsFunc(out[:12], func(r rune) bool { return r != 0 }) {
 		c.EntryPoint = eth.Hex(out[12:])
 	}
-	if out, _, err = view("", address, selector("signer()")); err != nil {
+	if out, reverted, err = view("", address, selector("signer()")); err != nil {
 		return nil, err
 	}
-	if len(out) == 4*32 && eth.Hex(out[12:32]) == account.Verifier { // see account.Signer
+	if !reverted && len(out) == 4*32 && eth.Hex(out[12:32]) == account.Verifier { // see account.Signer
 		c.Key = eth.Hex(out[44:64])
 	}
-	// Some accounts have no entryPoint(): their last operation came through ours.
-	if c.EntryPoint != EntryPoint && (c.EntryPoint != "" || len(last) == 0) {
+	if c.EntryPoint != EntryPoint && c.EntryPoint != "" { // some accounts have none
 		return c, nil
 	}
 	op, err := aa.ParseOpToSimulate(last)
 	if err != nil || op.Sender != address {
-		if c.Key == "" {
-			return c, nil
+		signature := Placeholder(65)
+		if c.Key != "" {
+			signature = account.PlaceholderFor(new(big.Int).SetBytes(out[96:]).Sign() != 0)
+			c.Size = len(signature)
 		}
-		op = aa.Op{Sender: address, Nonce: new(big.Int), Signature: account.PlaceholderFor(new(big.Int).SetBytes(out[96:]).Sign() != 0)}.WithGas(aa.Gas{})
+		op = aa.Op{Sender: address, Nonce: new(big.Int), Signature: signature}.WithGas(aa.Gas{})
 		op.MaxFeePerGas, op.MaxPriorityFeePerGas = new(big.Int), new(big.Int)
+	} else {
+		c.Size = len(op.Signature)
 	}
-	hash := eth.Hex(eth.Keccak([]byte(address))) // any: nobody has signed it
-	out, reverted, err := view(EntryPoint, address, op.EncodeValidate(hash))
-	switch {
-	case err != nil:
+	input := op.EncodeValidate(eth.Hex(eth.Keccak([]byte(address)))) // any hash: nobody has signed it
+	if out, reverted, err = view(EntryPoint, address, input); err != nil {
 		return nil, err
+	}
+	// A contract without the function reverts and says nothing. An account that
+	// does so because of the signature still refuses a stranger in words.
+	if c.Validates = len(out) > 0; !c.Validates {
+		said, _, err := view("", address, input)
+		if err != nil {
+			return nil, err
+		}
+		c.Validates = len(said) > 0
+	}
+	switch {
+	case reverted && c.Size == 0: // it may be the form of the signature
 	case reverted || len(out) < 32:
 		c.Mismatch = SignatureReverted
 	case new(big.Int).SetBytes(out[12:32]).Cmp(big.NewInt(1)) == 0: // the aggregator field of the validation data

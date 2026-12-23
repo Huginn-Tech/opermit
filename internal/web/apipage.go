@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +47,7 @@ func (q apiRequest) Curl() string {
 		return "curl " + q.URL()
 	}
 	body := q.Body
-	if len(body) > 300 {
+	if len(body) > 64 {
 		body = indent(body)
 	}
 	return "curl " + q.URL() + " \\\n  -H 'content-type: application/json' -d " + quote(body)
@@ -142,7 +143,7 @@ func (s *server) apiPage(w http.ResponseWriter, r *http.Request) {
 		examples[name] = q
 	}
 	s.render(w, r, http.StatusOK, "api", page{
-		Title: "API · Cupel", Heading: "Developers", Menu: "Developers", Tab: "API", Status: status,
+		Title: "API · Cupel", Heading: "Developers", Menu: "Developers", Tab: "API", Bare: true, Status: status,
 		Data: apiData{examples, limits(), s.bundlerAddress(ctx)},
 	})
 }
@@ -163,12 +164,45 @@ type apiData struct {
 	Bundler  string
 }
 
+// apiGroup is a card of the API page, as the map beside it lists it.
+type apiGroup struct {
+	ID, Name string
+	Methods  [][2]string // name in the page's address, and in the text
+}
+
+func apiGroups(bundler bool) []apiGroup {
+	groups := []apiGroup{
+		{"bundler", "Bundler", [][2]string{
+			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"cupel_simulateUserOperation"}, {"pm_getPaymasterStubData"}, {"pm_getPaymasterData"},
+		}},
+		{"rpc", "Read RPC", [][2]string{
+			{"eth_getUserOperationReceipt"}, {"eth_getUserOperationByHash"}, {"eth_supportedEntryPoints"}, {"eth_chainId"},
+		}},
+		{"rest", "REST", [][2]string{
+			{"operations", "/operations"}, {"operation", "/operations/{userOpHash}"}, {"bundle", "/bundles/{transactionHash}"},
+			{"account", "/accounts/{address}"}, {"key", "/accounts/{address}/key"}, {"validation", "/validation"}, {"lists", "/{list}"},
+			{"reasons", "/reasons"}, {"blocks", "/blocks"}, {"limits", "/bundler"}, {"status", "/status"},
+		}},
+		{"fields", "Fields", nil}, {"errors", "Errors", nil},
+	}
+	for _, g := range groups[:2] {
+		for i := range g.Methods {
+			g.Methods[i][1] = g.Methods[i][0]
+		}
+	}
+	if !bundler {
+		groups = groups[1:]
+		groups[1].Methods = slices.DeleteFunc(groups[1].Methods, func(m [2]string) bool { return m[0] == "key" || m[0] == "limits" })
+	}
+	return groups
+}
+
 // limits are what the bundler takes. The pages have no number of their own.
 func limits() map[string]int {
 	return map[string]int{
 		"bytes": bundle.MaxOpSize, "validation": bundle.MaxValidationGas, "transaction": bundle.MaxTransactionGas,
-		"sender": bundle.MaxPerSender, "entity": bundle.MaxPerEntity, "minutes": int(bundle.PoolLife.Minutes()),
-		"sends": clientBudget / sendCost, "estimates": clientBudget / estimateCost, "calls": maxCalls, "batch": maxBatch,
+		"sender": bundle.MaxPerSender, "entity": bundle.MaxPerEntity, "own": bundle.MaxOwn, "minutes": int(bundle.PoolLife.Minutes()),
+		"sends": clientBudget / sendCost, "estimates": clientBudget / estimateCost, "calls": maxCalls, "atOnce": clientCalls, "batch": maxBatch,
 		"sponsored": bundle.SponsorOps, "clientSponsored": clientApprovals, "newAccounts": clientNewAccounts,
 		"approval": int(bundle.SponsorLife.Minutes()), "sponsoredGas": bundle.MaxSponsorGas, "key": account.PublicKeySize,
 	}
@@ -258,11 +292,15 @@ func (s *server) sponsored(ctx context.Context, out map[string]apiRequest, op st
 	out["stub"] = s.ask(ctx, call4337("pm_getPaymasterStubData",
 		map[string]any{"sender": fields["sender"], "nonce": fields["nonce"], "callData": fields["callData"]}, entryPoint, chain, none))
 	maps.DeleteFunc(fields, func(name string, _ any) bool { return name == "signature" || strings.HasPrefix(name, "paymaster") })
-	highest, _ := strconv.ParseInt(by.Fees.Max, 10, 64)
-	tip, _ := strconv.ParseInt(by.Fees.Tip, 10, 64)
-	fields["maxFeePerGas"], fields["maxPriorityFeePerGas"] = quantity(highest), quantity(tip)
+	fields["maxFeePerGas"], fields["maxPriorityFeePerGas"] = feesHex(by.Fees)
 	out["approval"] = call4337("pm_getPaymasterData", fields, entryPoint, chain, none)
 	return nil
+}
+
+func feesHex(f bundle.Fees) (highest, tip string) {
+	a, _ := strconv.ParseInt(f.Max, 10, 64)
+	b, _ := strconv.ParseInt(f.Tip, 10, 64)
+	return quantity(a), quantity(b)
 }
 
 // starter is an account that anybody can estimate gas for without its key.

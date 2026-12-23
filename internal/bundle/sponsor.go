@@ -42,9 +42,9 @@ const (
 	// the base fee at its usual 7 wei worth nothing.
 	maxSponsorFee = 1_000_000_000
 
-	// maxOwn is how many operations with our own factory or paymaster the pool
+	// MaxOwn is how many operations with our own factory or paymaster the pool
 	// holds. They may cost their senders nothing, and must leave room for others.
-	maxOwn = 100
+	MaxOwn = 100
 
 	// sponsorGas is the paymaster's verification limit unless the client sets
 	// another. Most of it is for the EntryPoint handing over the operation.

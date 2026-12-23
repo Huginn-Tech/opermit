@@ -26,7 +26,7 @@
 
 <section class="sheet split l2">
   <div id="signatures" data-live="ops">
-    <header class="sec"><h2>Latest signatures</h2><p>One shape per byte</p><a class="lk" href="/try">New account</a></header>
+    <header class="sec"><h2>Latest signatures</h2><p>One shape per byte</p><a class="lk" href="/try">Live demo</a></header>
     {{range .Signatures}}
     <div class="written">
       <div class="cap">
@@ -65,12 +65,13 @@
 
 <section class="sheet split l2">
   <div class="activity">
-    <header class="sec"><h2>Activity</h2><p id="activity-note" data-live="ops"><span class="days" data-tip="{{.Days.Tip}}">{{.Days.Note}}</span><span class="hours" data-tip="{{.Hours.Tip}}">{{.Hours.Note}}</span></p>
+    <header class="sec"><h2>Activity</h2><p id="activity-note" data-live="ops"><span class="days" data-tip="{{.Days.Tip}}">{{.Days.Note}}</span><span class="week" data-tip="{{.Week.Tip}}">{{.Week.Note}}</span><span class="hours" data-tip="{{.Hours.Tip}}">{{.Hours.Note}}</span></p>
       <div class="acts"><div class="seg" role="radiogroup" aria-label="Period">
-        <label><input class="vh" type="radio" name="period" autocomplete="off" checked>14 days</label>
+        <label><input class="vh" type="radio" name="period" autocomplete="off" checked><span class="long">14 days</span><span class="brief">7 days</span></label>
         <label><input class="vh" type="radio" name="period" id="by-hour" autocomplete="off">24 hours</label></div></div></header>
     <div id="activity" data-live="ops">
       <div class="days">{{.Days.Key}}{{.Days.SVG}}</div>
+      <div class="week">{{.Week.Key}}{{.Week.SVG}}</div>
       <div class="hours">{{.Hours.Key}}{{.Hours.SVG}}</div>
     </div>
   </div>

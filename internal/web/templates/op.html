@@ -59,7 +59,7 @@
 </section>
 
 {{with .GasRows}}<section class="sheet">
-  <header class="sec"><h2>Gas</h2>{{if gt (len $p.ValidationCalls) 1}}<p class="nest">Calls include the calls made inside them</p>{{end}}</header>
+  <header class="sec"><h2>Gas</h2>{{if gt (len $p.ValidationCalls) 1}}<p class="nest">Inner calls included</p>{{end}}</header>
   <div class="tw"><table class="gas">
     <thead><tr><th class="phase">Phase</th>{{if $p.Charged}}<th class="share">Of gas used</th>{{end}}<th class="used e">Used</th>{{if $p.Limited}}<th class="limit e">Limit</th><th class="of e">Of limit</th>{{end}}{{if not $p.Charged}}<td></td>{{end}}</tr></thead>
     <tbody>{{range .}}

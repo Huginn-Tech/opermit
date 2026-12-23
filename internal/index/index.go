@@ -51,7 +51,7 @@ func Run(ctx context.Context, rpc *eth.Client, db *store.DB) error {
 	}
 	for ctx.Err() == nil {
 		n, err := ix.step(ctx)
-		wait := 2 * time.Second
+		wait := time.Second
 		switch {
 		case err != nil:
 			slog.Error("index", "err", err)

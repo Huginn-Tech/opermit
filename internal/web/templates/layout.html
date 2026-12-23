@@ -26,18 +26,20 @@
   <button class="icon burger" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav">{{icon "menu"}}</button>
   <nav class="nav" id="nav" aria-label="Main">
     {{range menu}}<a href="{{.Href}}"{{if eq .Text $.Menu}} aria-current="true"{{end}}>{{.Text}}</a>{{end}}
+    <a class="small" href="/try"{{if eq .Menu "Live demo"}} aria-current="true"{{end}}>Live demo</a>
   </nav>
   <div class="end">
     <button class="icon look" type="button" aria-label="Search" data-tip="Search /">{{icon "find"}}</button>
+    <a class="demo" href="/try"{{if eq .Menu "Live demo"}} aria-current="true"{{end}}>Live demo</a>
     <a class="net" href="/block/{{.Status.Head}}" data-tip="Latest block"><b>QMS Testnet</b><span data-head>{{num .Status.Head}}</span></a>
     <button class="icon theme" type="button" aria-label="Switch between light and dark">{{icon "theme"}}</button>
   </div>
 </div></header>
-<div class="band"><div class="wrap">
-  <div class="title"><h1>{{.Heading}}</h1>{{with .Note}}<span class="count">{{.}}</span>{{end}}{{if .Tab}}<nav class="also" aria-label="Developers">{{range tabs}}<a href="{{.Href}}"{{if eq .Text $.Tab}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}</div>
+<div class="band{{if .Bare}} bare{{end}}"><div class="wrap">
+  <div class="title"><h1>{{.Heading}}</h1>{{with .Note}}<span class="count">{{.}}</span>{{end}}</div>
   <form class="find" action="/search" role="search">
     {{icon "find"}}
-    <input name="q" value="{{.Query}}" placeholder="Hash, address, block, verifier, signature size or reason" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sug" aria-label="Search" maxlength="200" autocomplete="off" spellcheck="false">
+    <input name="q" value="{{.Query}}" placeholder="Hash, address, block or signature size" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="sug" aria-label="Search" maxlength="200" autocomplete="off" spellcheck="false">
     <kbd>/</kbd>
     <div class="sug" id="sug" role="listbox" aria-label="Matches" hidden></div>
   </form>
@@ -52,9 +54,9 @@
     <p>By <a href="https://huginn.tech">Huginn</a>, {{with source}}<a href="{{.}}/blob/main/LICENSE">Apache-2.0</a>{{else}}Apache-2.0{{end}}</p>
   </div>
   <ul>
-    <li><h2>Operations</h2><a href="/operations">User operations</a><a href="/blocks">Blocks</a><a href="/validation">Validation</a><a href="/reasons">Failure reasons</a></li>
+    <li><h2>Operations</h2><a href="/operations">User operations</a><a href="/blocks">Blocks</a><a href="/validation">Validation</a></li>
     <li><h2>ERC-4337</h2><a href="/accounts">Accounts</a><a href="/paymasters">Paymasters</a><a href="/bundlers">Bundlers</a><a href="/entrypoints">EntryPoints</a><a href="/factories">Factories</a></li>
-    <li><h2>Developers</h2>{{range tabs}}<a href="{{.Href}}">{{.Text}}</a>{{end}}<a href="/try">Try</a>{{with source}}<a href="{{.}}">Source</a>{{end}}</li>
+    <li><h2>Developers</h2>{{range tabs}}<a href="{{.Href}}">{{.Text}}</a>{{end}}<a href="/try">Live demo</a>{{with source}}<a href="{{.}}">Source</a>{{end}}</li>
   </ul>
 </div></footer>
 </body>

@@ -3,20 +3,20 @@
 
 .simulate { display: grid; grid-template-columns: minmax(0, 1fr) var(--two); gap: 0 var(--gap); align-items: start; }
 .simulate > * { min-width: 0; }
-.simulate .edit { position: sticky; top: 56px; } /* in sight while the answer is read */
+.simulate .edit { position: sticky; top: 72px; } /* in sight while the answer is read */
 .simulate .edit .seg { width: 100%; }
 .simulate .edit .seg > a { flex: 1; padding: 0 4px; }
 .simulate .edit textarea {
   display: block;
   width: 100%;
-  height: 352px;
+  height: clamp(272px, 100vh - 416px, 382px); /* all fields of an operation, or the button in sight */
   margin: 12px 0 0;
   padding: 10px 12px;
   border: 1px solid var(--rule);
   border-radius: var(--r2);
   outline-offset: -1px;
   background-color: var(--sunk);
-  color: var(--ink);
+  color: light-dark(var(--ink), var(--ink2));
   font-size: 12px;
   line-height: 20px;
   resize: none;
@@ -45,12 +45,15 @@
 }
 .simulate .send select:hover { border-color: var(--rule); }
 .simulate .send .run { width: 112px; }
-.simulate .problem { min-height: 20px; margin-top: 8px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.simulate .problem:empty { display: none; }
+.simulate .problem { margin-top: 8px; font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 
 .simulate #answer { transition: opacity .12s; }
 .simulate #answer.old { opacity: .75; }
 .simulate #answer .badge { min-width: 98px; }
-.simulate #answer .hash.part { display: none; }
+.simulate #answer .facts dd > .mono { color: light-dark(var(--ink), var(--ink2)); }
+.simulate #answer .facts dd:has(> .mono + .copy) { flex-wrap: nowrap; }
+.simulate #answer .when { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums; }
 .simulate #answer .facts dd > svg, .simulate .change svg { color: var(--ink3); }
 .simulate #answer .states { padding-top: 14px; }
 .simulate .change .to { display: inline-flex; align-items: center; gap: 9px; margin-right: 10px; }
@@ -64,17 +67,13 @@
 .simulate #answer .gas .in { grid-template-columns: 160px auto; }
 
 @media (max-width: 1240px) {
-  .simulate #answer .hash.whole { display: none; }
-  .simulate #answer .hash.part { display: inline; }
+  .simulate .send select { padding: 0 22px 0 9px; font-size: 12px; }
+  .simulate .send .state svg { right: 8px; }
 }
 @media (max-width: 1100px) {
   .simulate { grid-template-columns: minmax(0, 1fr); }
   .simulate .edit { position: static; }
   .simulate .edit textarea { height: 332px; }
-}
-@media (min-width: 768px) and (max-width: 1100px) {
-  .simulate #answer .hash.whole { display: inline; }
-  .simulate #answer .hash.part { display: none; }
 }
 
 /* On a phone a phase takes two lines, name and share of the limit, then used

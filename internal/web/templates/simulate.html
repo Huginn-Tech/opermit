@@ -1,4 +1,5 @@
-{{define "main"}}{{with .Data}}
+{{define "main"}}<div class="dev page"><div class="side">{{template "desk" .}}</div>{{template "network" .}}</div>
+{{with .Data}}
 <div class="simulate">
 <form class="sheet edit" id="simulate" method="post" action="/simulate">
   <header class="sec"><h2>User operation</h2><p>v0.7</p></header>
@@ -7,18 +8,19 @@
 {{.Text}}</textarea>
   <p class="bytes" id="size">{{with .Answer}}<span><span data-size>{{num .Size}}</span> <span class="dim">of {{num .MaxSize}} bytes</span></span><span class="dim">signature <span data-size="signature">{{num .Op.SignatureBytes}}</span></span>{{else}}{{dash}}{{end}}</p>
   <div class="send">
-    <span class="state"><select name="block" aria-label="State"><option value="latest"{{if .Latest}} selected{{end}}>Latest block</option>{{with .At}}<option value="{{.}}"{{if not $.Data.Latest}} selected{{end}}>Block {{num .}}</option>{{end}}</select>{{icon "next"}}</span>
-    <input type="hidden" name="at" value="{{.At}}">
+    <span class="state"><select name="block" aria-label="State"><option value="latest"{{if .Latest}} selected{{end}}>Latest block</option>{{with .At}}<option value="{{.}}"{{if not $.Data.Latest}} selected{{end}}>{{$.Data.State}}</option>{{end}}</select>{{icon "next"}}</span>
+    <input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="time" value="{{.AtTime}}">
     <button class="btn main run" type="submit">Simulate</button>
   </div>
   <p class="problem bad" id="problem">{{.Problem}}</p>
 </form>
 <div id="answer">{{with .Answer}}{{$a := .}}
 <section class="sheet verdict" aria-label="Outcome">
-  <header class="sec id">{{.Badge}}{{with .UserOpHash}}<span class="hash whole">{{.}}</span><span class="hash part" data-tip="{{.}}">{{short .}}</span>{{copy . "operation hash"}}{{end}}
-    <div class="acts"><button class="btn" type="button" data-copy="{{.Curl $.Base}}" aria-label="Copy request">{{icon "copy"}}curl</button></div></header>
+  <header class="sec id">{{.Badge}}<span class="when">Block <a class="lk" href="/block/{{.Block}}">{{num .Block}}</a> <span class="dim">{{.Time}}</span></span>
+    <div class="acts">{{if and $.Data.Latest (eq .Outcome "accepted")}}<button class="btn" type="button" data-copy="{{.SendCurl $.Base}}" aria-label="Copy curl command that sends the operation">{{icon "copy"}}Send curl</button>{{end}}<button class="btn" type="button" data-copy="{{.SimulateCurl $.Base}}" aria-label="Copy curl command that simulates the operation">{{icon "copy"}}Simulate curl</button></div></header>
   <dl class="facts">
-    <div><dt>Account</dt><dd>{{address .Op.Sender "account" "full"}}<span class="note">Block <a class="lk" href="/block/{{.Block}}">{{num .Block}}</a></span></dd></div>
+    {{with .UserOpHash}}<div><dt>Hash</dt><dd><span class="mono">{{.}}</span>{{copy . "operation hash"}}</dd></div>{{end}}
+    <div><dt>Account</dt><dd>{{address .Op.Sender "account" "full"}}</dd></div>
     <div{{if gt .Op.Calls 1}} class="several"{{end}}><dt>Call</dt><dd><div class="lines">{{range .Op.Requests}}<p>{{template "request" .}}</p>{{end}}{{if gt .Op.CallsLeft 0}}<p class="dim">{{num .Op.CallsLeft}} more</p>{{end}}</div></dd></div>
     <div><dt>Signature</dt><dd>{{num .Op.SignatureBytes}} bytes <span>{{with .Scheme}}<a class="lk" href="/operations?scheme={{.}}">{{.}}</a>{{if $a.Verifier}}, {{end}}{{end}}{{if .Verifier}}{{address .Verifier "contract"}}{{end}}</span></dd></div>
     {{with .Reason}}<div class="why"><dt>Reason</dt><dd><b class="raw">{{.}}</b>{{with $a.Meaning}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
@@ -34,13 +36,13 @@
   </div>
 </section>
 {{with .GasRows}}<section class="sheet">
-  <header class="sec"><h2>Gas</h2>{{if gt (len $a.ValidationCalls) 1}}<p class="nest">Calls include the calls made inside them</p>{{end}}</header>
+  <header class="sec"><h2>Gas</h2></header>
   <div class="tw"><table class="gas">
     <thead><tr><th class="phase">Phase</th><th class="share">Of gas used</th><th class="used e">Used</th><th class="limit e">Limit</th><th class="of e">Of limit</th></tr></thead>
     <tbody>{{range .}}
       <tr{{with .Class}} class="{{.}}"{{end}}>
         <td>{{if .Call}}<span class="in"><span>{{.Who}}</span><span class="dim">{{.What}}{{if gt .Call.Count 1}} <span class="n">{{plural .Call.Count "call"}}</span>{{end}}{{with .Bad}} <span class="n bad">{{.}}</span>{{end}}</span></span>{{else if .Tip}}<span data-tip="{{.Tip}}">{{.Name}}</span>{{else}}{{.Name}}{{end}}</td>
-        <td class="share">{{if .Call}}{{.Bar}}{{else}}<span class="track">{{.Bar}}</span>{{end}}</td><td class="e">{{num .Used}}</td>
+        <td class="share">{{if .Call}}{{.Bar}}{{else}}<span class="track">{{.Bar}}</span>{{end}}</td><td class="e">{{if .Call}}<span data-tip="Includes the calls made inside it">{{num .Used}}</span>{{else}}{{num .Used}}{{end}}</td>
         <td class="e">{{if .Limit}}<span{{if .Low}} class="bad"{{end}}>{{num .Limit}}</span>{{end}}</td><td class="e">{{if .Limit}}<span class="{{if .Low}}bad{{else}}mid{{end}}">{{.OfLimit}}</span>{{.Dial}}{{end}}</td></tr>{{end}}
     </tbody>
   </table></div>

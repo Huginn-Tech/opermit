@@ -141,6 +141,26 @@ func TestKnownReasons(t *testing.T) {
 	}
 }
 
+func TestTrends(t *testing.T) {
+	d := &homeData{Overview: store.Overview{Ops: 40, Accounts: 9, ValidationGas: 30, GasUsed: 60, Days: make([]store.DayFigures, store.Days)}}
+	d.Overview.Days[store.Days-1] = store.DayFigures{Ops: 10, Accounts: 3, ValidationGas: 10, GasUsed: 40}
+	d.drawTrends()
+	for _, c := range []struct {
+		got  template.HTML
+		want string
+	}{
+		{d.Trends.Ops, "40 operations\n10 that day"},
+		{d.Trends.Ops, "30 operations\n0 that day"},
+		{d.Trends.Accounts, "6 accounts\n0 that day"},
+		{d.Trends.Share, "50.0% of gas\n25.0% that day"},
+		{d.Trends.Share, "100.0% of gas\""},
+	} {
+		if !strings.Contains(string(c.got), c.want) {
+			t.Errorf("no %q in %s", c.want, c.got)
+		}
+	}
+}
+
 func TestMostUsed(t *testing.T) {
 	var sizes []store.Size
 	for i := range 7 {

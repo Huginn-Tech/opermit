@@ -39,6 +39,7 @@ type homeData struct {
 	SizeCount   int
 	Latest      opTable
 	Days, Hours activityChart
+	Week        activityChart // the days on a phone
 	Reasons     []reasonRow
 	ReasonCount int
 	Payers      template.HTML
@@ -89,7 +90,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", page{
-		Title: "Cupel · ERC-4337 user operations on QMS Testnet", Heading: "User operations on QMS Testnet", Status: showing(status, data.Status),
+		Title: "Cupel · ERC-4337 smart accounts on QMS Testnet", Heading: "Smart accounts on QMS Testnet", Status: showing(status, data.Status),
 		Data: homePage{data, latest(blocks, status.Finalized), r.Host, apiCalls("https://"+r.Host, data.receipt)},
 	})
 }
@@ -102,7 +103,7 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	}
 	d.Sponsored = pct(float64(d.ByPaymaster), float64(d.Ops))
 	d.Gas = gasShareOf(d.Overview)
-	d.drawTrends(now)
+	d.drawTrends()
 	d.drawPayers()
 
 	ops, err := s.db.List(ctx, store.Filter{}, maxDots+1)
@@ -155,24 +156,45 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	return d, nil
 }
 
-// drawTrends draws the days beside the figures, each on its own scale.
-func (d *homeData) drawTrends(now time.Time) {
-	draw := func(least float64, value func(store.DayFigures) float64, say func(float64) string) template.HTML {
-		days, top := make([]trendDay, len(d.Overview.Days)), least
-		for i, day := range d.Overview.Days {
-			days[i] = trendDay{day.Date, value(day)}
-			top = max(top, days[i].Value)
+// drawTrends draws the figures as they stood at the end of each of the last
+// days, so that today's column is the figure beside it.
+func (d *homeData) drawTrends() {
+	const n = 7 // over more days the first ones are too low to see
+	added := d.Overview.Days[store.Days-n:]
+	so := make([]store.DayFigures, n)
+	sum := store.DayFigures{Ops: d.Ops, Accounts: d.Accounts, Sponsored: d.ByPaymaster, ValidationGas: d.ValidationGas, GasUsed: d.GasUsed}
+	for i := n - 1; i >= 0; i-- {
+		so[i] = sum
+		sum.Ops -= added[i].Ops
+		sum.Accounts -= added[i].Accounts
+		sum.Sponsored -= added[i].Sponsored
+		sum.ValidationGas -= added[i].ValidationGas
+		sum.GasUsed -= added[i].GasUsed
+	}
+	draw := func(top float64, column func(so, added store.DayFigures) (float64, string)) template.HTML {
+		values, tips := make([]float64, n), make([]string, n)
+		for i := range values {
+			value, tip := column(so[i], added[i])
+			values[i], tips[i] = value, day(added[i].Date)+"\n"+tip
 		}
-		return drawTrend(now, days, store.Days, top, say)
+		return drawColumns(values, tips, top, "The figure on each of the last "+num(n)+" days")
 	}
-	count := func(noun string) func(float64) string {
-		return func(v float64) string { return plural(int(v), noun) }
+	count := func(noun string, of func(store.DayFigures) int) template.HTML {
+		return draw(float64(of(so[n-1])), func(so, added store.DayFigures) (float64, string) {
+			return float64(of(so)), plural(of(so), noun) + "\n" + num(of(added)) + " that day"
+		})
 	}
-	d.Trends.Ops = draw(1, func(f store.DayFigures) float64 { return float64(f.Ops) }, count("operation"))
-	d.Trends.Accounts = draw(1, func(f store.DayFigures) float64 { return float64(f.Accounts) }, count("active account"))
-	d.Trends.Sponsored = draw(1, func(f store.DayFigures) float64 { return float64(f.Sponsored) }, count("sponsored operation"))
-	d.Trends.Share = draw(1, func(f store.DayFigures) float64 { return store.Share(f.ValidationGas, f.GasUsed) },
-		func(v float64) string { return pct(v, 100) + " of gas used" })
+	d.Trends.Ops = count("operation", func(f store.DayFigures) int { return f.Ops })
+	d.Trends.Accounts = count("account", func(f store.DayFigures) int { return f.Accounts })
+	d.Trends.Sponsored = count("sponsored operation", func(f store.DayFigures) int { return f.Sponsored })
+	d.Trends.Share = draw(100, func(so, added store.DayFigures) (float64, string) {
+		share := store.Share(so.ValidationGas, so.GasUsed)
+		tip := pct(share, 100) + " of gas"
+		if added.GasUsed > 0 {
+			tip += "\n" + pct(added.ValidationGas, added.GasUsed) + " that day"
+		}
+		return share, tip
+	})
 }
 
 func (d *homeData) drawPayers() {
@@ -222,6 +244,9 @@ func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, 
 		}
 	}
 	d.Days = a.Draw()
+	phone := a // it has no room for more days
+	phone.Days, phone.Width = 7, 308
+	d.Week = phone.Draw()
 	a.Days, a.Marks = 0, since(now.Add(-24*time.Hour))
 	d.Hours = a.Draw()
 	return nil

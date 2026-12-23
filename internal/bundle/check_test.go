@@ -15,7 +15,8 @@ import (
 )
 
 // contractNode answers eth_call by the address called and the selector. A
-// missing answer is a revert. It notes the input of validateUserOp.
+// missing answer is a revert, one after "!" a revert with data. It notes the
+// input of validateUserOp.
 func contractNode(t *testing.T, answers map[string]string) (*eth.Client, *string) {
 	t.Helper()
 	validated := new(string)
@@ -30,6 +31,10 @@ func contractNode(t *testing.T, answers map[string]string) (*eth.Client, *string
 		name := call.Input[:10]
 		if call.From == EntryPoint {
 			name, *validated = "validate", call.Input
+		}
+		if out, ok := strings.CutPrefix(answers[name], "!"); ok {
+			fmt.Fprintf(w, `[{"jsonrpc":"2.0","id":0,"error":{"code":3,"message":"execution reverted","data":%q}}]`, out)
+			return
 		}
 		if out, ok := answers[name]; ok {
 			fmt.Fprintf(w, `[{"jsonrpc":"2.0","id":0,"result":%q}]`, out)
@@ -55,23 +60,27 @@ func TestContract(t *testing.T) {
 		want    Contract
 		bytes   int // of the signature tried
 	}{
-		{"nothing answers", 0, nil, Contract{}, 0},
-		{"without entryPoint()", 2912, map[string]string{"validate": "0x" + word("1")}, Contract{Mismatch: SignatureRefused}, 2912},
+		{"nothing answers", 0, nil, Contract{}, 65},
+		{"without entryPoint()", 2912, map[string]string{"validate": "0x" + word("1")}, Contract{"", "", true, SignatureRefused, 2912}, 2912},
 		{"other EntryPoint", 2420, map[string]string{entry: is(bob)}, Contract{EntryPoint: bob}, 0},
-		{"not an address", 0, map[string]string{entry: "0x" + strings.Repeat("ff", 32)}, Contract{}, 0},
-		{"neither operation nor key", 0, map[string]string{entry: is(EntryPoint)}, Contract{EntryPoint: EntryPoint}, 0},
+		{"not an address", 0, map[string]string{entry: "0x" + strings.Repeat("ff", 32)}, Contract{}, 65},
+		{"a paymaster or a factory", 0, map[string]string{entry: is(EntryPoint)}, Contract{EntryPoint: EntryPoint}, 65},
+		{"neither operation nor key", 0, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("1")},
+			Contract{EntryPoint, "", true, SignatureRefused, 0}, 65},
+		{"another form of signature", 0, map[string]string{entry: is(EntryPoint), "validate": "!0xfce698f7"}, Contract{EntryPoint: EntryPoint, Validates: true}, 65},
+		{"refuses a stranger in words", 0, map[string]string{entry: is(EntryPoint), "0x19822f7c": "!0xfce698f7"}, Contract{EntryPoint: EntryPoint, Validates: true}, 65},
 		{"refuses", 2508, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("1")},
-			Contract{EntryPoint, "", SignatureRefused}, 2508},
+			Contract{EntryPoint, "", true, SignatureRefused, 2508}, 2508},
 		{"refuses for a time", 65, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("6700000000"+strings.Repeat("0", 39)+"1")},
-			Contract{EntryPoint, "", SignatureRefused}, 65},
-		{"reverts", 65, map[string]string{entry: is(EntryPoint)}, Contract{EntryPoint, "", SignatureReverted}, 65},
+			Contract{EntryPoint, "", true, SignatureRefused, 65}, 65},
+		{"reverts", 65, map[string]string{entry: is(EntryPoint), "validate": "!0xfce698f7"}, Contract{EntryPoint, "", true, SignatureReverted, 65}, 65},
 		{"accepts", 65, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("0")},
-			Contract{EntryPoint, "", SignatureAccepted}, 65},
+			Contract{EntryPoint, "", true, SignatureAccepted, 65}, 65},
 		{"our account without operations", 0, map[string]string{entry: is(EntryPoint), sign: signer(account.Verifier, "0"), "validate": "0x" + word("1")},
-			Contract{EntryPoint, alice, SignatureRefused}, 2420},
+			Contract{EntryPoint, alice, true, SignatureRefused, 2420}, 2420},
 		{"with an ECDSA key", 0, map[string]string{entry: is(EntryPoint), sign: signer(account.Verifier, bob[2:]), "validate": "0x" + word("1")},
-			Contract{EntryPoint, alice, SignatureRefused}, 2485},
-		{"another verifier", 0, map[string]string{entry: is(EntryPoint), sign: signer(bob, "0")}, Contract{EntryPoint: EntryPoint}, 0},
+			Contract{EntryPoint, alice, true, SignatureRefused, 2485}, 2485},
+		{"another verifier", 0, map[string]string{entry: is(EntryPoint), sign: signer(bob, "0")}, Contract{EntryPoint: EntryPoint}, 65},
 	} {
 		node, validated := contractNode(t, c.answers)
 		signature, last := Placeholder(c.bytes), []byte(nil)

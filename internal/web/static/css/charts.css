@@ -63,8 +63,9 @@
 .cols .none { height: 100%; background: none; }
 .fails .cols svg:not(.none) { background: var(--bad); }
 
-/* beside a figure of the home page: as many whole days as fit, today darker */
+/* beside a figure of the home page: seven days in every card, today darker */
 .trend {
+  --bar: 4px;
   flex: 1;
   position: relative;
   z-index: 1;
@@ -77,16 +78,15 @@
 .trend .cols {
   justify-content: flex-end;
   gap: 1px;
-  width: calc(round(down, 100cqw + 1px, 4px) - 1px);
   height: 27px;
-  margin-left: auto;
-  overflow: hidden;
   border: 0;
 }
-.trend .cols svg { flex: none; width: 3px; }
+.trend .cols svg { flex: none; width: var(--bar); }
 .trend .cols svg:last-child:not(.none) { background: var(--s1); }
-@container (max-width: 18px) { .trend .cols { display: none; } }
-@media (max-width: 1240px) { .trend { display: none; } }
+@container (max-width: 33.9px) { .trend .cols svg { width: 3px; } }
+@container (max-width: 26.9px) { .trend .cols svg { width: 2px; } }
+@container (max-width: 19.9px) { .trend .cols { display: none; } }
+@media (max-width: 1279px) { .trend { display: none; } }
 
 /* activity: one dot per operation, or one column per day */
 .dots > svg { display: block; width: 100%; min-width: 290px; direction: ltr; }
@@ -111,8 +111,12 @@
 .dots .b.no { fill: var(--bad-bg); stroke: var(--bad); stroke-width: 1.5; }
 .dots .fresh { animation: drop .5s cubic-bezier(.3, .6, .3, 1); }
 @keyframes drop { from { transform: translateY(-10px); opacity: 0; } }
-/* narrower than its days can be, the chart scrolls and begins at today */
-@media (max-width: 767px) { .dots { overflow: auto hidden; direction: rtl; } }
+/* narrower than its days can be, the chart scrolls and begins at today, whose
+   name reaches a little beyond its day */
+@media (max-width: 767px) { .dots { overflow: auto hidden; direction: rtl; padding-right: 4px; } }
+@media (max-width: 374px) { .dots tspan { display: none; } }
+/* six whole days of seven, twelve of fourteen */
+@media (max-width: 344px) { .dots > svg { min-width: calc(100% * 7 / 6); } }
 
 .key { display: flex; gap: 18px; color: var(--ink2); font-size: 13px; white-space: nowrap; }
 .key li { display: flex; align-items: center; white-space: pre; }

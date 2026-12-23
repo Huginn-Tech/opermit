@@ -35,12 +35,13 @@ func TestStats(t *testing.T) {
 	if v.Ops != 5 || v.OpsToday != 4 || v.Accounts != 3 || v.ByAccount != 3 || v.ByPaymaster != 1 || v.NotCharged != 1 || Share(v.ValidationGas, v.GasUsed) != 50 {
 		t.Errorf("overview: %+v", v)
 	}
-	inDays := 0
+	inDays, first := 0, 0
 	for _, d := range v.Days {
 		inDays += d.Ops
+		first += d.Accounts
 	}
-	if len(v.Days) != Days || inDays != 4 {
-		t.Errorf("%d days with %d operations", len(v.Days), inDays)
+	if len(v.Days) != Days || inDays != 4 || first != 2 {
+		t.Errorf("%d days with %d operations and %d new accounts", len(v.Days), inDays, first)
 	}
 
 	sizes, err := db.Sizes(ctx, Filter{})

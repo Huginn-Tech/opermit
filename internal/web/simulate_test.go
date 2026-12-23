@@ -66,7 +66,7 @@ func TestSimulatePage(t *testing.T) {
 	has(t, page, `<a href="/simulate?t=gas" aria-current="true">Low gas limit</a>`, `data-line="6"`, "&#34;verificationGasLimit&#34;: &#34;0x927c0&#34;",
 		"AA24 signature error", "The verifier ran out of gas and the account took that for a wrong signature.", "MLDSA44Verifier", "ML-DSA-44",
 		`<span class="mono">validateUserOp</span>`, `<span class="bad">out of gas</span>`, "1,459,691", `value="verificationGasLimit 0x1645eb"`, "Not reached",
-		`<option value="200609" selected>Block 200,609</option>`, "2,420</span></span>")
+		`<option value="200609" selected>Block 200,609`, "2,420</span></span>")
 	if strings.Contains(page, "style=") {
 		t.Error("an inline style, which the policy refuses")
 	}
@@ -145,9 +145,22 @@ func TestSimulateNeedsBundler(t *testing.T) {
 	has(t, visit(s.handler(), "/simulate"), "No page at this address.")
 }
 
+// The simulation is copied on its block, where the nonce is free. Sending is
+// offered for what would be taken now.
 func TestSimulateCurl(t *testing.T) {
 	a := simulated{Op: opPage{Fields: map[string]string{"sender": "0x'; rm x"}}}
-	if c := a.Curl("https://example.org"); strings.Count(c, "'") != 4 || !strings.Contains(c, "cupel_simulateUserOperation") {
-		t.Error(c)
+	a.Block = 194959
+	for command, method := range map[string]string{a.SendCurl("https://example.org"): "eth_sendUserOperation", a.SimulateCurl("https://example.org"): "cupel_simulateUserOperation"} {
+		if strings.Count(command, "'") != 4 || !strings.Contains(command, method) || strings.Contains(command, `"0x2f98f"`) != (method == "cupel_simulateUserOperation") {
+			t.Error(command)
+		}
+	}
+	h, _ := simulateServer(t, `"result":{"outcome":"accepted","changes":[],"block":194959,"blockTime":1797512925,"prefund":"1"}`)
+	past, now := visit(h, "/simulate"), submit(h, url.Values{"op": {`{"sender":"0x12"}`}, "block": {"latest"}, "at": {"194959"}, "time": {"1797512925"}})
+	for _, page := range []string{past, now} {
+		has(t, page, "Simulate curl", "cupel_simulateUserOperation", "17 Dec 2026, 13:08:45 UTC", "Block 194,959, 17 Dec 13:08</option>")
+	}
+	if strings.Contains(past, "Send curl") || !strings.Contains(now, "Send curl") {
+		t.Error("Send curl belongs to an operation that the latest block accepts")
 	}
 }

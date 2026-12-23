@@ -66,7 +66,9 @@
     }
     if (id != asked) return;
     run.ariaDisabled = null;
-    run.textContent = "Simulate";
+    // The same answer again must show too that it was asked for.
+    run.textContent = "Done";
+    setTimeout(() => { if (!run.ariaDisabled) run.textContent = "Simulate"; }, 1500);
   }
 
   form.addEventListener("submit", (e) => {

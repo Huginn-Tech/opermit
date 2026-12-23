@@ -218,7 +218,7 @@ func (s *server) addressActivity(ctx context.Context, f store.Filter, p *address
 		return nil, nil
 	}
 	age := int(today.Sub(p.First.Time.UTC().Truncate(day)) / day)
-	a := activity{Now: now, Days: min(store.Days, max(7, age+1)), Width: 354, Height: 140, Counts: days, List: p.List + "&day="}
+	a := activity{Now: now, Days: min(store.Days, max(7, age+1)), Width: 354, Height: 140, Card: true, Counts: days, List: p.List + "&day="}
 	ops, err := s.db.Marks(ctx, f, today.AddDate(0, 0, 1-a.Days), maxDots+1)
 	if err != nil {
 		return nil, err

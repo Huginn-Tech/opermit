@@ -28,7 +28,7 @@ var funcs template.FuncMap
 
 func init() {
 	funcs = template.FuncMap{
-		"asset": asset, "menu": func() []menuItem { return menu }, "tabs": func() []menuItem { return devTabs }, "source": func() string { return source },
+		"asset": asset, "menu": func() []menuItem { return menu }, "tabs": func() []menuItem { return devTabs }, "apiGroups": apiGroups, "source": func() string { return source },
 		"num": num, "plural": plural, "short": short, "utc": utc, "day": day, "ago": ago,
 		"qms": qms, "amount": amount, "coin": coin, "qmsText": qmsText, "gwei": gwei, "dash": func() template.HTML { return dash },
 		"icon": icon, "copy": copyButton, "address": address, "label": label, "glyph": glyph,
@@ -613,9 +613,8 @@ type latestBlock struct {
 }
 
 type blockCell struct {
-	Number     int64
-	Class, Tip string
-	Height     int
+	Number           int64
+	Class, Text, Tip string
 }
 
 // latest takes the blocks newest first, one more than it shows.
@@ -625,20 +624,21 @@ func latest(blocks []store.RecentBlock, finalized int64) latestBlock {
 	}
 	l := latestBlock{Number: blocks[0].Number, Final: finalized, Time: blocks[0].Time}
 	for i := len(blocks) - 2; i >= 0; i-- {
-		b, wait := blocks[i], int(blocks[i].Time.Sub(blocks[i+1].Time).Seconds())
-		c := blockCell{Number: b.Number, Tip: "Block " + num(b.Number), Height: 4 + 18*min(wait, 30)/30}
+		b := blocks[i]
+		c := blockCell{Number: b.Number, Tip: "Block " + num(b.Number) + "\nNo user operations"}
 		if b.Ops > 0 {
-			c.Class, c.Height = gasTone(b.Gas), max(10, c.Height)
-			c.Tip += "\n" + plural(b.Ops, "user operation")
+			c.Class, c.Text = "ops", num(min(b.Ops, 999))
+			c.Tip = "Block " + num(b.Number) + "\n" + plural(b.Ops, "user operation")
 		}
 		if b.Failed > 0 {
-			c.Class += " bad"
 			c.Tip += ", " + num(b.Failed) + " failed or reverted"
 		}
-		c.Tip += "\n" + plural(wait, "second") + " after the previous block\nFinalized"
+		c.Tip += "\n" + plural(int(b.Time.Sub(blocks[i+1].Time).Seconds()), "second") + " after the previous block\n"
 		if b.Number > finalized {
 			c.Class += " open"
-			c.Tip = strings.TrimSuffix(c.Tip, "Finalized") + "Not finalized"
+			c.Tip += "Not finalized"
+		} else {
+			c.Tip += "Finalized"
 		}
 		l.Cells = append(l.Cells, c)
 	}

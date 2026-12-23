@@ -72,21 +72,22 @@
 .sec .hash { font: 350 14px/20px var(--mono); letter-spacing: 0; word-spacing: 0; }
 .sec .addr { font: 400 16px/24px var(--mono); letter-spacing: -.01em; word-spacing: 0; }
 
-/* lists that belong together: tabs in one head, the open one on its line */
-.sec.tabs { gap: 26px; }
+/* lists that belong together: tabs in one head, the open one in a frame as in the menu */
+.sec.tabs { gap: 2px; padding-left: calc(var(--pad) - 12px); }
 .tabs > :is(h2, a) {
   display: flex;
   align-items: center;
-  height: 44px;
-  margin-bottom: -1px;
-  border-block: 2px solid transparent;
-  font: 600 16px/24px var(--sans);
-  letter-spacing: -.01em;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  font: 600 14px/20px var(--sans);
+  letter-spacing: 0;
   font-variant-numeric: tabular-nums;
 }
-.tabs > h2 { border-bottom-color: var(--link); }
+.tabs > h2 { border-color: var(--on-line); background: var(--on); }
 .tabs > a { color: var(--ink3); }
-.tabs > a:hover { color: var(--link); }
+.tabs > a:hover { color: var(--ink); background: var(--over); }
 
 
 /* ---------- figures ----------
@@ -136,39 +137,38 @@
 .fig > a:focus-visible::after { outline: 2px solid var(--link); outline-offset: 1px; }
 .figs :is(h2[data-tip], .fig > small a, .sub > *, .blocks, .final) { position: relative; z-index: 1; }
 
-/* the latest blocks: height by the time since the block before, tone by their
-   validation gas, an outline until they are final */
-.latest { display: flex; justify-content: space-between; gap: 16px; }
-.latest > div { min-width: 0; }
+/* the latest blocks, as many whole ones as fit: a number for its operations,
+   pale and above the line until it is final */
+.latest { display: grid; grid-template-columns: 164px minmax(0, 1fr); gap: 16px; } /* an age that grows takes nothing from the blocks */
+.latest .fig { white-space: nowrap; }
+.latest > :last-child { container-type: inline-size; }
 .latest .final { font: 500 12px/16px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink3); text-align: right; white-space: nowrap; }
 .blocks {
   display: flex;
   justify-content: flex-end;
   align-items: flex-end;
   gap: 4px;
-  height: 24px;
-  margin-top: 4px;
-  padding-bottom: 2px;
+  width: calc(round(down, 100cqw + 4px, 22px) - 4px);
+  height: 26px;
+  margin: 3px 0 0 auto;
   overflow: hidden;
+  border-bottom: 1px solid var(--rule);
 }
-.blocks > * {
-  --c: var(--rule);
-  display: block;
+.blocks a {
+  --wait: color-mix(in srgb, var(--s2) 40%, var(--sheet));
   flex: none;
-  border: 1.5px solid var(--c);
-  border-radius: 2px;
-  background: var(--c);
+  width: 18px;
+  height: 18px;
+  border-radius: 3px 3px 0 0;
+  background: var(--s2);
+  color: var(--sheet);
+  font: 600 11px/18px var(--sans);
+  text-align: center;
 }
-.blocks .v1 { --c: var(--v1); }
-.blocks :is(.v0, .v2) { --c: var(--v2); }
-.blocks .v3 { --c: var(--v3); }
-.blocks .bad { border-color: var(--bad); box-shadow: inset 0 0 0 1px var(--sheet); }
-.blocks .open { background: none; }
-.blocks .next { border-style: dashed; background: none; }
-.blocks svg { display: block; width: 9px; }
-.blocks a:hover { border-color: var(--ink); }
+.blocks .open { transform: translateY(-6px); background: var(--wait); } /* the script moves by the same */
+.blocks .ops { --wait: var(--s1); background: var(--s1); }
+.blocks a:hover { background: var(--ink3); }
 .blocks a:focus-visible { outline-offset: -2px; }
-
 
 /* ---------- tables ----------
    A table stands in .tw. Its columns have fixed widths; one without a width
@@ -229,10 +229,10 @@ tr.current, tr[data-go]:hover {
    Only the function of a call and the reason of a failure are ever shortened
    (.cut). What a narrower window hides (.opt) stays for a screen reader. */
 .ops :is(th, td):not(:last-child) { padding-right: 11px; }
-.ops :is(.o-op, .o-tx, .o-block, .o-account) { padding-right: 16px; }
-.o-op, .o-tx { width: 102px; }
+.ops .o-block { padding-right: 16px; }
+.o-op, .o-tx { width: 97px; }
 .o-block { width: 71px; }
-.o-account { width: 126px; }
+.o-account { width: 121px; }
 .o-status { width: 168px; }
 .o-sig { width: 225.5px; }
 .o-vgas { width: 92px; }
@@ -554,23 +554,24 @@ tr.current, tr[data-go]:hover {
 
 /* A laptop. The table of operations hides the ends of names, precompiles, the
    words Send and "on" and the marks of accounts. */
-@media (max-width: 1420px) {
+@media (max-width: 1430px) {
   .ops .o-block:has(+ .o-call) { display: none; }
   .ops .opt:not(.unit, .call .tail) { position: absolute; clip-path: inset(50%); }
   .to:has(> .opt) { margin-left: 3px; }
   .ops .glyph { display: none; }
-  .o-account { width: 102px; }
+  .o-account { width: 97px; }
   .o-sig { width: 187px; }
   .o-payer { width: 142px; }
   .ops .o-payer { padding-left: 4px; }
 }
 /* an address keeps its "on": two pieces of code side by side read as one */
-@media (min-width: 1145px) and (max-width: 1420px) {
+@media (min-width: 1145px) and (max-width: 1430px) {
   .ops .to > .opt:has(+ a > .mono:first-child) { position: static; clip-path: none; }
   .ops .to:has(> .opt + a > .mono:first-child) { margin-left: 0; }
 }
-@media (max-width: 1380px) {
-  .blocks > :nth-last-child(n + 12) { display: none; }
+/* the fee payer has just come in: a long reason gives way to the call */
+@media (min-width: 1280px) and (max-width: 1315px) {
+  .o-status { width: 132px; }
 }
 @media (max-width: 1279px) {
   .o-payer { display: none; }
@@ -597,6 +598,9 @@ tr.current, tr[data-go]:hover {
   .figs, .figs:has(> .wide) { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .figs > div { grid-column: span 2; }
   .figs > div:is(:last-child:nth-child(3n + 2), :nth-last-child(2):nth-child(3n + 1)) { grid-column: span 3; }
+}
+@media (min-width: 768px) and (max-width: 1160px) {
+  .call .to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the call before its target */
 }
 @media (max-width: 1000px) {
   .ops .by { position: absolute; clip-path: inset(50%); }

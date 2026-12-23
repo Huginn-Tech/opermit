@@ -29,8 +29,9 @@ const limitExceeded = -32005
 
 // Limits on the calls that go to the bundler, which itself has none.
 const (
-	maxRunning = 2 // calls of a kind at a time
-	maxWaiting = 8 // calls until one of those is done
+	maxRunning  = 2  // calls of a kind at a time
+	maxWaiting  = 38 // calls until one of those is done
+	clientCalls = 4  // of one client, running or waiting: a page asks for several things at once
 
 	// What a call takes from its client's budget: about the simulations it can
 	// make the node run.
@@ -45,6 +46,7 @@ const (
 	maxCall  = 64 << 10         // bytes, as much as the bundler reads
 	maxReply = 64 << 10         // bytes
 	callTime = 20 * time.Second // the bundler gives up after 15
+	turnTime = 20 * time.Second // in line for a call
 
 	// Of the sponsor for one client in a day.
 	clientApprovals   = 100
@@ -60,9 +62,9 @@ type bundler struct {
 	sends, estimates queue
 
 	mu     sync.Mutex
-	minute time.Time             // when the present minute began
-	spent  map[netip.Prefix]int  // in it, by client
-	active map[netip.Prefix]bool // clients with a call running or waiting
+	minute time.Time            // when the present minute began
+	spent  map[netip.Prefix]int // in it, by client
+	active map[netip.Prefix]int // calls running or waiting, by client
 
 	day      time.Time                   // when the present day of approvals began
 	approved map[netip.Prefix]*approvals // by household
@@ -98,7 +100,7 @@ func newBundler(url string) *bundler {
 		client:    &http.Client{},
 		sends:     newQueue(),
 		estimates: newQueue(),
-		active:    map[netip.Prefix]bool{},
+		active:    map[netip.Prefix]int{},
 	}
 }
 
@@ -201,9 +203,9 @@ func (b *bundler) turn(ctx context.Context, client netip.Prefix, line queue, cos
 	default:
 		return nil, busy
 	}
-	if !b.enter(client, cost) {
+	if err := b.enter(client, cost); err != nil {
 		<-line.places
-		return nil, rpcError{Code: limitExceeded, Message: "too many requests, try again in a minute"}
+		return nil, err
 	}
 	leave := func() {
 		b.leave(client)
@@ -213,9 +215,10 @@ func (b *bundler) turn(ctx context.Context, client netip.Prefix, line queue, cos
 	case line.slots <- struct{}{}:
 		return func() { <-line.slots; leave() }, nil
 	case <-ctx.Done():
-		leave()
-		return nil, busy
+	case <-time.After(turnTime):
 	}
+	leave()
+	return nil, busy
 }
 
 // approve forwards a call for the sponsor's approval unless its client has had
@@ -267,9 +270,9 @@ func (b *bundler) mayApprove(client netip.Prefix, account string) error {
 	switch {
 	case a == nil:
 	case a.count >= clientApprovals:
-		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one address", clientApprovals)}
+		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one IP address", clientApprovals)}
 	case account != "" && !a.newAccounts[account] && len(a.newAccounts) >= clientNewAccounts:
-		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one address", clientNewAccounts)}
+		return rpcError{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one IP address", clientNewAccounts)}
 	}
 	return nil
 }
@@ -368,8 +371,8 @@ func (s *server) apiBundler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		client := clientOf(r)
-		if !s.bundler.enter(client, sponsorCost) {
-			s.apiError(w, http.StatusTooManyRequests, "too many requests, try again in a minute")
+		if err := s.bundler.enter(client, sponsorCost); err != nil {
+			s.apiError(w, http.StatusTooManyRequests, err.Error())
 			return
 		}
 		defer s.bundler.leave(client)
@@ -428,26 +431,31 @@ func (s *server) apiPending(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// enter takes cost from what a client may spend this minute. It reports false
-// when there is too little left, and while the client's last call is not done:
+// enter takes cost from what a client may spend this minute. It refuses when
+// there is too little left, and a client with clientCalls that are not done:
 // one client could hold every place otherwise.
-func (b *bundler) enter(client netip.Prefix, cost int) bool {
+func (b *bundler) enter(client netip.Prefix, cost int) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if now := time.Now(); now.Sub(b.minute) >= time.Minute {
 		b.minute, b.spent = now, map[netip.Prefix]int{}
 	}
 	spent, known := b.spent[client]
-	if b.active[client] || spent+cost > clientBudget || !known && len(b.spent) >= maxClients {
-		return false
+	if b.active[client] == clientCalls {
+		return rpcError{Code: limitExceeded, Message: fmt.Sprintf("too many requests, %d at a time", clientCalls)}
+	}
+	if spent+cost > clientBudget || !known && len(b.spent) >= maxClients {
+		return rpcError{Code: limitExceeded, Message: "too many requests, try again in a minute"}
 	}
 	b.spent[client] = spent + cost
-	b.active[client] = true
-	return true
+	b.active[client]++
+	return nil
 }
 
 func (b *bundler) leave(client netip.Prefix) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.active, client)
+	if b.active[client]--; b.active[client] == 0 {
+		delete(b.active, client)
+	}
 }

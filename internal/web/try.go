@@ -51,7 +51,7 @@ func (s *server) try(w http.ResponseWriter, r *http.Request) {
 	}
 	// This page alone reads the chain.
 	w.Header().Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+nodeRPC, 1))
-	s.render(w, r, http.StatusOK, "try", page{Title: "Post-quantum account · Cupel", Heading: "Post-quantum account", Menu: "Try", Data: data, Status: status})
+	s.render(w, r, http.StatusOK, "try", page{Title: "Live demo · Cupel", Heading: "Live demo", Note: "Post-quantum account", Menu: "Live demo", Bare: true, Data: data, Status: status})
 }
 
 func (s *server) loadTry(ctx context.Context, status store.Status) (tryPage, error) {

@@ -35,14 +35,12 @@ const (
 )
 
 type developersPage struct {
-	Host     string
 	Endpoint string
 	Limits   map[string]int
 	Bundler  *bundle.Status // nil without an answer
 	Schemes  []schemeRow
 	Top      int64 // highest median
 	Starter  *starter
-	Receipt  string // hash of an operation that has one
 
 	Asked   string // as it was typed
 	Check   *accountCheck
@@ -59,7 +57,7 @@ func (s *server) developers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	p := developersPage{Host: r.Host, Endpoint: "https://" + r.Host + "/rpc", Limits: limits()}
+	p := developersPage{Endpoint: "https://" + r.Host + "/rpc", Limits: limits()}
 	if p.Schemes, err = s.schemes(ctx, status); err != nil {
 		s.fail(w, err)
 		return
@@ -72,7 +70,7 @@ func (s *server) developers(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	p.Starter, p.Receipt, p.Tries = known.Starter, known.Receipt, known.Tries
+	p.Starter, p.Tries = known.Starter, known.Tries
 	if s.bundler != nil {
 		if p.Bundler, err = s.bundlerStatus(ctx); err != nil {
 			slog.Warn("developers", "err", err)
@@ -88,7 +86,7 @@ func (s *server) developers(w http.ResponseWriter, r *http.Request) {
 		p.Key, p.KeyWord = s.compareTyped(ctx, clientOf(r), p.Check, r.PostFormValue("key"))
 	}
 	s.render(w, r, http.StatusOK, "developers", page{
-		Title: "Developers · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Guide", Status: status, Data: p,
+		Title: "Developers · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Guide", Bare: true, Status: status, Data: p,
 	})
 }
 
@@ -97,16 +95,6 @@ func (s *server) loadDevelopers(ctx context.Context) (*developersPage, error) {
 	var err error
 	if p.Starter, err = s.starter(ctx); err != nil {
 		return nil, err
-	}
-	for _, f := range []store.Filter{{Outcome: aa.Success, EntryPoint: bundle.EntryPoint, Bundler: s.bundlerAddress(ctx)}, {Outcome: aa.Success, EntryPoint: bundle.EntryPoint}} {
-		ops, err := s.db.List(ctx, f, 1)
-		if err != nil {
-			return nil, err
-		}
-		if len(ops) > 0 {
-			p.Receipt = ops[0].Hash
-			break
-		}
 	}
 	// One account for each answer the check can give.
 	try := func(name string, pick func(store.Op) bool, f store.Filter) error {
@@ -224,40 +212,46 @@ func (row schemeRow) Checker() template.HTML {
 	return template.HTML(plural(len(row.Verifiers), "verifier"))
 }
 
-func (row schemeRow) PlaceholderBytes() int { return len(row.Placeholder)/2 - 1 }
+// placeholder is a signature to estimate gas with.
+type placeholder struct {
+	Name string
+	Size int
+}
+
+func (p placeholder) Hex() string { return eth.Hex(bundle.Placeholder(p.Size)) }
+
+func (developersPage) Placeholders() []placeholder {
+	return []placeholder{
+		{"ECDSA", 65}, {aa.MLDSA44, len(account.PlaceholderFor(false))}, {aa.MLDSA44 + " with ECDSA", len(account.PlaceholderFor(true))}, {aa.LMS, 2508},
+	}
+}
 
 // ---------- contracts ----------
 
 type contractRow struct{ Name, Address string }
 
-// Contracts are the addresses a developer needs. Those of the table of names
-// are found by it.
+// Contracts are the addresses a developer needs, beside the factories.
 func (developersPage) Contracts() []contractRow {
-	rows := []contractRow{{aa.Name(account.Verifier, "contract"), account.Verifier}}
-	for _, a := range aa.Named() {
-		if n := aa.Name(a, "factory"); n == "MLDSA44AccountFactory" || n == "PQAccountV2Factory" || n == "SimpleAccountFactory" {
-			rows = append(rows, contractRow{n, a})
-		}
+	rows := []contractRow{
+		{aa.Name(account.Verifier, "contract"), account.Verifier},
+		{"P256VERIFY", "0x0000000000000000000000000000000000000100"},
+		{"CREATE2 deployer", "0x4e59b44847b379578588920ca78fbf26c0b4956c"},
+		{"Multicall3", "0xca11bde05977b3631167028862be2a173976ca11"},
 	}
-	rows = append(rows,
-		contractRow{"SenderCreator v0.7", "0xefc2c1444ebcc4db75e7613d20c6a62ff67a167c"},
-		contractRow{"CREATE2 deployer", "0x4e59b44847b379578588920ca78fbf26c0b4956c"},
-		contractRow{"Multicall3", "0xca11bde05977b3631167028862be2a173976ca11"},
-		contractRow{"Permit2", "0x000000000022d473030f116ddee9f6b43ac78ba3"},
-		contractRow{"ecrecover", "0x0000000000000000000000000000000000000001"},
-		contractRow{"P256VERIFY", "0x0000000000000000000000000000000000000100"},
-	)
 	for i := range rows {
 		rows[i].Address = aa.Checksum(rows[i].Address)
 	}
 	return rows
 }
 
-func (developersPage) EntryPoint() string { return entryPoint }
-func (developersPage) Chain() int         { return chainID }
-func (developersPage) Node() string       { return nodeRPC }
-func (developersPage) Faucet() string     { return faucet }
-func (developersPage) Explorer() string   { return explorer }
+// HasKey tells whether a public key can be compared with that of the account.
+func (p developersPage) HasKey() bool {
+	return p.Check != nil && p.Check.Contract != nil && p.Check.Contract.Key != ""
+}
+
+func (developersPage) Node() string     { return nodeRPC }
+func (developersPage) Faucet() string   { return faucet }
+func (developersPage) Explorer() string { return explorer }
 
 // ---------- account check ----------
 
@@ -446,7 +440,8 @@ type need struct {
 }
 
 // Needs lists the requirements, with the answers for the account when there is
-// one. An unmet one is repeated beside its answer.
+// one. An unmet one is repeated beside its answer. Without an account the two
+// that are among the limits stay out.
 func (p developersPage) Needs() []need {
 	l := p.Limits
 	rows := []need{
@@ -462,7 +457,7 @@ func (p developersPage) Needs() []need {
 		{Name: "Sponsorship", Text: "Account from a covered factory"},
 	}
 	if p.Check == nil {
-		return rows
+		return slices.DeleteFunc(rows, func(n need) bool { return n.Name == "Operation size" || n.Name == "Validation gas" })
 	}
 	for i, got := range p.Check.answers(l) {
 		got.Name, got.Text = rows[i].Name, rows[i].Text
@@ -533,6 +528,10 @@ func (c *accountCheck) answers(limits map[string]int) [10]need {
 		n[5] = need{Met: met(c.Gas <= int64(limits["validation"])), Got: template.HTML(num(c.Gas)) + small("median")}
 	}
 	if c.Contract != nil {
+		if !c.validates() { // nothing more is asked of what is no account
+			n[6].Got = "No answer"
+			return n
+		}
 		switch c.Contract.Mismatch {
 		case bundle.SignatureRefused:
 			n[6] = need{Met: "yes", Got: "Returns 1"}
@@ -573,6 +572,26 @@ func (c *accountCheck) answers(limits map[string]int) [10]need {
 // v0.7, where an account of another one has none.
 func (c *accountCheck) counts() bool { return c.EntryPoint == "" || c.EntryPoint == bundle.EntryPoint }
 
+// validates says whether the contract is an account. One of another EntryPoint
+// was not asked.
+func (c *accountCheck) validates() bool {
+	return c.Ops > 0 || c.Contract.Validates || !c.counts()
+}
+
+// Placeholder is a signature to estimate the account's gas with, or empty.
+func (c *accountCheck) Placeholder() string {
+	sizes := c.Sizes
+	if c.Contract != nil {
+		sizes = append([]int{c.Contract.Size}, sizes...)
+	}
+	for _, n := range sizes {
+		if b := bundle.Placeholder(n); b != nil {
+			return eth.Hex(b)
+		}
+	}
+	return ""
+}
+
 func (c *accountCheck) sponsored() bool { return c.Sponsor != nil && c.Sponsor.Sponsored }
 
 // funds is the sign of what the account can pay with.
@@ -580,38 +599,47 @@ func (c *accountCheck) funds() int {
 	return new(big.Int).Add(c.State.Balance, c.State.Deposit).Sign()
 }
 
-// verdict is the result of a check and the next step.
+// verdict is the result of a check and the next step, with the placeholder that
+// it speaks of.
 type verdict struct {
-	OK         bool
-	Word, Next string
+	OK          bool
+	Word, Next  string
+	Placeholder string
 }
 
 func (p developersPage) Verdict() verdict {
 	c := p.Check
+	no := func(word, next string) verdict { return verdict{Word: word, Next: next} }
+	yes := func(next string) verdict { return verdict{OK: true, Word: "Supported", Next: next} }
 	switch {
 	case c.State == nil: // no bundler: only the index was asked
 		if c.Ops == 0 {
-			return verdict{false, "No operations", "The address has sent none so far."}
+			return no("No operations", "The address has sent none so far.")
 		}
 		if c.EntryPoint == bundle.EntryPoint {
-			return verdict{true, "Supported", "Estimate with the placeholder, sign, send."}
+			return yes("Estimate, sign, send.")
 		}
 	case c.State.Code == 0:
-		return verdict{false, "No contract", "factory and factoryData go into the first operation."}
+		return no("No contract", "factory and factoryData go into the first operation.")
+	case !c.validates():
+		return no("Not an account", "validateUserOp does not answer.")
 	case c.EntryPoint == "":
-		return verdict{false, "Not an account", "entryPoint() does not answer."}
+		return no("No EntryPoint", "entryPoint() does not answer.")
 	}
 	switch {
 	case c.EntryPoint != bundle.EntryPoint:
-		return verdict{false, "Other EntryPoint", "An account for v0.7 comes from a new factory."}
+		return no("Other EntryPoint", "The public endpoint takes operations of v0.7.")
 	case c.Largest > p.Limits["bytes"] || c.Gas > int64(p.Limits["validation"]):
-		return verdict{false, "Over a limit", "Its operations so far are larger than the endpoint takes."}
+		return no("Over a limit", "Its operations so far are larger than the endpoint takes.")
 	case c.funds() == 0 && !c.sponsored():
-		return verdict{true, "Supported", "QMS on the account or a paymaster, then estimate, sign, send."}
+		return yes("QMS on the account or a paymaster, then estimate, sign, send.")
 	case c.Contract.Mismatch == bundle.SignatureReverted:
-		return verdict{true, "Supported", "A wrong signature reverts, so set the gas limits, sign, send."}
+		return yes("A wrong signature reverts, so set the gas limits, sign, send.")
 	}
-	return verdict{true, "Supported", "Estimate with the placeholder, sign, send."}
+	if hex := c.Placeholder(); hex != "" {
+		return verdict{true, "Supported", "Estimate with the placeholder, sign, send.", hex}
+	}
+	return yes("Estimate with a signature of the same form and length, sign, send.")
 }
 
 // ---------- key comparison ----------
@@ -698,8 +726,12 @@ func (s *server) apiAccount(w http.ResponseWriter, r *http.Request) {
 		out["balance"], out["deposit"] = st.Balance.String(), st.Deposit.String()
 	}
 	if k := c.Contract; k != nil {
+		out["account"] = c.validates()
 		set("keyContract", k.Key, k.Key != "")
 		set("wrongSignature", k.Mismatch, k.Mismatch != "")
+	}
+	if hex := c.Placeholder(); hex != "" {
+		out["placeholderSignature"] = hex
 	}
 	if d := c.Sponsor; d != nil {
 		sponsorship := map[string]any{"sponsored": d.Sponsored, "today": c.Today}

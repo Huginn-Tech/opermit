@@ -14,6 +14,7 @@ import (
 
 const (
 	keepTime = 5 * time.Second        // for a result; the chain makes a block about every nine
+	liveTime = 500 * time.Millisecond // for where the index stands
 	failTime = 1 * time.Second        // for an error
 	loadTime = 10 * time.Second       // to get either
 	patience = 300 * time.Millisecond // of a visitor, when there is an earlier result
@@ -85,7 +86,7 @@ func lookup[T any](ctx context.Context, c *cache, name string, keep time.Duratio
 // lasting is cached for what every page needs: while a load is slow, and when
 // it fails, the last result stays.
 func lasting[T any](ctx context.Context, c *cache, name string, load func(context.Context) (T, error)) (T, error) {
-	return result(ctx, c, name, "", keepTime, true, load)
+	return result(ctx, c, name, "", liveTime, true, load)
 }
 
 // kept is lasting for results that change only with another operation, or with

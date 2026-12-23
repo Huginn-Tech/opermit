@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
@@ -50,15 +51,22 @@ func TestAPIPageIsComplete(t *testing.T) {
 		t.Fatalf("found only %d routes", len(routes))
 	}
 	for _, m := range routes {
-		path := regexp.MustCompile(`\{hash\}`).ReplaceAllString(m[1], "{")
+		path := regexp.MustCompile(`\{hash\}`).ReplaceAllString(strings.TrimPrefix(m[1], "/api/v1"), "{")
 		last := path[strings.LastIndexByte(path, '/')+1:]
-		if !strings.Contains(text, path) && !strings.Contains(text, "<code>"+last+"</code>") {
+		if !strings.Contains(text, "</span>"+path) && !strings.Contains(text, "<code>"+last+"</code>") {
 			t.Errorf("%s is not described", m[1])
 		}
 	}
 	for _, m := range regexp.MustCompile(`"((?:eth|pm|cupel)_\w+)"`).FindAllStringSubmatch(code.String(), -1) {
 		if !strings.Contains(text, `id="`+m[1]+`"`) {
 			t.Errorf("%s is not described", m[1])
+		}
+	}
+	for _, g := range apiGroups(true) {
+		for _, m := range append(g.Methods, [2]string{g.ID}) {
+			if !strings.Contains(text, `id="`+m[0]+`"`) || !strings.Contains(text, m[1]+"</h3>") {
+				t.Errorf("%s of the map is not on the page", m[0])
+			}
 		}
 	}
 	for _, p := range parameters {
@@ -105,7 +113,7 @@ func TestAsk(t *testing.T) {
 }
 
 func TestShellBytes(t *testing.T) {
-	want := "0x$(printf '55%.0s' {1..2336})$(printf '00%.0s' {1..84})"
+	want := "0x$(printf '55%.0s' $(seq 2336))$(printf '00%.0s' $(seq 84))"
 	if got := shellBytes(eth.Hex(account.Placeholder)); got != want {
 		t.Error(got)
 	}
@@ -114,17 +122,25 @@ func TestShellBytes(t *testing.T) {
 	}
 }
 
+// curlLanguage is a page with an account and a sponsor, which curl needs.
+func curlLanguage() developersPage {
+	return developersPage{
+		Endpoint: "https://example.org/rpc", Starter: &starter{someone, "0x1", "0x", "0x34"},
+		Bundler: &bundle.Status{Sponsorship: &bundle.Sponsorship{Fees: bundle.Fees{Max: "15", Tip: "1"}}},
+	}
+}
+
 func TestLanguages(t *testing.T) {
-	p := developersPage{Endpoint: "https://example.org/rpc", Receipt: "0x12", Starter: &starter{someone, "0x1", "0x", "0x34"}}
+	p := curlLanguage()
 	for _, l := range p.Languages() {
 		for _, x := range l.Steps {
-			if left := regexp.MustCompile(`\{(endpoint|entryPoint|receipt|node|chain|site|sender|nonce|signature)\}`).FindString(x.Code); left != "" {
+			if left := regexp.MustCompile(`\{[a-z]+[A-Za-z]*\}`).FindString(x.Code); left != "" {
 				t.Errorf("%s, %s: %s is not filled in", l.Name, x.Name, left)
 			}
 		}
 	}
-	if curl := (developersPage{}).Languages()[0]; len(curl.Steps) != 1 {
-		t.Errorf("without records: %d steps", len(curl.Steps))
+	if n := len(p.Languages()) - len(developersPage{}.Languages()); n != 1 {
+		t.Errorf("%d languages need an account and a sponsor", n)
 	}
 }
 
@@ -132,7 +148,7 @@ func checked(change func(*accountCheck)) developersPage {
 	c := &accountCheck{
 		Address: someone, Ops: 3, EntryPoint: bundle.EntryPoint, Sizes: []int{2420}, Gas: 1_238_422, Largest: 2556,
 		State:    &bundle.Account{Balance: big.NewInt(1e15), Deposit: new(big.Int), Stake: new(big.Int), Code: 100},
-		Contract: &bundle.Contract{EntryPoint: bundle.EntryPoint, Mismatch: bundle.SignatureRefused}, Sponsor: &bundle.SponsorDecision{},
+		Contract: &bundle.Contract{EntryPoint: bundle.EntryPoint, Validates: true, Mismatch: bundle.SignatureRefused}, Sponsor: &bundle.SponsorDecision{},
 	}
 	change(c)
 	return developersPage{Limits: limits(), Check: c}
@@ -153,7 +169,10 @@ func TestVerdict(t *testing.T) {
 			*c = accountCheck{Address: someone, State: &bundle.Account{Balance: new(big.Int), Deposit: new(big.Int)}}
 		}, "No contract", "Contract Funds"},
 		{"other EntryPoint", func(c *accountCheck) { c.EntryPoint = someone }, "Other EntryPoint", "EntryPoint Sponsorship"},
-		{"no account", func(c *accountCheck) { c.EntryPoint, c.Contract.Mismatch = "", "" }, "Not an account", "EntryPoint Sponsorship"},
+		{"no entryPoint()", func(c *accountCheck) { c.EntryPoint = "" }, "No EntryPoint", "EntryPoint Sponsorship"},
+		{"a paymaster", func(c *accountCheck) {
+			c.Ops, c.Sizes, c.Contract = 0, nil, &bundle.Contract{EntryPoint: bundle.EntryPoint}
+		}, "Not an account", ""},
 		{"too large", func(c *accountCheck) { c.Largest = bundle.MaxOpSize + 1 }, "Over a limit", "Operation size Sponsorship"},
 		{"reverts", func(c *accountCheck) { c.Contract.Mismatch = bundle.SignatureReverted }, "Supported", "Wrong signature Sponsorship"},
 		{"no bundler", func(c *accountCheck) { c.State, c.Contract, c.Sponsor = nil, nil, nil }, "Supported", ""},
@@ -171,14 +190,22 @@ func TestVerdict(t *testing.T) {
 		if got := strings.Join(unmet, " "); got != c.unmet {
 			t.Errorf("%s: not met are %q", c.name, got)
 		}
+		if needs := p.Needs(); c.word == "Not an account" && (needs[6].Got != "No answer" || needs[8].Got != dash || needs[9].Got != dash) {
+			t.Errorf("%s is judged as an account: %+v", c.name, needs[6:])
+		}
 		drawPage(t, "developers", true, p)
 	}
 }
 
 func TestDevelopersPage(t *testing.T) {
 	attack := `"><script>x`
-	p := developersPage{Host: "example.org", Limits: limits(), Asked: attack, Schemes: []schemeRow{{Name: "LMS", Sizes: []int{2508}, Placeholder: "0x55"}}}
+	p := developersPage{Limits: limits(), Asked: attack, Schemes: []schemeRow{{Name: "LMS", Sizes: []int{2508}, Placeholder: "0x55"}}}
 	page := drawPage(t, "developers", true, p)
+	for _, size := range []int{65, 2420, 2485, 2508} {
+		if hex := eth.Hex(bundle.Placeholder(size)); len(hex) != 2+2*size || !strings.Contains(page, `data-copy="`+hex+`"`) {
+			t.Errorf("no placeholder of %d bytes", size)
+		}
+	}
 	if strings.Contains(page, "<script>x") || !strings.Contains(page, "28,672") || !strings.Contains(page, "12,000,000") {
 		t.Error(page)
 	}
@@ -270,7 +297,47 @@ func TestSchemeRow(t *testing.T) {
 		{Bytes: 2485, Cost: store.Cost{Low: 5, High: 9}, Parts: []store.Cost{{Verifier: account.Verifier}}},
 		{Bytes: 2420, Cost: store.Cost{Low: 3, High: 4}, Parts: []store.Cost{{Verifier: account.Verifier}, {}}},
 	})
-	if row.Low != 3 || row.High != 9 || len(row.Verifiers) != 1 || row.Bytes() != "2,420 to 2,485" || row.PlaceholderBytes() != 2420 {
+	if row.Low != 3 || row.High != 9 || len(row.Verifiers) != 1 || row.Bytes() != "2,420 to 2,485" || len(row.Placeholder) != 2+2*2420 {
 		t.Errorf("%+v", row)
+	}
+}
+
+// The copied commands run in one shell. A refused step leaves the operation as
+// it was and works when it is repeated.
+func TestCurlSession(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	all := curlLanguage().Languages()
+	steps := all[len(all)-1].Steps
+	if len(steps) != 6 {
+		t.Fatalf("%d steps", len(steps))
+	}
+	script := `curl() {
+  [ "$DOWN" ] && echo '{"error":{"code":-32504,"message":"later"},"id":1,"jsonrpc":"2.0"}' && return
+  case "$*" in
+  *StubData*) echo '{"id":1,"jsonrpc":"2.0","result":{"paymaster":"0xaa","paymasterData":"0x00"}}';;
+  *estimate*'"paymasterData":"0x00"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"callGasLimit":"0x5"}}';;
+  *PaymasterData*'"callGasLimit":"0x5"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"paymaster":"0xaa","paymasterData":"0x11"}}';;
+  *simulate*'"paymasterData":"0x11"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"outcome":"refused","userOpHash":"0x77","payer":"0xaa"}}';;
+  esac
+}
+` + steps[0].Code
+	for _, x := range steps[1:4] {
+		script += "\nDOWN=1\n" + x.Code + "\nDOWN=\n" + x.Code
+	}
+	sh := exec.Command("sh")
+	sh.Stdin, sh.Stderr = strings.NewReader(script+"\necho \"{$OP}\""), new(bytes.Buffer)
+	out, err := sh.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.SplitN(string(out), "\n", 3)
+	var op map[string]string
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &op); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	if lines[0] != "" || lines[1] != "0x77" || len(op) != 8 || op["sender"] != someone || op["paymasterData"] != "0x11" {
+		t.Errorf("%s", out)
 	}
 }

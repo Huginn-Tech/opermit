@@ -33,7 +33,7 @@ func TestTry(t *testing.T) {
 	res := get("/try")
 	page := res.Body.String()
 	for _, want := range []string{
-		`<h1>Post-quantum account</h1>`, `data-kit="` + asset("mldsa44.js"), `src="` + asset("try.js"),
+		`<h1>Live demo</h1>`, `data-kit="` + asset("mldsa44.js"), `src="` + asset("try.js"),
 		`<span data-tip="Median of 4 operations">5,875,001</span>`, `data-fig="check"><span data-tip="Median of 4 operations">1,255,000</span>`,
 		`data-fig="next"><span class="dim">–</span>`, `id="latest"`,
 	} {

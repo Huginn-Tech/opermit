@@ -100,7 +100,7 @@
 
 @supports selector(::details-content) {
   @media (min-width: 768px) {
-    .sheet.data { display: grid; grid-template-columns: repeat(6, auto) minmax(0, 1fr); column-gap: 24px; }
+    .sheet.data { display: grid; grid-template-columns: repeat(6, auto) minmax(0, 1fr); grid-template-rows: 45px; column-gap: 2px; }
     .data { position: relative; isolation: isolate; }
     .data::before {
       content: "";
@@ -112,14 +112,14 @@
       background: var(--sunk);
     }
     .data:has([open])::before { border-bottom: 1px solid var(--edge); border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0; }
-    .data > h2 { grid-row: 1; }
+    .data > h2 { grid-row: 1; margin-right: 11px; }
     .data details { display: contents; }
     .data details::details-content { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
-    .data summary { grid-row: 1; height: 45px; border-bottom: 2px solid transparent; }
+    .data summary { grid-row: 1; align-self: center; height: 32px; padding: 0 11px; border: 1px solid transparent; border-radius: var(--r2); line-height: 30px; }
     /* as long as none is open they are links, then they are tabs */
     .data:has([open]) summary { color: var(--ink3); }
-    .data summary:hover, .data:has([open]) summary:hover { color: var(--link); }
-    .data [open] > summary { color: var(--ink); border-bottom-color: var(--link); z-index: 1; }
+    .data summary:hover { background: var(--over); }
+    .data:has([open]) [open] > summary { color: var(--ink); border-color: var(--on-line); background: var(--on); }
   }
 }
 
@@ -153,7 +153,6 @@
   .drawn .name { width: 144px; }
   .over.parts.t3 > * { padding-inline: var(--pad); }
 }
-@media (min-width: 768px) and (max-width: 900px) { .sheet.data { column-gap: 16px; } }
 /* a phone */
 @media (max-width: 767px) {
   .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }

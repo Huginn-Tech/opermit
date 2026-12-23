@@ -110,9 +110,7 @@
   .try .both { display: block; padding: 0 var(--pad); border: 1px solid var(--edge); border-radius: var(--r); background: var(--sheet); }
   .try .both > .tabs {
     display: flex;
-    gap: 22px;
     height: 44px;
-    padding: 0 var(--pad);
     border-width: 0 0 1px;
     border-radius: calc(var(--r) - 1px) calc(var(--r) - 1px) 0 0;
     background: var(--sunk);
@@ -121,14 +119,14 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 44px;
-    margin-bottom: -1px;
-    border-block: 2px solid transparent;
+    height: 34px;
+    padding: 0 3px 0 11px;
+    border: 1px solid transparent;
+    border-radius: var(--r2);
     font-weight: 600;
     color: var(--ink3);
   }
-  .try .tabs [aria-pressed="true"] { border-bottom-color: var(--link); color: var(--ink); }
-  .try .tabs button:active { background: none; }
+  .try .tabs [aria-pressed="true"] { border-color: var(--on-line); background: var(--on); color: var(--ink); }
   .try .tabs button i { width: 16px; font-size: 0; }
   .try .both > section { padding: 0; border: 0; }
   .try .both > section:not(.on), .try .both > section > .sec { display: none; }

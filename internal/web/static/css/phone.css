@@ -1,16 +1,26 @@
 /* A phone: the shell and the blocks. A row of operations becomes three lines:
    hash and age, the call, status and validation gas. */
+@media (max-width: 380px) {
+  .demo { display: none; }
+  .nav .small { display: flex; }
+}
 @media (max-width: 767px) {
   :root { --side: 12px; --pad: 14px; --gap: 12px; }
   .top .wrap { gap: 12px; }
   .top .end { gap: 4px; }
   .net { margin-right: 4px; }
+  .look { margin-right: 0; }
+  td.e > .lk, .copy { position: relative; }
+  :is(.sort, td.e > .lk)::after { position: absolute; inset: -9px; content: ""; } /* room for a finger */
+  .copy::after { position: absolute; inset: -7px -5px -7px -2px; content: ""; }
+  .seg > *, .sec .seg > *, .pick { height: 36px; }
+  .demo { height: 34px; margin-right: 12px; padding: 0 9px; }
   .find kbd { display: none; }
 
   .sec { flex-wrap: wrap; gap: 4px 10px; height: auto; min-height: 44px; padding-block: 8px; }
   .sec:has(> :is(.lk, .at)) > p:not(.at) { order: 1; flex-basis: 100%; } /* the note goes under the title, not the link */
-  .sec.tabs { flex-wrap: nowrap; gap: 20px; padding-block: 0; overflow-x: auto; scroll-padding-inline: var(--pad); scrollbar-width: none; }
-  .tabs > :is(h2, a) { font-size: 15px; }
+  .sec.tabs { flex-wrap: nowrap; padding-block: 0; overflow-x: auto; scroll-padding-inline: var(--pad); scrollbar-width: none; }
+  .tabs > :is(h2, a) { padding: 0 9px; }
   .tabs > h2 { scroll-initial-target: nearest; }
   .tabs .btn { display: none; }
   .sec.id :is(.hash, .addr) { font-size: 13px; line-height: 20px; }
@@ -52,8 +62,13 @@
   .ops .stat { height: 26px; }
   .ops td.empty:nth-child(n) { grid-column: 1 / -1; height: auto; }
 }
+@media (max-width: 415px) {
+  .top .wrap { gap: 4px; }
+  .top .end { gap: 0; }
+  .net { margin-right: 0; }
+}
 
-@media (max-width: 479px) {
+@media (max-width: 499px) {
   /* no room for the name of the network: a screen reader still has it */
   .net b { position: absolute; clip-path: inset(50%); }
   h1 { font-size: clamp(20px, 6.1vw, 24px); }
@@ -63,6 +78,7 @@
 @media (max-width: 359px) {
   .filters .seg a { padding-inline: 3px; font-size: 12px; }
   .title { gap: 8px; }
-  .also { gap: 0; }
-  .act .key { gap: 5px; }
+  .act .key { gap: 5px; font-size: 11px; letter-spacing: -.01em; }
+  .act .key .od { margin-right: 3px; }
+  .latest { grid-template-columns: minmax(0, 1fr) 102px; gap: 4px; }
 }

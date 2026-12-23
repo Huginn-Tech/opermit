@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/store"
@@ -79,4 +80,46 @@ func TestLiveAttribute(t *testing.T) {
 	if b.String() != want {
 		t.Errorf("got %s", b.String())
 	}
+}
+
+func TestLiveWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &server{closing: make(chan struct{})}
+		first := store.Status{Head: 7, Finalized: 5, Ops: 3}
+		result(t.Context(), &s.cache, "status", "", time.Hour, true, func(context.Context) (store.Status, error) { return first, nil })
+		wait := func(place string) (store.Status, time.Duration) {
+			start := time.Now()
+			got, err := s.leaving(t.Context(), first, place)
+			if err != nil {
+				t.Error(err)
+			}
+			return got, time.Since(start)
+		}
+		if _, took := wait("6.5.3"); took != 0 {
+			t.Errorf("another place: %v", took)
+		}
+		if _, took := wait(stand(first)); took != holdTime {
+			t.Errorf("no block: %v", took)
+		}
+		go func() {
+			time.Sleep(3 * time.Second)
+			s.cache.mu.Lock()
+			defer s.cache.mu.Unlock()
+			for _, e := range s.cache.entries {
+				e.value = store.Status{Head: 8, Finalized: 5, Ops: 3}
+			}
+		}()
+		if got, took := wait(stand(first)); got.Head != 8 || took > 3*time.Second+liveTime {
+			t.Errorf("a block: %d after %v", got.Head, took)
+		}
+		s.held.Store(maxHeld)
+		if _, took := wait(stand(first)); took != 0 {
+			t.Errorf("too many: %v", took)
+		}
+		s.held.Store(0)
+		close(s.closing)
+		if _, took := wait(stand(first)); took != 0 {
+			t.Errorf("closing: %v", took)
+		}
+	})
 }

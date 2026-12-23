@@ -198,7 +198,7 @@ func TestAddSponsored(t *testing.T) {
 	copy(other.PaymasterAndData, eth.Bytes(bob))
 	refused(t, b, other, -32602)
 
-	for i := range maxOwn {
+	for i := range MaxOwn {
 		add(t, b, sponsored(t, b, fmt.Sprintf("0xb0b%037x", i), 0))
 	}
 	refused(t, b, sponsored(t, b, alice, 0), -32504)

@@ -17,6 +17,7 @@ import (
 	pathpkg "path"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/store"
@@ -32,12 +33,14 @@ type server struct {
 	bundler *bundler   // nil without one
 	pages   map[string]*template.Template
 	cache   cache
+	held    atomic.Int32  // requests waiting in live
+	closing chan struct{} // closed when the server stops
 }
 
 // Serve runs the HTTP server until ctx ends. The RPC forwards to the bundle
 // process at bundlerURL unless that is empty.
 func Serve(ctx context.Context, addr, bundlerURL string, db *store.DB) error {
-	s := &server{db: db, rpcDB: db}
+	s := &server{db: db, rpcDB: db, closing: make(chan struct{})}
 	if bundlerURL != "" {
 		s.bundler = newBundler(bundlerURL)
 	}
@@ -50,13 +53,19 @@ func Serve(ctx context.Context, addr, bundlerURL string, db *store.DB) error {
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    32 << 10,
 	}
+	srv.RegisterOnShutdown(func() { close(s.closing) })
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		<-ctx.Done()
-		srv.Shutdown(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second) // Docker kills after 10
+		defer cancel()
+		srv.Shutdown(ctx)
 	}()
 	if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-ended // the last answers are out
 	return nil
 }
 
@@ -199,7 +208,7 @@ type menuItem struct{ Text, Href string }
 
 var menu = []menuItem{
 	{"Operations", "/operations"}, {"Accounts", "/accounts"}, {"Validation", "/validation"}, {"Paymasters", "/paymasters"},
-	{"Bundlers", "/bundlers"}, {"EntryPoints", "/entrypoints"}, {"Developers", "/developers"}, {"Try", "/try"},
+	{"Bundlers", "/bundlers"}, {"EntryPoints", "/entrypoints"}, {"Developers", "/developers"},
 }
 
 // devTabs are the pages under Developers. All have that heading, so that nothing
@@ -214,6 +223,7 @@ type page struct {
 	Note    string // small, beside the heading
 	Menu    string // text of the current menu item
 	Tab     string // of the current one of devTabs, on a page that has them
+	Bare    bool   // the search opens from the bar only
 	Data    any
 
 	// Status is the one the figures in Data were loaded with: the script
@@ -227,7 +237,13 @@ type page struct {
 }
 
 func (s *server) status(ctx context.Context) (store.Status, error) {
-	return lasting(ctx, &s.cache, "status", s.db.Status)
+	return lasting(ctx, &s.cache, "status", func(ctx context.Context) (store.Status, error) {
+		at, err := s.db.Position(ctx)
+		if err != nil {
+			return store.Status{}, err
+		}
+		return result(ctx, &s.cache, "counts", at, time.Minute, true, s.db.Status)
+	})
 }
 
 // render writes a page, or with ?part=name only its block "part-name".

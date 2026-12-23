@@ -199,10 +199,11 @@ function closeSearch() {
   document.body.classList.remove("seek");
 }
 
-// openSearch brings the field back under the bar when the page is scrolled.
+// openSearch brings the field under the bar when the page is scrolled or has it
+// only there.
 function openSearch() {
   const box = form.getBoundingClientRect(), body = document.body;
-  if (box.top < get(".top").offsetHeight && !body.classList.contains("seek")) {
+  if ((get(".bare") || box.top < get(".top").offsetHeight) && !body.classList.contains("seek")) {
     body.style.setProperty("--fx", box.left + "px");
     body.style.setProperty("--fw", box.width + "px");
     body.classList.add("seek");
@@ -220,6 +221,8 @@ function searchKey(e) {
     options[marked].click();
   } else if (e.key == "Escape") {
     if (list.hidden) field.value = "";
+    // left with the focus, the field would take the page along to its place
+    if (document.body.classList.contains("seek")) get(".look").focus({ preventScroll: true });
     closeSearch();
   }
 }
@@ -285,7 +288,7 @@ systemDark.addEventListener("change", drawSignatures);
 
 const every = 4000;
 let state;                 // what the page shows: the answer of /live it was made from
-let timer, asking = false, misses = 0, ticked = 0;
+let timer, leave, asking = false, misses = 0, ticked = 0;
 let outdated = false;      // the site was deployed anew: this page keeps its own parts
 let extending = false;     // rows of Show more are on their way
 const given = new WeakMap(); // the markup of a live element as the server sent it
@@ -301,23 +304,36 @@ async function load(url, signal = AbortSignal.timeout(10000)) {
   return page;
 }
 
+// stand is where an answer or a page stands, as /live reads it.
+const stand = (at) => at.head + "." + at.finalized + "." + at.ops;
+
+// poll asks /live, which answers when something has happened, or after twenty
+// seconds. Then it asks again.
 async function poll() {
   clearTimeout(timer);
   if (asking || document.hidden) return;
   asking = true;
+  leave = new AbortController();
+  const { signal } = leave, from = Date.now(), limit = setTimeout(() => leave.abort("no answer"), 30000);
+  let soon = false;
   try {
-    const response = await fetch("/live", { signal: AbortSignal.timeout(8000) });
+    const known = stand(state), response = await fetch("/live?after=" + known, { signal });
     if (!response.ok) throw new Error(response.status);
     const now = await response.json();
     setClock(now.now);
     await follow(now);
     connected(true, now.late);
+    // Not when the server does not let us wait, its pages lag behind or this page is of another build.
+    soon = !outdated && state.head >= now.head && state.ops >= now.ops && (Date.now() - from > 1000 || stand(now) != known);
   } catch {
-    connected(false);
+    soon = signal.aborted && signal.reason != "no answer";
+    if (!soon) connected(false);
   }
+  clearTimeout(limit);
   asking = false;
+  if (document.hidden) return;
   // After a failure ever later, and never all pages at the same moment.
-  const wait = misses ? Math.min(60000, every * 2 ** misses) * (.5 + Math.random() / 2) : every * (.9 + Math.random() / 5);
+  const wait = misses ? Math.min(60000, every * 2 ** misses) * (.5 + Math.random() / 2) : (soon ? 200 : every) * (.9 + Math.random() / 5);
   timer = setTimeout(poll, wait);
 }
 
@@ -342,6 +358,7 @@ async function follow(now) {
   const changed = (key) => key > 0 ? now.finalized >= key && state.finalized < key : now[key] != state[key];
   const live = all("[data-live]"), due = live.filter((el) => el.dataset.live.split(" ").some(changed));
   if (due.some((el) => !el.dataset.src)) {
+    await new Promise((done) => setTimeout(done, Math.random() * 400)); // a whole page: not all at the same moment
     const page = await load(location.href);
     const there = live.filter((el) => page.getElementById(el.id));
     if (there.length < live.length && !inUse()) return location.reload(); // it has become another page
@@ -419,6 +436,7 @@ function swap(el, next) {
   reach(next);
   waiting.delete(el);
   el.replaceWith(next);
+  arrive(el, next);
   all("canvas[data-sig]", next).forEach((canvas) => sized.observe(canvas));
   if (left) next.querySelector(".tw").scrollLeft = left;
   if (active) {
@@ -427,6 +445,23 @@ function swap(el, next) {
     (same || links[0])?.focus({ preventScroll: true });
   }
   if (tipOf && !tipOf.isConnected) hideTip();
+}
+
+// arrive moves the latest blocks on by those that are new. A block comes in
+// above the line and goes down to it when it is final. After a longer absence
+// they only stand there.
+function arrive(el, next) {
+  const blocks = all(".blocks a", next), high = new Map(all(".blocks a", el).map((a) => [a.href, a.matches(".open")]));
+  const fresh = blocks.filter((a) => !high.has(a.href)).length;
+  if (blocks.length < 2 || fresh > 3 || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const by = fresh * (blocks[1].offsetLeft - blocks[0].offsetLeft), up = (yes) => yes ? -6 : 0;
+  for (const a of blocks) {
+    const from = up(high.get(a.href) ?? true), to = up(a.matches(".open"));
+    if (!by && from == to) continue;
+    const frames = { transform: [`translate(${by}px, ${from}px)`, `translate(0, ${to}px)`] };
+    if (from < to) frames.backgroundColor = ["var(--wait)", getComputedStyle(a).backgroundColor];
+    a.animate(frames, { duration: 600, easing: "cubic-bezier(.3, .6, .3, 1)" });
+  }
 }
 
 // ---- Show more: the rows of the next page, under those that are here.
@@ -472,7 +507,7 @@ function keepRows(el, next) {
 
 function tick() {
   if (document.hidden) return;
-  if (ticked && Date.now() - ticked > 15000) poll(); // the computer slept
+  if (ticked && Date.now() - ticked > 15000) leave?.abort(); // the computer slept
   ticked = Date.now();
   setAges(document);
   release();
@@ -541,7 +576,10 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
     tick();
     poll();
-  } else if (outdated && get("[data-live]") && !inUse()) {
+    return;
+  }
+  leave?.abort(); // nobody waits any more
+  if (outdated && get("[data-live]") && !inUse()) {
     location.reload(); // out of sight, so nobody sees it change
   }
 });
@@ -554,8 +592,16 @@ addEventListener("pageshow", (e) => {
   poll();
 });
 
+// openNamed opens the part of a page that the address names.
+function openNamed() {
+  const part = document.getElementById(location.hash.slice(1));
+  if (part?.matches("details")) part.open = true;
+}
+addEventListener("hashchange", openNamed);
+
 document.addEventListener("DOMContentLoaded", () => {
   startSearch();
+  openNamed();
   all("[data-live]").forEach((el) => given.set(el, markup(el)));
   reach(document);
   all("canvas[data-sig]").forEach((canvas) => sized.observe(canvas));
@@ -563,5 +609,5 @@ document.addEventListener("DOMContentLoaded", () => {
   const [visit] = performance.getEntriesByType("navigation");
   skew = state.now - performance.timeOrigin - visit.responseStart;
   setInterval(tick, 1000);
-  timer = setTimeout(poll, visit.type == "back_forward" ? 0 : every); // Back can bring an old copy
+  timer = setTimeout(poll, visit.type == "back_forward" ? 0 : 1000); // Back can bring an old copy
 });

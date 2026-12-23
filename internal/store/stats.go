@@ -62,9 +62,10 @@ func (db *DB) dayIndex(day time.Time) (int, bool) {
 
 // DayFigures is one UTC day of the index.
 type DayFigures struct {
-	Date                                       time.Time
-	Ops, Accounts, Sponsored, Failed, Reverted int
-	ValidationGas, GasUsed                     float64 // of the operations charged, see sumGas
+	Date                             time.Time
+	Ops, Sponsored, Failed, Reverted int
+	ValidationGas, GasUsed           float64 // of the operations charged, see sumGas
+	Accounts                         int     `db:"-"` // that sent their first operation
 }
 
 // Overview has the figures of the whole index.
@@ -106,7 +107,7 @@ from ops o join bundles b using (tx_hash)`, db.now().Add(-24*time.Hour)).Scan(
 		v.Days[i].Date = db.firstDay().AddDate(0, 0, i)
 	}
 	rows, err := db.site.Query(ctx, `
-select (b.block_time at time zone 'utc')::date, count(*)::int, count(distinct o.sender)::int,
+select (b.block_time at time zone 'utc')::date, count(*)::int,
        count(*) filter (where `+byPaymaster+`)::int,
        count(*) filter (where o.outcome = 'failed')::int, count(*) filter (where o.outcome = 'reverted')::int,`+sumGas+`
 from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1`, db.firstDay())
@@ -114,11 +115,29 @@ from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1`, 
 		return v, err
 	}
 	days, err := pgx.CollectRows(rows, pgx.RowToStructByPos[DayFigures])
+	if err != nil {
+		return v, err
+	}
 	for _, d := range days {
 		if i, ok := db.dayIndex(d.Date); ok {
 			v.Days[i] = d
 		}
 	}
+	rows, err = db.site.Query(ctx, `
+select first, count(*)::int from (
+	select (min(b.block_time) at time zone 'utc')::date first from ops o join bundles b using (tx_hash) group by o.sender
+) a where first >= $1 group by 1`, db.firstDay())
+	if err != nil {
+		return v, err
+	}
+	var first time.Time
+	var n int
+	_, err = pgx.ForEachRow(rows, []any{&first, &n}, func() error {
+		if i, ok := db.dayIndex(first); ok {
+			v.Days[i].Accounts = n
+		}
+		return nil
+	})
 	return v, err
 }
 

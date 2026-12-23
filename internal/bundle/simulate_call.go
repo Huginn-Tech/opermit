@@ -34,6 +34,7 @@ type Simulation struct {
 	Changes []Change `json:"changes"`
 
 	Block      uint64 `json:"block"`
+	BlockTime  uint64 `json:"blockTime"`
 	UserOpHash string `json:"userOpHash,omitempty"` // unless a field is missing
 	aa.Report
 
@@ -102,7 +103,7 @@ func (b *Bundler) SimulateOp(ctx context.Context, raw json.RawMessage, block str
 	if past {
 		from.lent, now = true, time.Unix(int64(quote.Time), 0)
 	}
-	s := &Simulation{Outcome: Accepted, Block: quote.Block, Changes: []Change{}, Payer: op.Sender, Prefund: prefund(op).String()}
+	s := &Simulation{Outcome: Accepted, Block: quote.Block, BlockTime: quote.Time, Changes: []Change{}, Payer: op.Sender, Prefund: prefund(op).String()}
 	if p := op.Paymaster(); p != "" {
 		s.Payer = p
 	}

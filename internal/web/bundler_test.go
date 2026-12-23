@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
@@ -300,32 +301,39 @@ func TestForwardQueue(t *testing.T) {
 	}
 }
 
-// A client has one call at a time. A second one is refused and costs nothing.
-func TestForwardOneEach(t *testing.T) {
-	entered, release := make(chan struct{}, 3), make(chan struct{})
+// A client has clientCalls at a time. One more is refused and costs nothing.
+func TestForwardAtOnce(t *testing.T) {
+	entered, release := make(chan struct{}, clientCalls+2), make(chan struct{})
 	s, _ := newServer(t, func(string) string {
 		entered <- struct{}{}
 		<-release
 		return accept("")
 	})
 	var wg sync.WaitGroup
-	for _, from := range []string{client, "192.0.2.2:1000"} {
+	for range clientCalls {
 		wg.Go(func() {
-			if a := ask(t, s, from, send); a.Error != nil {
-				t.Errorf("%s: got %+v", from, a.Error)
+			if a := ask(t, s, client, send); a.Error != nil {
+				t.Errorf("got %+v", a.Error)
 			}
 		})
-		<-entered
 	}
-	if a := ask(t, s, client, send); a.code() != limitExceeded || !strings.HasPrefix(a.Error.Message, "too many requests") {
-		t.Errorf("a second call: got %+v", a.Error)
+	for len(s.bundler.sends.places) < clientCalls {
+		time.Sleep(time.Millisecond)
 	}
+	if a := ask(t, s, client, send); a.code() != limitExceeded || a.Error.Message != "too many requests, 4 at a time" {
+		t.Errorf("one more: got %+v", a.Error)
+	}
+	wg.Go(func() {
+		if a := ask(t, s, "192.0.2.2:1000", send); a.Error != nil {
+			t.Errorf("another client: got %+v", a.Error)
+		}
+	})
 	close(release)
 	wg.Wait()
 	if a := ask(t, s, client, send); a.Error != nil {
 		t.Errorf("after the first: got %+v", a.Error)
 	}
-	if n := s.bundler.spent[clientOf(request(client, ""))]; n != 2*sendCost {
+	if n := s.bundler.spent[clientOf(request(client, ""))]; n != (clientCalls+1)*sendCost {
 		t.Errorf("spent %d", n)
 	}
 }
@@ -401,8 +409,11 @@ func TestBudgetClients(t *testing.T) {
 		return netip.PrefixFrom(netip.AddrFrom4([4]byte{10, byte(i >> 16), byte(i >> 8), byte(i)}), 32)
 	}
 	enter := func(i int) bool {
-		defer b.leave(nth(i))
-		return b.enter(nth(i), 1)
+		if b.enter(nth(i), 1) != nil {
+			return false
+		}
+		b.leave(nth(i))
+		return true
 	}
 	for i := range maxClients {
 		if !enter(i) {
@@ -416,6 +427,24 @@ func TestBudgetClients(t *testing.T) {
 	if !enter(maxClients) || len(b.spent) != 1 {
 		t.Errorf("a minute later: %d clients", len(b.spent))
 	}
+}
+
+func TestTurnEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, line, client := newBundler(""), newQueue(), netip.MustParsePrefix("192.0.2.1/32")
+		for range maxRunning {
+			if _, err := b.turn(t.Context(), client, line, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		from := time.Now()
+		if _, err := b.turn(t.Context(), client, line, 1); err == nil || time.Since(from) != turnTime {
+			t.Errorf("%v after %v", err, time.Since(from))
+		}
+		if len(line.places) != maxRunning || b.active[client] != maxRunning {
+			t.Errorf("left %d places, %d calls", len(line.places), b.active[client])
+		}
+	})
 }
 
 func TestClientOf(t *testing.T) {

@@ -177,6 +177,12 @@ func TestActivityDraw(t *testing.T) {
 		t.Error("today has no link or no hour")
 	}
 
+	phone := home
+	phone.Days, phone.Width = 7, 308
+	if c = phone.Draw(); c.Many || !strings.Contains(string(c.SVG), ">16<tspan> Dec</tspan>") || !strings.Contains(string(c.SVG), ">Today<") || c.Note != "One dot per operation" {
+		t.Errorf("a phone: %s", c.SVG)
+	}
+
 	home.Marks = someOps(400, now)
 	if c = home.Draw(); !c.Many || strings.Contains(string(c.SVG), "data-id") {
 		t.Error("400 operations on one day do not fit as dots")

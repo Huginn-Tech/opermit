@@ -185,7 +185,6 @@ type trendDay struct {
 // drawTrend is a row of n small columns, one per day, today last. All rows that
 // are compared share top. say writes a value for the tooltip.
 func drawTrend(now time.Time, days []trendDay, n int, top float64, say func(float64) string) template.HTML {
-	const height = 27
 	first := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, 1-n)
 	values := make([]float64, n)
 	for _, d := range days {
@@ -193,21 +192,30 @@ func drawTrend(now time.Time, days []trendDay, n int, top float64, say func(floa
 			values[i] += d.Value
 		}
 	}
-	var b strings.Builder
+	tips := make([]string, n)
 	most := 0
 	for i, v := range values {
 		if v > values[most] {
 			most = i
 		}
-		size := `class="none"`
-		if v > 0 && top > 0 {
-			size = `height="` + px(min(height, max(2, math.Round(v/top*height)))) + `"`
-		}
-		fmt.Fprintf(&b, `<svg %s data-tip="%s"></svg>`, size, escaped(day(first.AddDate(0, 0, i))+"\n"+say(v)))
+		tips[i] = day(first.AddDate(0, 0, i)) + "\n" + say(v)
 	}
 	label := fmt.Sprintf("Last %d days", n)
 	if values[most] > 0 {
 		label += ", most on " + day(first.AddDate(0, 0, most)) + ", " + say(values[most])
+	}
+	return drawColumns(values, tips, top, label)
+}
+
+func drawColumns(values []float64, tips []string, top float64, label string) template.HTML {
+	const height = 27
+	var b strings.Builder
+	for i, v := range values {
+		size := `class="none"`
+		if v > 0 && top > 0 {
+			size = `height="` + px(min(height, max(2, math.Round(v/top*height)))) + `"`
+		}
+		fmt.Fprintf(&b, `<svg %s data-tip="%s"></svg>`, size, escaped(tips[i]))
 	}
 	return template.HTML(`<span class="cols" role="img" data-tips aria-label="` + escaped(label) + `">` + b.String() + "</span>")
 }
@@ -328,7 +336,8 @@ func (m activityOp) level() int {
 type activity struct {
 	Now           time.Time
 	Days          int
-	Width, Height int // the least width the chart is laid out for
+	Width, Height int  // the least width the chart is laid out for
+	Card          bool // in a third of the page
 	Marks         []activityOp
 	Counts        []store.Outcomes
 	List          string // the list of a day: the date is put behind it
@@ -346,9 +355,6 @@ type slot struct {
 	store.Outcomes
 	marks []activityOp
 }
-
-// small is a chart in a card of a third of the page.
-func (a activity) small() bool { return a.Width < 500 }
 
 func (a activity) step() time.Duration {
 	if a.Days == 0 {
@@ -500,7 +506,7 @@ func (a activity) Draw() activityChart {
 		period = "24 hours"
 	}
 	class := "dots wide"
-	if a.small() {
+	if a.Card {
 		class = "dots"
 	}
 	var b strings.Builder
@@ -517,14 +523,14 @@ func (a activity) Draw() activityChart {
 	}
 	fmt.Fprintf(&b, `<line x2="100%%" y1="%s" y2="%[1]s"/></svg></div>`, px(float64(a.Height)+1.5))
 
-	c := activityChart{Many: l.pitch == 0, SVG: template.HTML(b.String()), Key: activityKey(l.pitch == 0, a.small(), slots)}
+	c := activityChart{Many: l.pitch == 0, SVG: template.HTML(b.String()), Key: activityKey(l.pitch == 0, a.Card, slots)}
 	c.Note, c.Tip = "One dot per operation", "The highest validation gas at the bottom, failures on top."
 	switch {
 	case c.Many && a.Days == 0:
 		c.Note, c.Tip = "Operations by hour", ""
 	case c.Many:
 		c.Note, c.Tip = "Operations by day", ""
-	case a.small(): // its key has no title
+	case a.Card: // its key has no title
 		c.Note, c.Tip = "By validation gas", "One dot per operation. "+c.Tip
 	}
 	if a.Days == 0 {
@@ -605,7 +611,7 @@ func (a activity) dateText(l layout, t time.Time, i int, last bool) string {
 	case last:
 		text = "Today"
 	case i == 0 || t.Day() == 1:
-		text = day(t)
+		text += t.Format("<tspan> Jan</tspan>")
 	}
 	return fmt.Sprintf(`<text class="d%s" aria-hidden="true" x="%s" y="%d">%s</text>`, middle, px(x), a.Height+18, text)
 }

@@ -75,11 +75,29 @@ Fee payer: {{if .Paymaster}}Paymaster, {{label .Paymaster "paymaster"}}{{else}}A
 {{define "latest"}}<div class="wide latest" id="latest" data-live="head" data-src="/?part=latest">
   <div><h2>Latest block</h2><p class="fig"><a href="/block/{{.Number}}">{{num .Number}}</a><small>{{age .Time " ago"}}</small></p></div>
   <div><p class="final" data-tip="Finalized block">Finalized {{num .Final}}</p>
-    <div class="blocks" role="group" aria-label="Last blocks, height by time since the previous block">
-      {{- range .Cells}}<a class="{{.Class}}" href="/block/{{.Number}}" data-tip="{{.Tip}}" aria-label="{{.Tip}}"><svg height="{{.Height}}"></svg></a>{{end}}<i class="next" data-tip="Next block"><svg height="4"></svg></i></div></div>
+    <div class="blocks" role="group" aria-label="Last blocks with their user operations">
+      {{- range .Cells}}<a class="{{.Class}}" href="/block/{{.Number}}" data-tip="{{.Tip}}" aria-label="{{.Tip}}">{{.Text}}</a>{{end}}</div></div>
 </div>{{end}}
 
 {{/* The names of lists that share a card. The open one is its title. */}}
 {{define "tabs"}}{{range .}}
   {{- if .Open}}<h2 id="n-{{.ID}}" data-live="ops"><span>{{.Text}}</span></h2>
   {{- else}}<a id="n-{{.ID}}" data-live="ops" href="{{.Href}}"><span>{{.Text}}</span></a>{{end}}{{end}}{{end}}
+
+{{/* The pages for developers. The line of what a client is set up with stands
+     on all of them, the map on the guide and the API. */}}
+{{define "desk"}}<nav class="desk" aria-label="Developers">{{range tabs}}<a href="{{.Href}}"{{if eq .Text $.Tab}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}
+
+{{define "network"}}<dl class="network">
+  <div><dt>Endpoint</dt><dd><span class="mono">{{.Base}}/rpc</span>{{copy (print .Base "/rpc") "endpoint URL"}}</dd></div>
+  <div><dt>EntryPoint v0.7</dt><dd><span class="mono wide">0x0000000071727De22E5E9d8BAf0edAc6f37da032</span><span class="mono tight" aria-hidden="true">0x0000…a032</span>{{copy "0x0000000071727De22E5E9d8BAf0edAc6f37da032" "EntryPoint address"}}</dd></div>
+  <div><dt>Chain ID</dt><dd><span class="mono">19480</span>{{copy "19480" "chain ID"}}</dd></div>
+</dl>{{end}}
+
+{{define "map"}}<details class="map">
+  <summary>Contents{{icon "next"}}</summary>
+  <nav aria-label="Contents">{{if eq .Tab "Guide"}}<div>
+    <a href="#start">First operation</a><a href="#account">Account check</a>{{if .Data.Schemes}}<a href="#schemes">Signature schemes</a>{{end}}{{if .Data.Bundler}}<a href="#sponsorship">Sponsorship</a>{{end}}<a href="#limits">Limits</a><a href="#contracts">Network and contracts</a></div>
+    {{- else}}{{range apiGroups .Bundler}}<div>
+    <h2><a href="#{{.ID}}">{{.Name}}</a></h2>{{range .Methods}}<a class="mono" href="#{{index . 0}}">{{index . 1}}</a>{{end}}</div>{{end}}{{end}}</nav>
+</details>{{end}}

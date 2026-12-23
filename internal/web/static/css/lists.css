@@ -172,7 +172,6 @@
 /* A phone: a row becomes two or three lines. */
 @media (max-width: 767px) {
   .tabs .long { display: none; }
-  .list .sec.tabs { gap: 14px; }
   .filters .seg { display: flex; width: 100%; }
   .filters .seg a { flex: auto; justify-content: center; padding-inline: 6px; }
   .filters .pick:nth-child(n) { flex: 1 1 calc(50% - 4px); min-width: 0; max-width: none; }

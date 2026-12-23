@@ -185,6 +185,13 @@ type Status struct {
 	LastOp                     string // transaction hash and index of the newest operation
 }
 
+// Position changes with every block, and when more of them are final. Asking
+// for it costs next to nothing.
+func (db *DB) Position(ctx context.Context) (at string, err error) {
+	err = db.site.QueryRow(ctx, `select coalesce(string_agg(value, ' ' order by key), '') from meta where key in ($1, $2)`, Next, Finalized).Scan(&at)
+	return at, err
+}
+
 func (db *DB) Status(ctx context.Context) (Status, error) {
 	var s Status
 	next, err := db.Meta(ctx, Next)

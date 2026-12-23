@@ -28,6 +28,7 @@ type simulatePage struct {
 	Templates []sample
 	Text      string
 	At        int64  // the block that is offered beside the latest
+	AtTime    int64  // its time, or 0
 	Latest    bool   // which is the one asked for
 	Problem   string // why there is no answer
 	Line      int    // of the text, that the problem or the refusal is about; 0 for none
@@ -76,7 +77,7 @@ func (s *server) simulate(w http.ResponseWriter, r *http.Request) {
 		s.simulateIndexed(r, &p)
 	}
 	s.render(w, r, http.StatusOK, "simulate", page{
-		Title: "Simulate · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Simulate", Data: p, Status: status,
+		Title: "Simulate · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Simulate", Bare: true, Data: p, Status: status,
 	})
 }
 
@@ -91,9 +92,10 @@ func (s *server) simulateForm(w http.ResponseWriter, r *http.Request, p *simulat
 		p.Text = change(p.Text, strings.Fields(r.PostForm.Get("use")))
 	}
 	p.At, _ = strconv.ParseInt(r.PostForm.Get("at"), 10, 64)
+	p.AtTime, _ = strconv.ParseInt(r.PostForm.Get("time"), 10, 64)
 	block, err := strconv.ParseInt(r.PostForm.Get("block"), 10, 64)
-	if p.Latest = err != nil || block <= 0; !p.Latest {
-		p.At = block
+	if p.Latest = err != nil || block <= 0; !p.Latest && p.At != block {
+		p.At, p.AtTime = block, 0
 	}
 	s.answerText(p, func(op json.RawMessage) (*bundle.Simulation, error) {
 		return s.simulation(r.Context(), &caller{addr: clientOf(r)}, op, block)
@@ -131,6 +133,14 @@ func (s *server) simulateIndexed(r *http.Request, p *simulatePage) {
 	if unknown {
 		p.Problem = "No v0.7 operation with this hash"
 	}
+}
+
+// State names the block that is offered beside the latest.
+func (p simulatePage) State() string {
+	if p.AtTime <= 0 {
+		return "Block " + num(p.At)
+	}
+	return "Block " + num(p.At) + ", " + time.Unix(p.AtTime, 0).UTC().Format("2 Jan 15:04")
 }
 
 // Current reports whether the text is that of a template.
@@ -177,6 +187,9 @@ func (s *server) answerText(p *simulatePage, ask func(json.RawMessage) (*bundle.
 		p.Problem = "No answer. Try again shortly."
 	default:
 		p.Line = lineOf(p.Text, answer.Field)
+		if !p.Latest {
+			p.AtTime = int64(answer.BlockTime)
+		}
 		p.Answer = &simulated{*answer, opPage{Op: store.Op{
 			Hash: answer.UserOpHash, Sender: strings.ToLower(fields["sender"]), Paymaster: strings.ToLower(fields["paymaster"]),
 			EntryPoint: bundle.EntryPoint, SignatureBytes: len(eth.Bytes(fields["signature"])),
@@ -310,10 +323,11 @@ func (s *server) simulatable(ctx context.Context, hash string) (*store.Op, error
 	return nil, err
 }
 
-// The operations of the templates have ML-DSA-44 signatures. The account of the
-// second calls the verifier before anything else, so a low limit shows there.
+// The operations of the templates have ML-DSA-44 signatures. That of the first
+// is valid without an end. The account of the second calls the verifier before
+// anything else, so a low limit shows there.
 const (
-	sampled    = "0x1af80da09e2184670310b066223d0d4f4e482f0bf2a5dc7f3b50b527caec725a"
+	sampled    = "0xe85ad56082b5422209faeb022dfcfa5d3c24050ed92d3f4f602c4c2505445cb8"
 	sampledGas = "0xcdc8ba46173dd2fb3d59c504d0697d9d4bef3575e057452994e7b7f6149fda10"
 )
 
@@ -355,14 +369,26 @@ func (a simulated) Size() int { return operationBytes(a.Op.Fields) }
 
 func (a simulated) MaxSize() int { return bundle.MaxOpSize }
 
-// Curl is the request that sends the operation, or for one that would fail the
-// one that simulates it. No text of a visitor ends the shell's quotes.
-func (a simulated) Curl(base string) string {
-	method := "cupel_simulateUserOperation"
-	if a.Outcome == bundle.Accepted {
-		method = "eth_sendUserOperation"
+// Time is that of the block.
+func (a simulated) Time() string {
+	if a.BlockTime == 0 {
+		return ""
 	}
-	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": []any{a.Op.Fields, entryPoint}})
+	return utc(time.Unix(int64(a.BlockTime), 0))
+}
+
+// SimulateCurl is this simulation as a command, on the block it was made on: an
+// operation of the index has used its nonce since.
+func (a simulated) SimulateCurl(base string) string {
+	return a.curl(base, "cupel_simulateUserOperation", quantity(int64(a.Block)))
+}
+
+func (a simulated) SendCurl(base string) string { return a.curl(base, "eth_sendUserOperation") }
+
+// curl is a call as a command. No text of a visitor ends the shell's quotes.
+func (a simulated) curl(base, method string, more ...any) string {
+	params := append([]any{a.Op.Fields, entryPoint}, more...)
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
 	return "curl " + base + "/rpc -H 'content-type: application/json' \\\n  -d '" + string(bytes.ReplaceAll(body, []byte("'"), []byte(`\u0027`))) + "'"
 }
 

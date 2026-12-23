@@ -1,69 +1,110 @@
-/* The pages for developers: the API (.group, .call) and what an account needs
-   (.net4, .first, .check, .schemes). All sheets are one file, so every rule starts
-   with .dev, the frame of both pages. */
+/* The pages for developers: at the left the pages (.desk) and the map of the one
+   that is open, at the right the network, then the guide or the API (.method).
+   All sheets are one file, so every rule starts with .dev, the frame. */
 
-/* code with its copy buttons, and the answer to it */
-.dev .code { position: relative; align-self: start; min-width: 0; border: 1px solid var(--cell); border-radius: var(--r2); background: var(--sunk); }
-.dev .cmd { position: relative; }
-.dev .cmd pre { max-height: calc(9px + 15 * 20.8px); padding: 9px 48px 9px 14px; overflow: auto; animation: down linear; animation-timeline: scroll(self); }
-.dev .cmd > .copy, .dev .forms { position: absolute; right: 6px; top: 6px; z-index: 1; margin: 0; background: var(--sunk); }
-.dev .forms { display: flex; }
-.dev .forms .copy { margin: 0; }
-.dev .forms + pre { padding-right: 140px; word-break: break-all; }
+.dev.page { display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 0 24px; align-items: start; }
+.dev .side { display: flex; flex-direction: column; gap: 14px; padding-top: var(--gap); }
+.dev .body { min-width: 0; }
+.dev .body > .figs { margin-top: var(--gap); }
+.dev .body > .figs > div { padding-inline: 16px; }
+
+/* The guide, the API and Simulate. */
+.dev .desk { display: flex; flex: none; align-items: center; gap: 2px; height: 40px; }
+.dev .desk a {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: var(--r2);
+  font-weight: 600;
+  color: var(--ink2);
+}
+.dev .desk a:hover { background: var(--over); color: var(--ink); }
+.dev .desk [aria-current] { border-color: var(--on-line); background: var(--on); color: var(--ink); }
+.dev .desk :nth-child(1) { width: 66px; }
+.dev .desk :nth-child(2) { width: 52px; }
+.dev .desk :nth-child(3) { width: 90px; }
+
+/* what a client is set up with */
+.dev .network { display: flex; height: 40px; margin-top: var(--gap); border: 1px solid var(--edge); border-radius: var(--r2); background: var(--sheet); }
+.dev .network div { display: flex; flex: auto; align-items: center; gap: 8px; padding: 0 4px 0 13px; white-space: nowrap; }
+.dev .network div + div { border-left: 1px solid var(--line); }
+.dev .network dt { font-size: 13px; color: var(--ink3); }
+.dev .network div:first-child { padding-left: 16px; }
+.dev .network dd { display: flex; align-items: center; }
+.dev .network .mono { color: light-dark(var(--ink), var(--ink2)); } /* light on dark, it looks heavier than the text beside it */
+.dev .tight { display: none; }
+
+/* the map: the part in sight has a ground alone, unlike an open page */
+.dev .map h2 { margin-bottom: 2px; }
+.dev .map div + div h2 { margin-top: 18px; }
+.dev .map h2:last-child { margin-bottom: -10px; }
+.dev .map a { display: block; padding: 0 11px; border-radius: var(--r2); font-size: 13px; line-height: 23px; color: var(--ink2); white-space: nowrap; }
+.dev .map h2 a { font: 600 12px/22px var(--sans); color: var(--ink); }
+.dev .map .mono { font-size: 12px; }
+.dev .map a:hover { color: var(--link); }
+.dev .map nav { scroll-target-group: auto; }
+.dev .map a:target-current { background: var(--over); color: var(--ink); }
+.dev .map summary { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 var(--pad); border: 1px solid var(--edge); border-radius: var(--r); background: var(--sheet); font-weight: 500; }
+
+/* what opens: the map of a narrow window, a method, the requirements */
+.dev summary { cursor: pointer; list-style: none; }
+.dev summary::-webkit-details-marker { display: none; }
+.dev summary svg { flex: none; color: var(--ink3); rotate: 90deg; }
+.dev [open] > summary svg { rotate: -90deg; }
+
+/* Code scrolls and does not break. Its copy buttons stand beside it. */
+.dev .code { align-self: start; min-width: 0; border: 1px solid var(--cell); border-radius: var(--r2); background: var(--sunk); }
+.dev .code pre {
+  max-height: calc(9px + 10 * 20.8px);
+  padding: 9px 14px;
+  overflow: auto;
+  white-space: pre;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+  color: light-dark(var(--ink), var(--ink2));
+  animation: down linear;
+  animation-timeline: scroll(self);
+}
+.dev .cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.dev .cmd .copy { margin: 6px 6px 0 0; }
+.dev .strip { display: flex; align-items: center; height: 36px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--cell); }
+.dev pre + .strip { border-top: 1px solid var(--cell); }
+.dev .strip h4 { flex: 1; margin: 0; font: 500 13px/20px var(--sans); }
+.dev .strip .copy { margin: 0; }
+.dev .strip .note { padding-right: 8px; }
 .dev .code i { font-style: normal; color: var(--ink3); }
-
 
 /* ---------- API ---------- */
 
-.dev .group { padding-bottom: 0; }
 .dev .group .sec { gap: 14px; margin-bottom: 0; }
+.dev .group { padding-bottom: 0; }
 .dev .root { display: inline-flex; align-items: center; color: var(--ink2); }
 .dev .root .copy { margin-left: 4px; }
-.dev .verb { margin-right: 9px; font: 500 12px/16px var(--sans); color: var(--ink3); }
+.dev .verb { display: inline-block; width: 38px; font: 500 12px/16px var(--sans); color: var(--ink3); }
 .dev .terms { display: flex; gap: 24px; margin-left: auto; font-size: 13px; line-height: 20px; }
 .dev .terms div { display: flex; gap: 8px; }
 .dev .terms dt { color: var(--ink3); }
-.dev .group .figs { padding-block: 16px 14px; }
-.dev .group .fig.word { font-size: 14px; line-height: 20px; }
 
-.dev .call {
-  display: grid;
-  grid-template-columns: calc((100% + 2 * var(--pad)) / 3 - 2 * var(--pad)) minmax(0, 1fr);
-  gap: 0 calc(2 * var(--pad));
-  padding: 14px 0;
-  border-top: 1px solid var(--line);
-  scroll-margin-top: 56px;
-}
-.dev .sec + .call { border-top: 0; }
-.dev .what { position: sticky; top: 72px; align-self: start; }
-.dev .what h3 { font: 500 13px/22px var(--mono); word-spacing: 0; overflow-wrap: anywhere; }
-.dev .what h3 a:hover { color: var(--link); }
-.dev .what p { margin-top: 4px; color: var(--ink2); }
-.dev .what :is(p, dd) code { font-size: 12px; color: var(--ink); }
-.dev .what dl { margin-top: 8px; border-top: 1px solid var(--line); }
-.dev .what dl div {
-  display: grid;
-  grid-template-columns: 128px minmax(0, 1fr);
-  gap: 12px;
-  padding: 4px 0;
-  border-bottom: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 20px;
-}
-.dev .what dl div:last-child { border: 0; }
-.dev .what dd { color: var(--ink2); }
+.dev .method { margin-inline: calc(var(--pad) * -1); border-top: 1px solid var(--line); }
+.dev .sec + .method { border-top: 0; }
+.dev .method summary { display: grid; grid-template-columns: 316px minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 11px var(--pad); }
+.dev .method:last-child:not([open]) summary { border-radius: 0 0 var(--r) var(--r); }
+.dev .method summary:hover { background: var(--sunk); }
+.dev .method summary:hover h3 { color: var(--link); }
+.dev .method summary:focus-visible { outline-offset: -2px; }
+.dev .method h3 { font: 500 13px/20px var(--mono); color: light-dark(var(--ink), var(--ink2)); word-spacing: 0; overflow-wrap: anywhere; }
+.dev .method p { font-size: 13px; line-height: 20px; color: var(--ink2); }
+.dev .method :is(p, dd) code { font-size: 12px; color: var(--ink); }
+.dev .about { display: grid; grid-template-columns: 316px minmax(0, 1fr); gap: 10px 24px; padding: 3px var(--pad) 20px; }
+.dev .about > .code { grid-column: 2; }
+.dev .about dl { font-size: 13px; line-height: 20px; }
+.dev .about p + dl { margin-top: 8px; border-top: 1px solid var(--line); }
+.dev .about dl div { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.dev .about dl div:last-child { border: 0; }
+.dev .about dd { color: var(--ink2); }
 
-.dev .reply { position: relative; border-top: 1px solid var(--cell); font-size: 13px; }
-.dev .reply summary { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px; cursor: pointer; list-style: none; }
-.dev .reply summary::-webkit-details-marker { display: none; }
-.dev .reply summary b { font-weight: 500; }
-.dev .reply summary span { color: var(--ink3); font-variant-numeric: tabular-nums; }
-.dev .reply summary svg { color: var(--ink3); rotate: 90deg; }
-.dev .reply [open] > summary svg { rotate: -90deg; }
-.dev .reply summary:hover b { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
-.dev .reply summary:focus-visible { outline-offset: -2px; }
-.dev .reply > :is(.run, .note) { position: absolute; right: 6px; top: 5px; z-index: 1; }
-.dev .reply > .note { top: 8px; right: 14px; }
 .dev .run {
   padding: 0 10px;
   border: 1px solid var(--line2);
@@ -74,56 +115,37 @@
   color: var(--link);
 }
 .dev .run:hover { border-color: var(--link); }
-.dev .reply .k { color: var(--ink3); }
 /* like a long command, a long answer ends on a whole line and fades there
    until it is scrolled to its end */
-.dev .reply pre {
-  max-height: calc(12px + 19 * 20.8px);
-  padding: 12px 14px;
-  border-top: 1px solid var(--cell);
-  border-radius: 0 0 5px 5px;
-  background: var(--sheet);
-  color: var(--ink2);
-  overflow: auto;
-  animation: down linear;
-  animation-timeline: scroll(self);
-}
+.dev .code .reply { max-height: calc(12px + 14 * 20.8px); padding-block: 12px; border-radius: 0 0 5px 5px; background: var(--sheet); color: var(--ink2); }
+.dev .reply .k { color: var(--ink3); }
 
+.dev .codes { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 24px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; line-height: 26px; }
+.dev .sec + .codes { border-top: 0; }
 .dev .codes h3 { font: 500 13px/26px var(--sans); }
-.dev .codes dl { columns: 2; column-gap: calc(2 * var(--pad)); }
-.dev .codes dl div { display: grid; grid-template-columns: 104px minmax(0, 1fr); break-inside: avoid; font-size: 13px; line-height: 26px; }
+.dev .codes dl { columns: 2; column-gap: 40px; }
+.dev .codes dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); break-inside: avoid; }
+.dev .codes.fields dl div { grid-template-columns: 128px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
 .dev .codes dd { color: var(--ink2); }
 .dev .codes dd code { font-size: 12px; }
-.dev .codes.fields dl div { grid-template-columns: 128px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
 
 
-/* ---------- developers ---------- */
+/* ---------- guide ---------- */
 
-.dev .tight { display: none; }
-.dev .net4 .facts dd { flex-wrap: nowrap; white-space: nowrap; }
-.dev .contracts .facts > div { grid-template-columns: 172px minmax(0, 1fr); }
-
-/* The languages stand in one place: the card has the height of the longest, so
-   a change of language moves nothing. */
-.dev .langs { display: grid; }
-.dev .langs > * { grid-area: 1 / 1; min-width: 0; visibility: hidden; }
-.dev .first:has([value="curl"]:checked) .langs > .curl,
+.dev .langs > * { display: none; }
+.dev .first:has([value="typescript"]:checked) .langs > .typescript,
 .dev .first:has([value="go"]:checked) .langs > .go,
-.dev .first:has([value="typescript"]:checked) .langs > .typescript { visibility: visible; }
+.dev .first:has([value="curl"]:checked) .langs > .curl { display: block; }
 .dev .seg label { position: relative; }
-.dev .step { display: flex; gap: 12px; align-items: baseline; margin: 14px 0 6px; white-space: nowrap; }
-.dev .step:first-child { margin-top: 0; }
-.dev .step h3 { font: 500 14px/20px var(--sans); }
-.dev .step p { overflow: hidden; text-overflow: ellipsis; font-size: 13px; color: var(--ink3); }
-.dev .step:last-child p { white-space: normal; }
-.dev .langs pre { max-height: none; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
-/* its helper at the end scrolls, or the card would be longer for all three */
-.dev .langs > .go .code:last-child pre { max-height: 482px; }
+.dev .first { padding-bottom: 14px; }
+.dev .step { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 6px 24px; }
+.dev .step + .step { margin-top: 12px; }
+.dev .step h3 { margin-top: 9px; font: 500 14px/20px var(--sans); }
+.dev .step p { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.dev .step code { font-size: 12px; color: var(--ink2); }
+/* the programs scroll */
+.dev .langs pre { max-height: 390px; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
 
-/* Account check: the list of requirements is the frame of the answer, row for
-   row. The margin keeps the page at its top while the card is in view there. */
-.dev .check { display: flex; flex-direction: column; scroll-margin-top: 400px; }
-.dev .split > .check { padding-bottom: 0; }
 .dev .tries { display: flex; gap: 16px; margin-left: auto; }
 .dev .ask { display: flex; gap: 8px; }
 .dev .ask input {
@@ -142,63 +164,107 @@
 .dev .ask .btn { width: 92px; height: 36px; }
 .dev .result { display: flex; align-items: center; gap: 12px; min-height: 46px; font-size: 13px; }
 .dev .result .badge { flex: none; }
-.dev .needs { display: grid; flex: 1; border-top: 1px solid var(--line); }
-.dev .needs > div { grid-template-columns: 124px minmax(0, 1fr); }
+.dev .needs { display: grid; grid: repeat(5, auto) / auto-flow minmax(0, 1fr); column-gap: 40px; border-top: 1px solid var(--line); }
+.dev .needs > div { grid-template-columns: 116px minmax(0, 1fr); }
+.dev .asks .needs { grid-template-rows: repeat(4, auto); }
+.dev .needs > div:nth-child(5):not(.asks *), .dev .asks .needs > div:nth-child(4) { border-bottom-color: transparent; }
 .dev .needs dd { flex-wrap: nowrap; }
 .dev .needs .end { margin-left: auto; font-size: 13px; }
-.dev .ask.key { margin-top: auto; padding-top: 10px; scroll-margin-top: 60vh; }
-.dev .key + .result { min-height: 36px; }
+.dev .needs + .ask { padding-top: 10px; scroll-margin-top: 60vh; }
+.dev .asks summary { display: flex; align-items: center; gap: 9px; width: fit-content; padding-top: 6px; font-size: 13px; line-height: 28px; color: var(--ink2); }
+.dev .asks summary:hover { color: var(--link); }
+.dev .asks .needs { margin-top: 4px; }
 
-.dev .t-scheme { width: 150px; }
-.dev .t-by { width: 262px; }
-.dev .t-bytes { width: 140px; }
-.dev .t-gas, .dev .t-ops { width: 96px; }
-.dev .t-sent { width: 122px; }
-.dev .t-copy { width: 140px; }
-.dev .t-copy .copy { position: relative; top: -1px; margin-right: -8px; }
+.dev .t-scheme { width: 120px; }
+.dev .t-by { width: 212px; }
+.dev .t-bytes { width: 150px; }
+.dev .t-gas { width: 110px; }
 .dev .keys { padding: 10px 0 4px; border-top: 1px solid var(--line); font-size: 13px; }
-.dev .keys div { display: grid; grid-template-columns: 150px minmax(0, 1fr); line-height: 24px; }
+.dev .keys div { display: grid; grid-template-columns: 120px minmax(0, 1fr); line-height: 24px; }
 .dev .keys dt { color: var(--ink3); }
+.dev .keys .copy { height: 24px; margin: 0 6px 0 -8px; }
+
+.dev #limits .facts > div { grid-template-columns: 158px minmax(0, 1fr); }
+.dev #limits dt.mono { font-size: 12px; }
+.dev .parts > .whole { grid-column: 1 / -1; border: 0; }
+.dev .whole dd { column-gap: 18px; }
+.dev .parts:has(.whole) > .facts:not(.whole) { padding-bottom: 0; }
+.dev .parts:has(.whole) > .facts:not(.whole) > :last-child { border-bottom-color: var(--line); }
+
 
 /* ---------- narrower windows ---------- */
 
-@media (max-width: 1240px) {
-  .dev .terms { display: none; }
+@media (min-width: 1101px) {
+  .dev .side { position: sticky; top: 56px; max-height: calc(100vh - 56px); }
+  .dev .map { min-height: 0; padding-bottom: 14px; overflow-y: auto; scrollbar-width: thin; }
+  @supports selector(::details-content) {
+    .dev .map::details-content { content-visibility: visible; }
+    .dev .map summary { display: none; }
+  }
 }
-@media (max-width: 1100px) {
-  .dev .call { grid-template-columns: minmax(0, 1fr); row-gap: 10px; }
-  .dev .what { position: static; }
-  .dev .check { scroll-margin-top: 72px; }
-  .dev .t-by, .dev .t-bar { display: none; }
-  .dev .t-scheme { width: auto; }
-  .dev .t-bytes { width: 128px; }
-  .dev .t-sent { width: 104px; }
-  .dev .ask.key { margin-top: 4px; }
-}
-@media (max-width: 767px) {
-  .dev .group .root code { overflow-wrap: anywhere; }
-  .dev .cmd pre { max-height: 240px; }
-  .dev .forms + pre { padding-top: 38px; padding-right: 14px; }
-  .dev .codes dl { columns: 1; }
-  .dev .what dl div { grid-template-columns: 112px minmax(0, 1fr); }
-
+@media (max-width: 1199px) {
   .dev .wide { display: none; }
   .dev .tight { display: inline; }
-  .dev .net4 .facts > div { grid-template-columns: 84px minmax(0, 1fr); }
-  .dev .net4 .two { flex-direction: column; align-items: flex-start; gap: 4px; }
-  .dev .contracts .facts > div { grid-template-columns: 168px minmax(0, 1fr); }
+}
+@media (min-width: 1200px) and (max-width: 1270px) {
+  .dev .network .mono { font-size: 12px; }
+}
+@media (max-width: 1270px) {
+  .dev .body > .figs { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dev .body > .figs > div:nth-child(n) { grid-column: auto; }
+}
+@media (max-width: 1240px) {
+  .dev .t-by { display: none; }
+  .dev .root + .terms { gap: 12px; }
+  .dev .method summary { grid-template-columns: 290px minmax(0, 1fr) auto; }
+  .dev .about { grid-template-columns: 290px minmax(0, 1fr); }
+}
+@media (max-width: 1100px) {
+  .dev.page { grid-template-columns: minmax(0, 1fr); }
+  .dev .side { gap: 10px; }
+  .dev .map nav { columns: 220px; padding: 14px 10px 6px; }
+  .dev .map div:has(h2:last-child) { break-inside: avoid; }
+  .dev .map :is(a, h2 a) { line-height: 30px; }
+  .dev .map h2 { break-after: avoid; }
+}
+@media (max-width: 900px) {
+  .dev .about { grid-template-columns: minmax(0, 1fr); }
+  .dev .about > .code { grid-column: 1; }
+  .dev .terms { display: none; }
+  .dev .needs { grid: none; }
+  .dev .needs > div:nth-child(n):not(:last-child) { border-bottom-color: var(--line); }
+}
+@media (max-width: 767px) {
+  .dev .network { display: block; height: auto; }
+  .dev .network div { justify-content: space-between; height: 40px; }
+  .dev .network div:nth-child(n) { padding-left: 14px; }
+  .dev .body > .figs > div { padding-inline: 14px; }
+  .dev .body > .figs .fig { font-size: 14px; }
+  .dev .network div + div { border-top: 1px solid var(--line); border-left: 0; }
+  .dev .group .root code { overflow-wrap: anywhere; }
+  .dev .method summary { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
+  .dev .method summary p { grid-row: 2; }
+  .dev .method summary svg { grid-area: 1 / 2 / 3; }
+  .dev .code pre { max-height: 240px; }
+  .dev .codes { grid-template-columns: minmax(0, 1fr); }
+  .dev .codes dl { columns: 1; }
+
   .dev .tries { flex-wrap: wrap; gap: 2px 16px; width: 100%; }
   .dev .tries span { display: none; }
-  .dev .step { flex-wrap: wrap; gap: 0 10px; }
-  .dev .step p { white-space: normal; }
-  .dev .langs pre { white-space: pre; overflow-wrap: normal; }
+  .dev .step { grid-template-columns: minmax(0, 1fr); }
+  .dev .step h3 { margin-top: 0; }
+  .dev .step + .step { margin-top: 16px; }
+  .dev .langs pre { max-height: 300px; }
   .dev .result { flex-wrap: wrap; gap: 4px 12px; padding-block: 9px; }
   .dev .ask .btn { width: 84px; }
   .dev .needs > div { grid-template-columns: 110px minmax(0, 1fr); }
   .dev .needs dd { line-height: 20px; }
   .dev .needs .end { display: none; }
+  .dev .sheet.parts { grid-template-columns: minmax(0, 1fr); }
+  .dev .parts > .facts { border-left: 0; padding-bottom: 0; }
+  .dev .parts > .facts:not(:last-child) > :last-child { border-bottom-color: var(--line); }
 
-  /* a scheme is three lines: name and gas, its bar, bytes and placeholder */
+  /* a scheme is three lines: name and gas, its bar, bytes */
   .dev .schemes .tw { overflow: visible; margin: 0; padding: 0; }
   .dev .schemes :is(table, tbody) { display: block; }
   .dev .schemes thead { position: absolute; clip-path: inset(50%); }
@@ -210,10 +276,10 @@
   .dev .schemes td.t-bar { display: block; order: 2; grid-column: 1 / -1; height: 14px; line-height: 14px; }
   .dev .schemes .t-bytes { order: 3; font-size: 13px; color: var(--ink2); }
   .dev .schemes .t-bytes::after { content: " bytes"; }
-  .dev .schemes .t-copy { order: 4; }
-  .dev .schemes td:is(.t-by, .t-ops, .t-sent) { display: none; }
+  .dev .schemes .t-by { display: none; }
   .dev .keys div { grid-template-columns: minmax(0, 1fr); margin-bottom: 6px; line-height: 20px; }
 }
 @media (max-width: 374px) {
-  .dev .net4 .facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .dev .network div:first-child dt { display: none; }
+  .dev .body > .figs .fig { white-space: normal; }
 }
