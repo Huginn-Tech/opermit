@@ -165,7 +165,10 @@ type choice struct {
 	On             bool
 }
 
-type chip struct{ Name, Text, Href string }
+type chip struct {
+	Name, Text, Href string
+	N                string // operations, where the switch does not say it
+}
 
 func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	const path = "/operations"
@@ -294,7 +297,11 @@ func (s *server) operationList(ctx context.Context, status store.Status, f store
 		v := q.Get(k.Key)
 		inSwitch := slices.ContainsFunc(switched, func(c choice) bool { return k.Key == "outcome" && c.ID == v })
 		if v != "" && k.Key != "before" && !inSwitch {
-			chips = append(chips, chip{k.Name, k.text(v), listLink(path, q, k.Key, "")})
+			c := chip{Name: k.Name, Text: k.text(v), Href: listLink(path, q, k.Key, "")}
+			if k.Key == "outcome" {
+				c.N = num(total)
+			}
+			chips = append(chips, c)
 		}
 		if v != "" && k.Key != "before" {
 			hidden = append(hidden, option{k.Key, v})

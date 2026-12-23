@@ -7,7 +7,7 @@
   {{end}}{{range .Hidden}}<input type="hidden" name="{{.Value}}" value="{{.Text}}">
   {{end}}<button class="btn go-btn">Apply</button>
   <a class="clear{{if not .Filtered}} none{{end}}" href="/operations">Clear</a>
-  {{with .Chips}}<div class="chips">{{range .}}<a class="chip" href="{{.Href}}" data-tip="Remove this filter">{{.Name}}: {{.Text}}{{icon "x"}}</a>{{end}}</div>{{end}}
+  {{with .Chips}}<div class="chips">{{range .}}<a class="chip" href="{{.Href}}" data-tip="Remove this filter">{{.Name}}: {{.Text}}{{with .N}}<span>{{.}}</span>{{end}}{{icon "x"}}</a>{{end}}</div>{{end}}
 </form>
 <div class="held"><button type="button" class="new" data-new hidden></button></div>
 <div id="ops" data-live="ops">

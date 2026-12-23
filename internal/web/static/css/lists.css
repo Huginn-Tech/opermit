@@ -12,6 +12,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  position: relative;
   margin-inline: calc(var(--pad) * -1);
   padding: 10px var(--pad);
   border-bottom: 1px solid var(--line);
@@ -60,7 +61,12 @@
   white-space: nowrap;
 }
 .chip:hover { border-color: var(--rule); }
-.chip svg { color: var(--ink3); }
+.chip :is(span, svg) { color: var(--ink3); }
+/* one or two stand beside the tabs, so that the table stays where it was */
+@media (min-width: 1100px) {
+  .chips:not(:has(> :nth-child(3))) { position: absolute; right: calc(var(--pad) + 68px); bottom: calc(100% + 8px); width: auto; }
+  .chips:not(:has(> :nth-child(3))) .chip { height: 28px; background: var(--sheet); }
+}
 
 /* "3 new" lies in the line of the column names, where there is free room at
    every width. It takes none itself. */
