@@ -7,7 +7,7 @@ services:
     logging: *logging
     environment:
       POSTGRES_USER: cupel
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-cupel}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
       POSTGRES_DB: cupel
     volumes:
       - db:/var/lib/postgresql/data
@@ -22,7 +22,7 @@ services:
     logging: *logging
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
-      DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel
+      DATABASE_URL: postgres://cupel:${DB_PASSWORD:?set DB_PASSWORD}@db/cupel
     depends_on:
       db:
         condition: service_healthy
@@ -49,9 +49,12 @@ services:
     logging: *logging
     environment:
       RPC_URL: ${RPC_URL:-http://host.docker.internal:8545}
-      DATABASE_URL: postgres://cupel:${DB_PASSWORD:-cupel}@db/cupel
+      DATABASE_URL: postgres://cupel:${DB_PASSWORD:?set DB_PASSWORD}@db/cupel
       BUNDLE_ADDR: ":8611" # reachable by the other services only
       BUNDLER_KEY: # from the environment
+      SPONSOR_KEY: # approves operations for the paymaster below; without both nothing is sponsored
+      SPONSOR_PAYMASTER:
+      SPONSOR_FACTORIES: # whose accounts are sponsored, with commas between them; our own first
     depends_on:
       db:
         condition: service_healthy
