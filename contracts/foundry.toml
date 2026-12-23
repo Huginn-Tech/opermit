@@ -1,0 +1,18 @@
+[profile.default]
+solc = "0.8.30"
+evm_version = "cancun"
+via_ir = true
+optimizer = true
+optimizer_runs = 200
+verbosity = 3 # the opcode checks need the tracer
+fs_permissions = [
+    { access = "read", path = "./test/testdata" },
+    { access = "read", path = "../account/account.hex" },
+]
+
+[fuzz]
+runs = 64
+seed = "0x19480"
+
+[lint]
+lint_on_build = false
