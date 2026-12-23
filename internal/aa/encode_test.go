@@ -84,16 +84,16 @@ func TestMinPreVerificationGas(t *testing.T) {
 	cases := []struct {
 		validation, want, floor uint64
 	}{
-		{3902211, 83398, 130313},
-		{2384768, 90741, 127460},
-		{1318583, 88770, 122580},
+		{3902211, 86360, 131193},
+		{2384768, 93703, 128340},
+		{1318583, 91732, 123460},
 	}
 	for i, c := range cases {
 		op, _ := decodeOne(t, load(t, validOps[i]))
-		if got := op.MinPreVerificationGas(c.validation); got != c.want {
+		if got := op.MinPreVerificationGas(c.validation, 0); got != c.want {
 			t.Errorf("%s: %d, want %d", validOps[i], got, c.want)
 		}
-		if got := op.MinPreVerificationGas(0); got != c.floor {
+		if got := op.MinPreVerificationGas(0, 0); got != c.floor {
 			t.Errorf("%s: floor %d, want %d", validOps[i], got, c.floor)
 		}
 	}

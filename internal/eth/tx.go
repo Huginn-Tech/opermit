@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math/big"
 
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
@@ -34,9 +35,9 @@ type UnsignedTx struct {
 // hash. The same transaction and key always give the same bytes.
 func (t UnsignedTx) Sign(key *secp256k1.PrivateKey) (raw []byte, hash string) {
 	// 27 + the parity of y, then r and s.
-	sig := ecdsa.SignCompact(key, keccak(t.encode()), false)
+	sig := ecdsa.SignCompact(key, Keccak(t.encode()), false)
 	raw = t.signed(sig[0]-27, sig[1:33], sig[33:])
-	return raw, Hex(keccak(raw))
+	return raw, Hex(Keccak(raw))
 }
 
 func (t UnsignedTx) signed(parity byte, r, s []byte) []byte {
@@ -77,12 +78,15 @@ func rlpHead(kind byte, n int) []byte {
 
 // Address returns the account a public key controls.
 func Address(key *secp256k1.PublicKey) string {
-	return Hex(keccak(key.SerializeUncompressed()[1:])[12:])
+	return Hex(Keccak(key.SerializeUncompressed()[1:])[12:])
 }
 
-func keccak(b []byte) []byte {
+// Keccak is the hash the chain uses for code, addresses and transactions.
+func Keccak(parts ...[]byte) []byte {
 	h := sha3.NewLegacyKeccak256()
-	h.Write(b)
+	for _, p := range parts {
+		h.Write(p)
+	}
 	return h.Sum(nil)
 }
 
@@ -93,25 +97,38 @@ func (c *Client) Nonce(ctx context.Context, address, block string) (uint64, erro
 	return uint64(n), err
 }
 
-// Quote is the network's price at its latest block.
+// Quote is the network's price at a block.
 type Quote struct {
 	Block uint64
+	Time  uint64 // of the block
 	Base  uint64 // the base fee, which a transaction pays on top of its tip
 	Fees
 }
 
-// Quote asks for the node's suggested tip and leaves room for the base fee to
-// grow by a quarter, which takes at least two blocks.
-func (c *Client) Quote(ctx context.Context) (*Quote, error) {
+// Quote takes 90% of the tip the node suggests, since wallets that ask it at
+// another moment than we do end up a few wei below, and leaves room for the
+// base fee to grow by a quarter, which takes at least two blocks.
+func (c *Client) Quote(ctx context.Context) (*Quote, error) { return c.QuoteAt(ctx, "latest") }
+
+// ErrNoBlock is a block that is not on the chain.
+var ErrNoBlock = errors.New("no such block")
+
+// QuoteAt is Quote with the base fee of another block. A node suggests a tip
+// for the latest only.
+func (c *Client) QuoteAt(ctx context.Context, block string) (*Quote, error) {
 	res, err := c.Batch(ctx, []Request{
-		{"eth_getBlockByNumber", []any{"latest", false}},
+		{"eth_getBlockByNumber", []any{block, false}},
 		{"eth_maxPriorityFeePerGas", nil},
 	})
 	if err != nil {
 		return nil, err
 	}
+	if string(res[0]) == "null" {
+		return nil, ErrNoBlock
+	}
 	var head struct {
 		Number  Uint `json:"number"`
+		Time    Uint `json:"timestamp"`
 		BaseFee Uint `json:"baseFeePerGas"`
 	}
 	if err := json.Unmarshal(res[0], &head); err != nil {
@@ -121,8 +138,8 @@ func (c *Client) Quote(ctx context.Context) (*Quote, error) {
 	if err := json.Unmarshal(res[1], &tip); err != nil {
 		return nil, err
 	}
-	base := uint64(head.BaseFee)
-	return &Quote{uint64(head.Number), base, Fees{Max: base + (base+3)/4 + uint64(tip), Tip: uint64(tip)}}, nil
+	base, asked := uint64(head.BaseFee), (uint64(tip)*9+9)/10
+	return &Quote{uint64(head.Number), uint64(head.Time), base, Fees{Max: base + (base+3)/4 + asked, Tip: asked}}, nil
 }
 
 // SendRaw broadcasts a signed transaction.

@@ -3,7 +3,6 @@ package aa
 import (
 	"errors"
 	"math/big"
-	"strconv"
 	"strings"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -19,7 +18,7 @@ type Validation struct {
 	Prefund    *big.Int // held from the account or paymaster before execution
 	ValidAfter uint64   // unix time
 	ValidUntil uint64   // unix time; 0 means no limit
-	Context    bool     // the paymaster returned a context, so postOp runs
+	Context    int      // size of what the paymaster returned for postOp
 }
 
 // ReadValidation interprets the trace of handleOps([op], 0x0) on the v0.7
@@ -57,7 +56,7 @@ func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
 	}
 	sponsored := inner.big(32*8).Sign() != 0
 	if sponsored {
-		v.Context = len(context) > 0
+		v.Context = len(context)
 		if u := paymasterTime.until; u != 0 && (v.ValidUntil == 0 || u < v.ValidUntil) {
 			v.ValidUntil = u
 		}
@@ -116,6 +115,16 @@ func verdict(op Op, trace *eth.Call, account, paymaster window) error {
 		return nil
 	case "":
 		return errors.New("handleOps accepted a zero beneficiary")
+	case "execution reverted":
+		// The EntryPoint gives no reason when an address without code answers
+		// nothing. Such a call uses no gas.
+		noCode := func(c eth.Call) bool { return c.To != "" && c.GasUsed == 0 && len(eth.Bytes(c.Output)) == 0 }
+		switch calls := readSteps(trace); {
+		case noCode(calls.account) && len(op.InitCode) == 0:
+			reason = "AA20 account not deployed: add factory and factoryData"
+		case noCode(calls.paymaster):
+			reason = "AA30 paymaster not deployed"
+		}
 	}
 	return reject(op, reason, account, paymaster)
 }
@@ -133,15 +142,15 @@ func reject(op Op, reason string, account, paymaster window) *Rejection {
 	switch aa {
 	case "AA22", "AA32":
 		r.Code = outOfTimeRange
-		r.Data["validAfter"] = "0x" + strconv.FormatUint(limits.after, 16)
-		r.Data["validUntil"] = "0x" + strconv.FormatUint(limits.until, 16)
+		r.Data["validAfter"] = eth.Uint(limits.after).String()
+		r.Data["validUntil"] = eth.Uint(limits.until).String()
 	case "AA24":
 		r.Code = invalidSignature
 		if account.signer.BitLen() > 1 {
 			r.Code, r.Message = unsupportedAggregator, "signature aggregators are not supported"
 		}
 	case "AA31":
-		r.Code = paymasterDepositLow
+		r.Code = PaymasterDepositLow
 	case "AA34":
 		r.Code = invalidSignature
 	}

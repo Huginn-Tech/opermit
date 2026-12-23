@@ -38,10 +38,12 @@ func (o Op) WithGas(g Gas) Op {
 type Usage struct {
 	Create     eth.Call // the EntryPoint's call that creates the account, if any
 	Account    uint64   // validateUserOp
+	Validation eth.Call // that call
 	EntryPoint uint64   // the EntryPoint's own work, for all of the call
 	Paymaster  uint64   // validatePaymasterUserOp
 	Call       uint64
 	PostOp     uint64
+	Context    int // size of what the paymaster returned for postOp
 
 	Passed   bool // validation passed; if not, it stopped at a signature
 	OutOfGas bool // a call within the validation ran out of gas
@@ -69,20 +71,22 @@ func ReadUsage(op Op, trace *eth.Call) (*Usage, error) {
 	for _, c := range trace.Calls {
 		own -= int64(c.GasUsed)
 	}
-	in := eth.Bytes(calls.account.Input)
-	if own < 0 || len(in) < 68 {
+	hash := eth.Bytes(hashIn(&calls.account))
+	if own < 0 || len(hash) == 0 {
 		return nil, errors.New("unexpected handleOps trace")
 	}
 	u := &Usage{
 		Create:     calls.create,
 		Account:    uint64(calls.account.GasUsed),
+		Validation: calls.account,
 		EntryPoint: uint64(own),
 		Paymaster:  uint64(calls.paymaster.GasUsed),
+		Context:    len(paymaster.bytes(paymaster.num(0))),
 		Passed:     err == nil,
 	}
 	for _, c := range []eth.Call{calls.create, calls.account, calls.paymaster} {
 		walk(&c, func(x *eth.Call) bool {
-			u.OutOfGas = u.OutOfGas || strings.HasPrefix(x.Error, "out of gas")
+			u.OutOfGas = u.OutOfGas || strings.HasPrefix(x.Error, OutOfGas)
 			return true
 		})
 	}
@@ -92,9 +96,9 @@ func ReadUsage(op Op, trace *eth.Call) (*Usage, error) {
 	switch {
 	case len(op.CallData) == 0:
 	case len(inner) == 0:
-		u.Execute = op.execution(in[36:68])
+		u.Execute = op.execution(hash)
 	case inner[0].Error != "":
-		u.Execute = op.execution(in[36:68])
+		u.Execute = op.execution(hash)
 		return u, RejectExecution(eth.Bytes(inner[0].Output), inner[0].Error)
 	default:
 		u.Call = uint64(inner[0].GasUsed)
@@ -106,6 +110,24 @@ func ReadUsage(op Op, trace *eth.Call) (*Usage, error) {
 		}
 	}
 	return u, nil
+}
+
+// WithVerifiers returns the gas of validateUserOp had every verifier it called
+// found a matching signature, and whether it called one whose gas is known. A
+// verifier can tell that a placeholder is no signature long before it has done
+// its work.
+func (u *Usage) WithVerifiers(verifiers map[string]Verifier) (gas uint64, called bool) {
+	gas = u.Account
+	walk(&u.Validation, func(c *eth.Call) bool {
+		v := verifiers[c.To]
+		if v.Gas == 0 {
+			return true
+		}
+		called = true
+		gas += max(v.Gas, uint64(c.GasUsed)) - uint64(c.GasUsed)
+		return false
+	})
+	return gas, called
 }
 
 // execution is the calldata the EntryPoint gives the account to execute.

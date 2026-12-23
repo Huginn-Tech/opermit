@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -71,7 +72,20 @@ type OpResult struct {
 	ValidationGas          uint64
 	PaymasterValidationGas uint64
 	ValidationCalls        []CallStat
-	LogStart, LogEnd       int // this operation's logs in the receipt
+	Verifier               string // known contract that checked the signature
+	Scheme                 string // that it accepted, or empty
+	LogStart, LogEnd       int    // this operation's logs in the receipt
+
+	// Unproven is set in a bundle that did not revert when the trace does not
+	// show that the account, and the paymaster if there is one, accepted the
+	// operation. Any contract can emit the events of an EntryPoint, but a proper
+	// account or paymaster refuses every caller other than its own. For a bundle
+	// that reverted, the store decides by what it holds.
+	Unproven bool
+
+	// NoFactory is set likewise when the operation names a factory, but the trace
+	// does not show that a call of it made the account.
+	NoFactory bool
 }
 
 // Result is what one handleOps transaction did.
@@ -115,11 +129,13 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 	if trace != nil {
 		walk(trace, func(c *eth.Call) bool {
 			switch sel := callSelector(c); {
+			case c.From != entryPoint:
+				return true
 			case validateUserOp[sel]:
 				validations = append(validations, c)
 			case validatePaymaster[sel]:
 				paymasterChecks = append(paymasterChecks, c)
-			case c.To == entryPoint && c.From == entryPoint:
+			case c.To == entryPoint:
 				executions = append(executions, c)
 			default:
 				return true
@@ -129,15 +145,20 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 	}
 	for i := range r.Ops {
 		o := &r.Ops[i]
-		if c := take(&validations, o.Sender); c != nil {
+		validation, valid := take(&validations, o.Sender, 0)
+		if c := validation; c != nil {
 			o.ValidationGas = uint64(c.GasUsed)
 			o.ValidationCalls = callStats(c)
-			if in := eth.Bytes(c.Input); len(in) >= 68 {
-				o.Hash = eth.Hex(in[36:68])
-			}
+			o.Hash = hashIn(c)
+			o.Verifier, o.Scheme = identify(c, o.Hash, o.Signature)
 		}
-		if c := take(&paymasterChecks, o.Paymaster()); c != nil {
-			o.PaymasterValidationGas = uint64(c.GasUsed)
+		check, sponsored := take(&paymasterChecks, o.Paymaster(), 32)
+		if check != nil {
+			o.PaymasterValidationGas = uint64(check.GasUsed)
+		}
+		if r.Success {
+			o.Unproven = !(valid && (sponsored || o.Paymaster() == ""))
+			o.NoFactory = o.Factory() != "" && (trace == nil || !made(trace, o.Factory(), o.Sender, false))
 		}
 	}
 
@@ -153,7 +174,7 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 		}
 		for i := range r.Ops {
 			r.Ops[i].Outcome = Reverted
-			if i == r.FailedOp {
+			if i == r.FailedOp || r.FailedOp < 0 {
 				r.Ops[i].Reason = r.Reason
 			}
 		}
@@ -246,8 +267,9 @@ func DecodeRevert(data []byte) (int, string) {
 }
 
 // maxReason is where a reason is cut, in bytes. A contract can revert with
-// megabytes, which every page that lists the operation would repeat.
-const maxReason = 1000
+// megabytes, and with another text each time, which every page that lists
+// operations or reasons would repeat.
+const maxReason = 200
 
 // text returns a reason as it is shown: cut, on one line, and without the
 // characters that are invisible or change the direction of the text.
@@ -278,15 +300,60 @@ func callSelector(c *eth.Call) string {
 	return c.Input[:10]
 }
 
-// take removes and returns the first call to addr.
-func take(calls *[]*eth.Call, addr string) *eth.Call {
-	for i, c := range *calls {
-		if addr != "" && c.To == addr {
-			*calls = append((*calls)[:i:i], (*calls)[i+1:]...)
-			return c
+// hashIn returns the hash that a call of validateUserOp or validateSignature
+// carries as its second argument, or "".
+func hashIn(c *eth.Call) string {
+	if len(c.Input) < 138 {
+		return ""
+	}
+	return "0x" + c.Input[74:138]
+}
+
+// take removes and returns the first call to addr that accepted, or else the
+// first one. at is where the validation data is in the answer.
+func take(calls *[]*eth.Call, addr string, at int) (c *eth.Call, ok bool) {
+	if addr == "" {
+		return nil, false
+	}
+	to := func(c *eth.Call) bool { return c.To == addr }
+	i := slices.IndexFunc(*calls, func(c *eth.Call) bool { return to(c) && accepts(c, at) })
+	if ok = i >= 0; !ok {
+		i = slices.IndexFunc(*calls, to)
+	}
+	if i < 0 {
+		return nil, false
+	}
+	c = (*calls)[i]
+	*calls = slices.Delete(*calls, i, i+1)
+	return c, ok
+}
+
+// accepts reports whether a validation call returned and did not call the
+// signature bad. An address without code returns nothing. A STATICCALL runs the
+// contract on its own storage as a CALL does, and one of the EntryPoints asks
+// paymasters that way. Code run by a DELEGATECALL or a CALLCODE reads the
+// caller's storage, so its answer is the caller's own.
+func accepts(c *eth.Call, at int) bool {
+	d := &dec{b: eth.Bytes(c.Output)}
+	signer := d.window(at).signer
+	own := c.Type == "CALL" || c.Type == "STATICCALL"
+	return own && c.Error == "" && !d.bad && signer.Cmp(big.NewInt(1)) != 0
+}
+
+// made reports whether a call of the factory created the account, somewhere
+// below c. within is set below such a call.
+func made(c *eth.Call, factory, account string, within bool) bool {
+	for i := range c.Calls {
+		x := &c.Calls[i]
+		if x.Error != "" {
+			continue
+		}
+		if within && x.To == account && strings.HasPrefix(x.Type, "CREATE") ||
+			made(x, factory, account, within || x.Type == "CALL" && x.To == factory) {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
 // pending finds the first operation without an outcome that matches an event.

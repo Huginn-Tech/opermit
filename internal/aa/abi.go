@@ -5,17 +5,21 @@ import (
 	"math/big"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
-	"golang.org/x/crypto/sha3"
 )
 
-func keccak(b []byte) []byte {
-	h := sha3.NewLegacyKeccak256()
-	h.Write(b)
-	return h.Sum(nil)
+// Checksum returns a lower-case address with the capitals of EIP-55.
+func Checksum(address string) string {
+	b := []byte(address)
+	for i, h := range eth.Hex(eth.Keccak(b[2:]))[2:42] {
+		if b[2+i] >= 'a' && h >= '8' {
+			b[2+i] -= 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
-func selector(sig string) string { return eth.Hex(keccak([]byte(sig))[:4]) }
-func topic(sig string) string    { return eth.Hex(keccak([]byte(sig))) }
+func selector(sig string) string { return eth.Hex(eth.Keccak([]byte(sig))[:4]) }
+func topic(sig string) string    { return eth.Hex(eth.Keccak([]byte(sig))) }
 
 // word encodes n, of at most 256 bits.
 func word(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }

@@ -16,7 +16,7 @@ import (
 func signer(t *testing.T, tx UnsignedTx, parity byte, r, s []byte) string {
 	t.Helper()
 	sig := append(append([]byte{27 + parity}, r...), s...)
-	key, _, err := ecdsa.RecoverCompact(sig, keccak(tx.encode()))
+	key, _, err := ecdsa.RecoverCompact(sig, Keccak(tx.encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestMinedTransactions(t *testing.T) {
 			return v.FillBytes(make([]byte, 32))
 		}
 		r, s := word(m.R), word(m.S)
-		if got := Hex(keccak(tx.signed(byte(m.YParity), r, s))); got != m.Hash {
+		if got := Hex(Keccak(tx.signed(byte(m.YParity), r, s))); got != m.Hash {
 			t.Errorf("hash %s, mined as %s", got, m.Hash)
 		}
 		if got := signer(t, tx, byte(m.YParity), r, s); got != m.From {
@@ -77,11 +77,11 @@ func TestSign(t *testing.T) {
 	for nonce := range uint64(20) { // both parities occur
 		tx := UnsignedTx{ChainID: 19480, Nonce: nonce, Fees: Fees{Max: 9, Tip: 2}, Gas: 21000, To: address}
 		raw, hash := tx.Sign(key)
-		sig := ecdsa.SignCompact(key, keccak(tx.encode()), false)
+		sig := ecdsa.SignCompact(key, Keccak(tx.encode()), false)
 		if got := signer(t, tx, sig[0]-27, sig[1:33], sig[33:]); got != address {
 			t.Errorf("nonce %d: signer %s", nonce, got)
 		}
-		if raw[0] != 2 || hash != Hex(keccak(raw)) {
+		if raw[0] != 2 || hash != Hex(Keccak(raw)) {
 			t.Errorf("nonce %d: raw %x with hash %s", nonce, raw, hash)
 		}
 	}

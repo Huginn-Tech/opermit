@@ -20,7 +20,7 @@ const (
 	Throttled             = -32504 // banned, or at its limit
 	unsupportedAggregator = -32506
 	invalidSignature      = -32507
-	paymasterDepositLow   = -32508
+	PaymasterDepositLow   = -32508
 	ExecutionReverted     = -32521 // estimation only
 )
 
@@ -44,10 +44,14 @@ func ParseOpToEstimate(raw json.RawMessage) (Op, error) {
 	return parseOp(raw, &fields{noGas: true})
 }
 
+// ParseOpToSimulate reads one that may lack its signature as well.
+func ParseOpToSimulate(raw json.RawMessage) (Op, error) {
+	return parseOp(raw, &fields{noGas: true, noSignature: true})
+}
+
 func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 	if json.Unmarshal(raw, &f.m) != nil || f.m == nil {
-		f.fail("expected a user operation object")
-		return Op{}, f.err
+		return Op{}, &Rejection{Code: InvalidFields, Message: "expected a user operation object"}
 	}
 	// Dropping one of these would change what the account signed.
 	for _, name := range []string{"initCode", "paymasterAndData", "eip7702Auth"} {
@@ -64,7 +68,9 @@ func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 		PreVerificationGas:   f.gas("preVerificationGas"),
 		MaxFeePerGas:         f.gas("maxFeePerGas"),
 		MaxPriorityFeePerGas: f.gas("maxPriorityFeePerGas"),
-		Signature:            f.bytes("signature", isBytes),
+	}
+	if !f.noSignature || f.has("signature") {
+		op.Signature = f.bytes("signature", isBytes)
 	}
 	if f.with("factory", "factoryData") {
 		op.InitCode = append(f.bytes("factory", isAddress), f.bytes("factoryData", isBytes)...)
@@ -77,7 +83,7 @@ func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 		}
 	}
 	if !f.noGas && op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 {
-		f.fail("maxPriorityFeePerGas is higher than maxFeePerGas")
+		f.fail("%s is higher than maxFeePerGas", "maxPriorityFeePerGas")
 	}
 	if f.err != nil {
 		return Op{}, f.err
@@ -95,14 +101,17 @@ var (
 // reads return empty values, so callers read straight through and check err
 // once.
 type fields struct {
-	m     map[string]json.RawMessage
-	noGas bool // gas and fee fields may be missing
-	err   error
+	m           map[string]json.RawMessage
+	noGas       bool // gas and fee fields may be missing
+	noSignature bool // the signature may be missing
+	err         error
 }
 
-func (f *fields) fail(format string, args ...any) {
+// fail refuses the operation for one of its fields, which the format has a
+// place for.
+func (f *fields) fail(format, field string) {
 	if f.err == nil {
-		f.err = &Rejection{Code: InvalidFields, Message: fmt.Sprintf(format, args...)}
+		f.err = &Rejection{Code: InvalidFields, Message: fmt.Sprintf(format, field), Data: map[string]string{"field": field}}
 	}
 }
 
@@ -120,7 +129,7 @@ func (f *fields) with(name string, others ...string) bool {
 	}
 	for _, o := range others {
 		if f.has(o) {
-			f.fail("field %s without %s", o, name)
+			f.fail("field %s without "+name, o)
 		}
 	}
 	return false

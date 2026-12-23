@@ -3,6 +3,7 @@ package aa
 import (
 	"errors"
 	"math/big"
+	"slices"
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -37,7 +38,7 @@ func TestReadValidation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if v.Gas != c.gas || v.Prefund.String() != c.prefund || v.ValidUntil != c.until || v.ValidAfter != 0 || v.Context {
+			if v.Gas != c.gas || v.Prefund.String() != c.prefund || v.ValidUntil != c.until || v.ValidAfter != 0 || v.Context != 0 {
 				t.Errorf("got %+v", *v)
 			}
 		})
@@ -111,6 +112,30 @@ func TestRejectionCodes(t *testing.T) {
 		}
 	}
 
+	// The EntryPoint gives no reason when there is no code to call.
+	op, _ := decodeOne(t, fx)
+	bare := fx.Trace
+	bare.Output, bare.Error = "0x", "execution reverted"
+	check := func(name string, op Op, code int, want string) {
+		t.Helper()
+		_, err := ReadValidation(op, &bare, recordedAt)
+		var r *Rejection
+		if !errors.As(err, &r) || r.Code != code || r.Message != want {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	bare.Calls = slices.Clone(bare.Calls[:2])
+	validate, pay := &bare.Calls[0], &bare.Calls[1]
+	pay.Output, pay.GasUsed = "0x", 0
+	check("paymaster", op, -32501, "AA30 paymaster not deployed")
+	pay.GasUsed = 100
+	check("paymaster that answers nothing", op, -32500, "execution reverted")
+	bare.Calls = bare.Calls[:1]
+	validate.Output, validate.GasUsed = "0x", 0
+	check("account", op, -32500, "AA20 account not deployed: add factory and factoryData")
+	validate.GasUsed = 100
+	check("account that answers nothing", op, -32500, "execution reverted")
+
 	fx.Trace.Output, fx.Trace.Error = "", "out of gas"
 	if r := rejection(t, fx, recordedAt); r.Code != -32500 || r.Message != "out of gas" {
 		t.Errorf("no reason: got %d %q", r.Code, r.Message)
@@ -149,7 +174,7 @@ func TestPaymasterContext(t *testing.T) {
 	fx.Trace.Calls[1].Output = eth.Hex(append(out, word(big.NewInt(1))...))
 	op, _ := decodeOne(t, fx)
 	v, err := ReadValidation(op, &fx.Trace, recordedAt)
-	if err != nil || !v.Context || v.ValidUntil != 0 {
+	if err != nil || v.Context == 0 || v.ValidUntil != 0 {
 		t.Errorf("got %v, %v", v, err)
 	}
 
@@ -159,7 +184,7 @@ func TestPaymasterContext(t *testing.T) {
 		return eth.Hex(append(append(out, word(big.NewInt(n))...), make([]byte, 4000)...))
 	}
 	fx.Trace.Calls[1].Output = long(4000)
-	if v, err := ReadValidation(op, &fx.Trace, recordedAt); err != nil || !v.Context {
+	if v, err := ReadValidation(op, &fx.Trace, recordedAt); err != nil || v.Context == 0 {
 		t.Errorf("4,000 bytes: got %v, %v", v, err)
 	}
 	fx.Trace.Calls[1].Output = long(4001)

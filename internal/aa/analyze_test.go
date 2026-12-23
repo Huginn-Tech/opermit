@@ -20,7 +20,9 @@ type fixture struct {
 }
 
 // Fixtures are QMS testnet transactions, named by block number. Each holds
-// one user operation.
+// one user operation. The traces were recorded without the kind of the calls and
+// without what validation returned; both were added to the validation calls.
+// Block 95211 was recorded with them.
 func load(t *testing.T, block string) fixture {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/" + block + ".json")
@@ -51,6 +53,7 @@ func TestAnalyze(t *testing.T) {
 		validation uint64
 	}{
 		{"89522", "0.7", Success, "", "0x8651959e", 2508, 131348},
+		{"95211", "0.6", Success, "", "0xb3baf619", 65, 12131},
 		{"98419", "0.7", Success, "", "0xef0c14f1", 2340, 150870},
 		{"137156", "0.6", Success, "", "0x4ffce2c8", 65, 15527},
 		{"154974", "0.7", Failed, "Faucet: nothing to claim", "0x7e7ed98e", 2485, 5867764},
@@ -205,6 +208,102 @@ func TestCharged(t *testing.T) {
 	}
 	if o.LogStart != 0 || o.LogEnd != 4 {
 		t.Errorf("logs %d..%d", o.LogStart, o.LogEnd)
+	}
+}
+
+// Block 98419 with its trace changed to what a contract could do that claims
+// the operation of a foreign account or paymaster.
+func TestUnproven(t *testing.T) {
+	bad := zeroWord + oneWord[2:]
+	for name, c := range map[string]struct {
+		change func(trace, account, paymaster *eth.Call)
+		want   bool // Unproven
+	}{
+		"as recorded":                 {func(_, _, _ *eth.Call) {}, false},
+		"account asked by STATICCALL": {func(_, a, _ *eth.Call) { a.Type = "STATICCALL" }, false},
+		"account refused":             {func(_, a, _ *eth.Call) { a.Error = "execution reverted" }, true},
+		"account not asked":           {func(_, a, _ *eth.Call) { a.Input = "0x01020304" }, true},
+		"another account asked":       {func(_, a, _ *eth.Call) { a.To = precompile(0x1234) }, true},
+		"asked by another contract":   {func(_, a, _ *eth.Call) { a.From = precompile(0x1234) }, true},
+		"account's code borrowed":     {func(_, a, _ *eth.Call) { a.Type = "DELEGATECALL" }, true},
+		"account without code":        {func(_, a, _ *eth.Call) { a.Output = "0x" }, true},
+		"signature bad":               {func(_, a, _ *eth.Call) { a.Output = oneWord }, true},
+		"paymaster refused":           {func(_, _, p *eth.Call) { p.Error = "execution reverted" }, true},
+		"paymaster not asked":         {func(_, _, p *eth.Call) { p.Input = "0x01020304" }, true},
+		"paymaster's code borrowed":   {func(_, _, p *eth.Call) { p.Type = "CALLCODE" }, true},
+		"paymaster without code":      {func(_, _, p *eth.Call) { p.Output = "0x" }, true},
+		"sponsorship's signature bad": {func(_, _, p *eth.Call) { p.Output = bad }, true},
+		"EIP-7702 account": {func(_, a, _ *eth.Call) {
+			a.Calls = []eth.Call{{Type: "DELEGATECALL", From: a.To, To: precompile(0x1234), Input: a.Input, Output: a.Output}}
+		}, false},
+		// The factory of another operation asks first, itself or through the
+		// EntryPoint's simulation, to have the account's answer overlooked.
+		"asked before": {func(trace, a, _ *eth.Call) {
+			own, simulated := *a, *a
+			own.From, own.Error = precompile(0x1234), "execution reverted"
+			simulated.Output = oneWord
+			factory := eth.Call{Type: "CALL", From: a.From, To: precompile(0x1234), Calls: []eth.Call{own, simulated}}
+			trace.Calls = append([]eth.Call{factory}, trace.Calls...)
+		}, false},
+	} {
+		fx := load(t, "98419")
+		var account, paymaster *eth.Call
+		for i := range fx.Trace.Calls {
+			switch x := &fx.Trace.Calls[i]; {
+			case validateUserOp[callSelector(x)]:
+				account = x
+			case validatePaymaster[callSelector(x)]:
+				paymaster = x
+			}
+		}
+		c.change(&fx.Trace, account, paymaster)
+		for _, status := range []eth.Uint{1, 0} {
+			fx.Receipt.Status = status
+			r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+			if err != nil || r.Ops[0].Unproven != (c.want && r.Success) {
+				t.Errorf("%s, status %d: unproven %t, %v", name, status, r.Ops[0].Unproven, err)
+			}
+			if name == "asked before" && r.Ops[0].ValidationGas != 150870 {
+				t.Errorf("%s: %d gas", name, r.Ops[0].ValidationGas)
+			}
+		}
+	}
+	fx := load(t, "98419")
+	if r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, nil); err != nil || !r.Ops[0].Unproven {
+		t.Errorf("without a trace: %v", err)
+	}
+	// The EntryPoint of block 95211 asks paymasters with a STATICCALL.
+	fx = load(t, "95211")
+	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+	if err != nil || r.Ops[0].Unproven || r.Ops[0].Paymaster() == "" || fx.Trace.Calls[0].Type != "STATICCALL" {
+		t.Errorf("asked with a STATICCALL: %v", err)
+	}
+}
+
+// Block 89522 creates its account: the EntryPoint has another contract call the
+// factory, which creates it.
+func TestNoFactory(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(factory, create *eth.Call)
+		want   bool // NoFactory
+	}{
+		"as recorded":             {func(_, _ *eth.Call) {}, false},
+		"factory not called":      {func(f, _ *eth.Call) { f.To = precompile(0x1234) }, true},
+		"factory refused":         {func(f, _ *eth.Call) { f.Error = "execution reverted" }, true},
+		"factory's code borrowed": {func(f, _ *eth.Call) { f.Type = "DELEGATECALL" }, true},
+		"another account made":    {func(_, c *eth.Call) { c.To = precompile(0x1234) }, true},
+		"account only called":     {func(_, c *eth.Call) { c.Type = "CALL" }, true},
+		"creation failed":         {func(_, c *eth.Call) { c.Error = "out of gas" }, true},
+	} {
+		fx := load(t, "89522")
+		factory := &fx.Trace.Calls[0].Calls[0]
+		create := &factory.Calls[0]
+		factory.Type, create.Type = "CALL", "CREATE2" // not in the recording
+		c.change(factory, create)
+		r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+		if err != nil || r.Ops[0].NoFactory != c.want || r.Ops[0].Unproven {
+			t.Errorf("%s: %+v, %v", name, r.Ops[0].NoFactory, err)
+		}
 	}
 }
 

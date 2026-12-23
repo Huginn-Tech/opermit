@@ -3,6 +3,7 @@ package aa
 import (
 	"bytes"
 	"math/big"
+	"strings"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
@@ -22,6 +23,13 @@ func EncodeHandleOps(ops []Op, beneficiary string) string {
 		tail = append(tail, o.encode()...)
 	}
 	return HandleOps07 + eth.Hex(append(b, tail...))[2:]
+}
+
+// EncodeValidate returns the calldata of a v0.7 validateUserOp call.
+func (o Op) EncodeValidate(hash string) string {
+	b := append(word(big.NewInt(96)), eth.Bytes(hash)...)
+	b = append(b, word(new(big.Int))...) // missingAccountFunds
+	return selector("validateUserOp("+op07+",bytes32,uint256)") + eth.Hex(append(b, o.encode()...))[2:]
 }
 
 // encode returns the ABI encoding of the v0.7 packed operation.
@@ -60,22 +68,30 @@ func calldataTokens(b []byte) uint64 {
 	return tokens
 }
 
+// unmeasured is the gas of a bundle with one operation that is in no gas limit
+// and does not depend on its size: 18,880, and 342 for each time limit, the
+// account's and the paymaster's. Like the figures below it was measured on the
+// code of the EntryPoint.
+const unmeasured = 19_700
+
 // MinPreVerificationGas is what a v0.7 operation must pay for the gas the
-// EntryPoint cannot measure, by the formula of the reference bundler for one
-// operation per bundle. validationGas is the gas its validation uses.
-func (o Op) MinPreVerificationGas(validationGas uint64) uint64 {
-	enc := o.encode()
-	// The formula counts a 32-byte type hash, one byte of it zero, in front
-	// of the operation.
-	tokens := 31*4 + 1 + calldataTokens(enc)
-	gas := 21000 + 9830 + 7260 + 4*tokens
+// EntryPoint does not measure, in a bundle of its own. In a shared one it needs
+// less. validationGas is the gas its validation uses, context the size of what
+// the paymaster returns for postOp.
+func (o Op) MinPreVerificationGas(validationGas uint64, context int) uint64 {
+	tokens := calldataTokens(eth.Bytes(EncodeHandleOps([]Op{o}, "0x"+strings.Repeat("f", 40))))
+	gas := 21000 + 4*tokens + unmeasured
+
+	// The EntryPoint copies what it hands to innerHandleOp, before it starts to
+	// measure: callData in one piece, but word by word a context and an
+	// operation that goes to the account as a whole.
+	words := func(bytes int) uint64 { return uint64(bytes+31) / 32 }
+	n, loop := words(len(o.CallData)), words(context)
 	if bytes.HasPrefix(o.CallData, executeUserOp) {
-		// 1610, and 8.2 for each word of the encoded operation.
-		gas += 1610 + (82*uint64(32+len(enc)+31)+160)/320
-	} else {
-		// 9.5 for each word of callData.
-		gas += (19*uint64((len(o.CallData)+31)/32) + 1) / 2
+		n, loop = 0, loop+words(len(o.encode()))
+		gas += 1_800
 	}
+	gas += (19*n+1)/2 + n*n/512 + 80*loop + loop*loop/100 + n*loop/50
 
 	// EIP-7623: a transaction pays at least 10 gas per calldata token. The
 	// operation pays its validation and a tenth of its execution limits anyway.

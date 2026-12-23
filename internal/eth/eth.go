@@ -108,6 +108,8 @@ func (c *Client) Call(ctx context.Context, out any, method string, params ...any
 // Uint is a hex quantity such as "0x1b4".
 type Uint uint64
 
+func (u Uint) String() string { return "0x" + strconv.FormatUint(uint64(u), 16) }
+
 func (u *Uint) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	if s == "null" {
@@ -154,6 +156,7 @@ type Log struct {
 
 // Call is one frame of a trace made with Tracer.
 type Call struct {
+	Type    string `json:"type"` // the opcode, such as CALL; empty for the top call
 	From    string `json:"from"`
 	To      string `json:"to"`
 	Input   string `json:"input"`
@@ -163,30 +166,34 @@ type Call struct {
 	GasUsed Uint   `json:"gasUsed"`
 	Calls   []Call `json:"calls"`
 
-	// Truncated is set on the top call when the trace left calls out.
-	Truncated bool `json:"truncated"`
+	// Truncated is set on the top call when the trace left calls out, and Size
+	// is there the bytes of all inputs and outputs before they were cut.
+	Truncated bool   `json:"truncated"`
+	Size      uint64 `json:"size"`
 }
 
 // Tracer is the configuration every trace is asked with. The node's own
 // callTracer keeps the whole input of every call, so a transaction that
 // repeats one large call makes the node hold gigabytes. This tracer has the
-// same shape and keeps what Cupel reads: 10,000 calls no more than 50 deep,
-// the first 68 bytes of an input (all of it for the calls the top call makes),
-// 4,096 bytes of an output, and one megabyte of inputs and outputs in all. The
-// top call's own input is left out. The node stops a trace at the timeout, and
-// cannot return one nested much deeper.
+// same shape and keeps what Cupel reads: 10,000 calls no more than 50 deep and
+// as many that the top call makes itself, so that what the first operations of
+// a bundle do cannot hide the validation of a later one. It keeps the first 68
+// bytes of an input (all of it for the calls the top call makes), 4,096 bytes of
+// an output, and one megabyte of inputs and outputs in all. The top call's own
+// input is left out. The node stops a trace at the timeout, and cannot return
+// one nested much deeper.
 var Tracer = map[string]string{"tracer": tracer, "timeout": "2s"}
 
 const tracer = `{
-root: {calls: []}, open: null, n: 0, left: 1 << 20,
+root: {calls: [], size: 0}, open: null, own: 0, inner: 0, left: 1 << 20,
 enter: function(f) {
 	if (!this.open) this.open = [this.root];
 	var up = this.open[this.open.length - 1], c = null;
-	if (up && this.n < 10000 && this.open.length <= 50) {
-		this.n++;
+	if (up && this.open.length <= 50 && (this.open.length > 1 ? this.inner++ : this.own++) < 10000) {
 		var i = f.getInput();
+		this.root.size += i.length;
 		i = this.open.length > 1 && i.length > 68 ? i.slice(0, 68) : this.keep(i, i.length);
-		c = {from: toHex(f.getFrom()), to: toHex(f.getTo()), input: toHex(i), calls: []};
+		c = {type: f.getType(), from: toHex(f.getFrom()), to: toHex(f.getTo()), input: toHex(i), calls: []};
 		var v = f.getValue();
 		if (v && v.toString() !== '0') c.value = '0x' + v.toString(16);
 		up.calls.push(c);
@@ -197,7 +204,9 @@ exit: function(r) {
 	var c = this.open.pop();
 	if (!c) return;
 	c.gasUsed = '0x' + r.getGasUsed().toString(16);
-	c.output = toHex(this.keep(r.getOutput(), 4096));
+	var o = r.getOutput();
+	this.root.size += o.length;
+	c.output = toHex(this.keep(o, 4096));
 	if (r.getError()) c.error = r.getError();
 },
 keep: function(b, most) {

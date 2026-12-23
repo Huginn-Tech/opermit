@@ -111,8 +111,8 @@ func DecodeHandleOps(input string) (*Bundle, error) {
 func (o Op) Hash(version, entryPoint string, chain *big.Int) string {
 	b := append(make([]byte, 12), eth.Bytes(o.Sender)...)
 	b = append(b, word(o.Nonce)...)
-	b = append(b, keccak(o.InitCode)...)
-	b = append(b, keccak(o.CallData)...)
+	b = append(b, eth.Keccak(o.InitCode)...)
+	b = append(b, eth.Keccak(o.CallData)...)
 	if version == "0.7" {
 		b = append(b, pair(o.VerificationGasLimit, o.CallGasLimit)...)
 		b = append(b, word(o.PreVerificationGas)...)
@@ -122,10 +122,10 @@ func (o Op) Hash(version, entryPoint string, chain *big.Int) string {
 			b = append(b, word(n)...)
 		}
 	}
-	b = append(b, keccak(o.PaymasterAndData)...)
-	b = append(keccak(b), make([]byte, 12)...)
+	b = append(b, eth.Keccak(o.PaymasterAndData)...)
+	b = append(eth.Keccak(b), make([]byte, 12)...)
 	b = append(b, eth.Bytes(entryPoint)...)
-	return eth.Hex(keccak(append(b, word(chain)...)))
+	return eth.Hex(eth.Keccak(append(b, word(chain)...)))
 }
 
 func (o Op) Paymaster() string { return leadingAddress(o.PaymasterAndData) }
