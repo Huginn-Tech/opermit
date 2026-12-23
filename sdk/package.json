@@ -1,0 +1,17 @@
+{
+  "name": "cupel-mldsa44",
+  "private": true,
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test",
+    "build": "esbuild browser.mjs --bundle --minify --format=esm --target=es2022 --charset=utf8 --legal-comments=inline --outfile=../internal/web/static/mldsa44.js"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.1",
+    "viem": "2.58.15"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}
