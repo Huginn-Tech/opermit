@@ -1,0 +1,62 @@
+# The public ERC-4337 bundler tests (eth-infinitism/bundler-spec-tests, branch releases/v0.7) against Cupel's bundler.
+name: bundler tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: cupel
+          POSTGRES_PASSWORD: cupel
+          POSTGRES_DB: cupel
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U cupel" --health-interval 2s
+    env:
+      SUITE: ${{ github.workspace }}/suite
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go build -o cupel ./cmd/cupel
+      - uses: actions/checkout@v4
+        with:
+          repository: eth-infinitism/bundler-spec-tests
+          ref: 141bbd4058902a1ec7b31edb1b02e0d5a5604b2b # releases/v0.7
+          path: suite
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Build the suite
+        working-directory: suite
+        run: |
+          git submodule update --init --depth 1 @account-abstraction spec
+          (cd spec && npm ci --ignore-scripts --no-audit --no-fund && node scripts/build.js)
+          pipx run pdm sync --prod --no-self
+          npm pack --silent @account-abstraction/contracts@0.7.0
+          tar -xzOf account-abstraction-contracts-0.7.0.tgz package/artifacts/EntryPoint.json | jq -r .bytecode > EntryPoint.hex
+      - name: Install solc
+        run: |
+          mkdir -p ~/.solcx
+          curl -fsSLo ~/.solcx/solc-v0.8.25 https://github.com/ethereum/solidity/releases/download/v0.8.25/solc-static-linux
+          echo "c42aada7a52057ddbed93ec011235e256c564c440b68dbaac5ae482babbb3d6d  $HOME/.solcx/solc-v0.8.25" | sha256sum -c
+          chmod +x ~/.solcx/solc-v0.8.25
+      - name: Install reth
+        run: |
+          curl -fsSLo reth.tgz https://github.com/paradigmxyz/reth/releases/download/v2.11.0/reth-v2.11.0-x86_64-unknown-linux-gnu.tar.gz
+          echo "3b4dc68d56c0690801b91f5c5aabc6014b40ac4da2ed6d8ee6209a170f6a8e11  reth.tgz" | sha256sum -c
+          sudo tar -xzf reth.tgz -C /usr/local/bin
+      - name: Run the tests
+        env:
+          CUPEL: ${{ github.workspace }}/cupel
+          DATABASE_URL: postgres://cupel:cupel@localhost/cupel
+          PYTHON: ${{ github.workspace }}/suite/.venv/bin/python
+        run: .github/spec.sh
