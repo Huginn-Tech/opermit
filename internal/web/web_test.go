@@ -43,3 +43,16 @@ func TestAddresses(t *testing.T) {
 		t.Errorf("unknown part: %d", code)
 	}
 }
+
+func TestNewestBlock(t *testing.T) {
+	s, ctx := &server{}, context.Background()
+	cached(ctx, &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 10}, nil })
+	cached(ctx, &s.cache, "newest", func(context.Context) (store.Status, error) { return store.Status{Head: 11}, nil })
+	kept(ctx, s.cache.visitors(), store.Status{}, "block 11", func(context.Context) (blockPage, error) { return blockPage{Number: 11}, nil })
+	h := s.handler()
+	for path, want := range map[string]int{"/block/11": http.StatusOK, "/block/12": http.StatusNotFound} {
+		if got := get(h, path).Code; got != want {
+			t.Errorf("%s: %d", path, got)
+		}
+	}
+}

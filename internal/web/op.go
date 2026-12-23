@@ -757,6 +757,12 @@ func (s *server) block(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if number > status.Head { // a page or an operation can name a block before the status here does
+		if status, err = lookup(r.Context(), &s.cache, "newest", time.Second, s.db.Status); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
 	if number > status.Head {
 		s.missing(w, r, "Block", r.PathValue("number"), "The latest block is "+num(status.Head)+".")
 		return
