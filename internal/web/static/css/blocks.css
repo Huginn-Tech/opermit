@@ -234,9 +234,9 @@ tr.current, tr[data-go]:hover {
 .o-block { width: 71px; }
 .o-account { width: 126px; }
 .o-status { width: 168px; }
-.o-sig { width: 226px; }
-.o-vgas { width: 91px; }
-.o-fee { width: 108px; }
+.o-sig { width: 225.5px; }
+.o-vgas { width: 92px; }
+.o-fee { width: 107.5px; }
 .o-payer { width: 154px; }
 .ops .o-payer { padding-left: 5px; }
 .o-age { width: 59px; }
@@ -343,7 +343,7 @@ tr.current, tr[data-go]:hover {
 /* validation gas in a column: all dots in one line; eight digits push theirs left */
 .vgas { display: inline-block; position: relative; min-width: 84px; margin-left: -16px; padding-left: 16px; text-align: right; }
 .vgas .od { position: absolute; left: 0; top: 50%; margin: -5px 0 0; }
-.ops .vgas { min-width: 80px; font-weight: 500; }
+.ops .vgas { min-width: 81px; margin-left: -14px; padding-left: 14px; font-weight: 500; }
 
 /* a signature: its size, then its scheme or who checked it, quieter */
 .sig > :first-child { display: inline-block; min-width: 38px; margin-right: 4px; text-align: right; }

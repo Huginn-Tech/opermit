@@ -144,7 +144,8 @@ html:not(.js) .picture { display: none; }
 /* 1280 with a scroll bar */
 @media (min-width: 1241px) and (max-width: 1295px) {
   .by-size td:first-child { padding-right: 3px; }
-  .roles .g { padding-left: 20px; }
+  .roles .g { padding-left: 16px; }
+  .roles th:nth-child(1) { width: 78px; }
 }
 @media (max-width: 1240px) {
   .cap { grid-template-columns: 82px 168px minmax(0, 1fr) auto 58px; gap: 0 12px; }
