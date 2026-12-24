@@ -498,7 +498,8 @@ html:not(.js) :is(.theme, .look, .burger, .find kbd, [data-copy], .pic, .drawn .
 
 /* the marks keep their colours where the browser sets its own */
 @media (forced-colors: active) {
-  .od, .bar, .track, .cols, .sq, .blocks > *, .ring, .median, .range, .net::before { forced-color-adjust: none; }
+  .od, .bar, .track, .cols, .sq, .blocks > *, .ring, .median, .range, .net::before, .mark.run::before { forced-color-adjust: none; }
+  .mark.wait { border: 1px solid CanvasText; }
   .nav a { border-color: Canvas; }
   .nav a[aria-current] { border-color: Highlight; }
   .tabs > :is(h2, a) { border-color: Canvas; }

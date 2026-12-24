@@ -229,7 +229,7 @@ func (b *bundler) approve(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	var op map[string]json.RawMessage // as the bundler reads it, with the case of the names
 	var account string
 	if json.Unmarshal(q.Params, &params) == nil && len(params) > 0 && json.Unmarshal(params[0], &op) == nil {
-		if f := string(op["factory"]); f != "" && f != "null" {
+		if f := string(op["factory"]); f != "" && f != "null" && f != `"0x"` {
 			account = strings.ToLower(string(op["sender"]))
 		}
 	}

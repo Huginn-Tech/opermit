@@ -22,7 +22,7 @@
 .verdict .six .figs > div { grid-column: auto; }
 /* what went as it should is said quietly */
 .verdict .six .states li:not(.ok, .bad) > span { font-weight: 500; }
-.verdict .six .states .back > span { font-weight: 600; color: var(--ink); }
+.verdict .six .states .back > span { font-weight: 600; }
 .verdict .six .fig { flex-wrap: wrap; }
 .verdict .six .fig.word { line-height: 28px; }
 .verdict .six .fig .mono { font-size: 15px; font-weight: 500; line-height: 1; }
@@ -145,6 +145,7 @@
 }
 @media (min-width: 1101px) and (max-width: 1439px) { .drawn:has(.scheme) .name { display: none; } }
 @media (min-width: 1101px) and (max-width: 1180px) { .drawn .scheme ~ .copy { display: none; } }
+@media (min-width: 1101px) and (max-width: 1210px), (min-width: 1440px) { .drawn .scheme:has([href$="ML-DSA-44"]) ~ .adr .opt { display: none; } }
 @media (max-width: 1280px) { .acts > .btn + .steps .note { display: none; } }
 @media (min-width: 1101px) and (max-width: 1265px) { .drawn .name { display: none; } }
 @media (max-width: 1240px) {

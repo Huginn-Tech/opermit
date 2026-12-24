@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,9 +26,11 @@ const (
 
 	// rules is raised when a change to this program reads more from a bundle, or
 	// something else. An index made by other rules is then read again.
-	rules = "7"
+	rules = "8"
 
 	portion = 20 // bundles read again between two looks at the chain
+
+	tries = 10 // to trace a bundle that was stored without one, a minute apart
 )
 
 type indexer struct {
@@ -42,6 +45,16 @@ type indexer struct {
 	// hash of an operation the chain never revealed can be computed.
 	standard map[string]bool
 	noTrace  map[string]int // failed trace requests by transaction, until a step is stored
+
+	missed []missed // bundles that the node refused to trace
+}
+
+// missed is a bundle stored without a trace, or not at all because nothing else
+// shows that it counts.
+type missed struct {
+	store.Block
+	tries int
+	next  time.Time
 }
 
 // Run indexes until ctx is cancelled. Errors are logged and retried.
@@ -66,6 +79,7 @@ func Run(ctx context.Context, rpc *eth.Client, db *store.DB) error {
 		case n == asked:
 			wait = 0
 		case time.Now().After(pause):
+			ix.retry(ctx)
 			if err := ix.reread(ctx); err != nil {
 				slog.Error("index", "err", err)
 				pause = time.Now().Add(5 * time.Second)
@@ -88,6 +102,9 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 	if err := ix.rpc.Call(ctx, &genesis, "eth_getBlockByNumber", "0x0", false); err != nil {
 		return err
 	}
+	if genesis.Hash == "" {
+		return errors.New("block 0: missing")
+	}
 	stored, err := ix.db.Meta(ctx, store.Genesis)
 	if err != nil {
 		return err
@@ -100,7 +117,7 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 		if err := ix.db.SetMeta(ctx, store.Rules, rules); err != nil {
 			return err
 		}
-		ix.old = nil
+		ix.old, ix.missed = nil, nil
 	}
 	var chain string
 	if err := ix.rpc.Call(ctx, &chain, "eth_chainId"); err != nil {
@@ -173,6 +190,26 @@ func (ix *indexer) replace(ctx context.Context, b store.Block) error {
 	return ix.db.Replace(ctx, b)
 }
 
+// retry traces one bundle again that the node refused to trace.
+func (ix *indexer) retry(ctx context.Context) {
+	i := slices.IndexFunc(ix.missed, func(m missed) bool { return !time.Now().Before(m.next) })
+	if i < 0 {
+		return
+	}
+	m := &ix.missed[i]
+	hash := m.Bundles[0].TxHash
+	delete(ix.noTrace, hash)
+	err := ix.replace(ctx, m.Block)
+	if m.tries++; err != nil || ix.noTrace[hash] >= 3 {
+		if m.tries < tries {
+			m.next = time.Now().Add(time.Minute)
+			return
+		}
+		slog.Warn("no trace, given up", "tx", hash, "err", err)
+	}
+	ix.missed = slices.Delete(ix.missed, i, i+1)
+}
+
 // step indexes the next blocks and returns how many it stored.
 func (ix *indexer) step(ctx context.Context) (int, error) {
 	var head eth.Uint
@@ -183,11 +220,17 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 	if err := ix.rpc.Call(ctx, &finalized, "eth_getBlockByNumber", "finalized", false); err != nil {
 		return 0, err
 	}
-	if err := ix.db.SetMeta(ctx, store.Finalized, strconv.FormatUint(uint64(finalized.Number), 10)); err != nil {
+	v, err := ix.db.Meta(ctx, store.Finalized)
+	if err != nil {
 		return 0, err
 	}
-	v, err := ix.db.Meta(ctx, store.Next)
-	if err != nil {
+	// A node that has just started can answer null.
+	if before, _ := strconv.ParseUint(v, 10, 64); uint64(finalized.Number) > before {
+		if err := ix.db.SetMeta(ctx, store.Finalized, strconv.FormatUint(uint64(finalized.Number), 10)); err != nil {
+			return 0, err
+		}
+	}
+	if v, err = ix.db.Meta(ctx, store.Next); err != nil {
 		return 0, err
 	}
 	next, _ := strconv.ParseUint(v, 10, 64)
@@ -244,6 +287,14 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 	}
 	if err := ix.db.Save(ctx, blocks); err != nil {
 		return 0, err
+	}
+	for _, b := range blocks {
+		for _, bu := range b.Bundles {
+			if ix.noTrace[bu.TxHash] >= 3 {
+				b.Bundles = []store.Bundle{{TxHash: bu.TxHash}}
+				ix.missed = append(ix.missed, missed{Block: b})
+			}
+		}
 	}
 	if ix.old == nil { // a bundle to read again may have failed once
 		clear(ix.noTrace)
@@ -348,5 +399,6 @@ func (ix *indexer) rewind(ctx context.Context, n uint64) error {
 	}
 	slog.Warn("reorg, rewinding", "to", n)
 	ix.old = nil // one of them may be gone
+	ix.missed = slices.DeleteFunc(ix.missed, func(m missed) bool { return m.Number > n })
 	return ix.db.Rewind(ctx, n)
 }

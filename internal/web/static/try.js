@@ -38,7 +38,15 @@ function clear(card) {
 
 // ---- What stands on it. show writes only what changed, each in its place.
 
-const sign = (name) => at("signs").content.querySelector(`[data-name="${name}"]`).firstElementChild.cloneNode(true);
+const words = { run: "In progress", ok: "Done", bad: "Failed" }; // what the mark of a state says, unseen
+function sign(name) {
+  const el = at("signs").content.querySelector(`[data-name="${name}"]`).firstElementChild.cloneNode(true);
+  if (words[name]) {
+    el.setAttribute("role", "img");
+    el.setAttribute("aria-label", words[name]);
+  }
+  return el;
+}
 
 function element(tag, text, properties) {
   return Object.assign(document.createElement(tag), { textContent: text }, properties);
@@ -207,6 +215,7 @@ async function ask(card, id, request) {
     } catch (error) {
       const no = refusal(error);
       if (!no.again || no.last || n == 3) throw no;
+      say(`${no.says} Trying again.`);
       for (let s = 3 * n; s; s--) {
         Object.assign(card.steps[id], { value: no.word, since: Date.now() });
         card.says = `${no.says} Next attempt in ${s} s.`;
@@ -253,7 +262,8 @@ function hold(m, key, of) {
   return id;
 }
 
-function use(id) {
+const scheme = get(".held-key .tag"), verifier = scheme.getAttribute("href");
+function use(id, by = verifier) {
   const key = held.get(id) || null;
   if (id != hash) {
     if (key) kit.then((m) => write(at("public"), m.fromSeed(toBytes(key.mldsaSeed)).publicKey));
@@ -261,6 +271,7 @@ function use(id) {
   }
   hash = id;
   file = key;
+  scheme.href = by;
 }
 
 // look asks the chain for the account: signer() and epoch(), which each new key raises.
@@ -270,7 +281,7 @@ async function look() {
   exists = signer.length > 2;
   if (!exists) return;
   number = Number(epoch) + 1;
-  use("0x" + signer.slice(130, 194));
+  use("0x" + signer.slice(130, 194), "/address/0x" + signer.slice(26, 66));
   await funds();
 }
 
@@ -633,6 +644,7 @@ async function read(chosen) {
     if (!exists) use(id); // it was saved before the account was created
     else if (hash != id) return tell(`This file does not hold the current key, key ${number}.`, true);
     tell("");
+    say(`Account ${short(address)}, key ${number} opened`);
   } catch (error) {
     tell(of ? "No response from the network. Open the file again." : "This is not a key file for an account on QMS Testnet.", true);
   }

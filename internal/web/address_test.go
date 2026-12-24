@@ -115,7 +115,7 @@ func TestSchemeOfAddress(t *testing.T) {
 	}{
 		{store.Cost{Verifier: verifier, Scheme: aa.MLDSA44}, ">ML-DSA-44</a>", ">ML-DSA-44</a>"},
 		{store.Cost{OwnCode: true, Scheme: aa.LMS}, ">LMS</a>", ">LMS</a>"},
-		{store.Cost{Verifier: verifier}, "0x40df…e117", "2,485 bytes</a>"},
+		{store.Cost{Verifier: verifier}, ">MLDSAVerifier<", "2,485 bytes</a>"},
 	} {
 		c.cost.Latest = store.Op{Verifier: c.cost.Verifier}
 		z := store.Size{Bytes: 2485, Cost: c.cost, Parts: []store.Cost{c.cost}}
@@ -125,6 +125,40 @@ func TestSchemeOfAddress(t *testing.T) {
 		}
 		if got := string(p.SizeFacts()[0].Value); !strings.Contains(got, c.fact) {
 			t.Errorf("fact: %s, want %s", got, c.fact)
+		}
+	}
+	// One account before and after it moved to another verifier.
+	two := size(2420, testCost(mldsa, 3, 9), testCost("0x1a4906c229762b55c89c9bb945e3e123860d4d30", 1, 9))
+	if got := string((&addressPage{}).CheckedBy(two)); !strings.Contains(got, ">2 verifiers<") || !strings.Contains(got, "MLDSA44Verifier 4d30, 1 operation") {
+		t.Errorf("two verifiers: %s", got)
+	}
+}
+
+// An account is compared with those whose signatures the same contract checked.
+func TestSameSize(t *testing.T) {
+	cost := func(verifier string, ops int, median int64) store.Cost {
+		return store.Cost{Verifier: verifier, Ops: ops, Median: median}
+	}
+	size := func(whole store.Cost, parts ...store.Cost) store.Size {
+		return store.Size{Bytes: 2485, Cost: whole, Parts: parts}
+	}
+	everyone := []store.Size{size(cost("", 96, 58), cost("0xa", 90, 59), cost("0xb", 1, 12), cost("", 5, 7))}
+	for name, c := range map[string]struct {
+		own        store.Size
+		value, url string
+	}{
+		"a verifier many use":         {size(cost("0xa", 1, 59), cost("0xa", 1, 59)), ">59<", "&verifier=0xa"},
+		"a verifier nobody else uses": {size(cost("0xb", 1, 12), cost("0xb", 1, 12)), string(dash), ""},
+		"no verifier":                 {size(cost("", 1, 7), cost("", 1, 7)), ">7<", "&verifier=none"},
+		"two verifiers":               {size(cost("", 2, 30), cost("0xa", 1, 59), cost("0xb", 1, 12)), ">58<", "&outcome=included"},
+		"another size":                {store.Size{Bytes: 65, Parts: []store.Cost{{}}}, string(dash), ""},
+	} {
+		p := &addressPage{Role: "account", Sizes: []store.Size{c.own}, Everyone: everyone}
+		facts := p.SizeFacts()
+		f := facts[len(facts)-1]
+		if f.Label != "All accounts" || !strings.Contains(string(f.Value), c.value) || !strings.HasSuffix(f.OpsLink, c.url) || (f.OpsLink == "") != (c.url == "") ||
+			strings.Contains(string(f.Value), "and verifier") != strings.Contains(c.url, "verifier") {
+			t.Errorf("%s: %+v", name, f)
 		}
 	}
 }

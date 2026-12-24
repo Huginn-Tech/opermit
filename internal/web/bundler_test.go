@@ -613,7 +613,7 @@ func TestApprove(t *testing.T) {
 		t.Errorf("one account more: %v", e)
 	}
 	for i := range clientApprovals - 2*clientNewAccounts {
-		if e := ask7677(client, "0xb", "null"); e != nil {
+		if e := ask7677(client, "0xb", []string{"null", `"0x"`}[i%2]); e != nil {
 			t.Fatalf("operation %d: %v", i, e)
 		}
 	}
@@ -789,12 +789,47 @@ func TestReceiptReason(t *testing.T) {
 	}
 	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Failed, Reason: "custom error 0x4c9c8ce3", TxHash: "0xc", EntryPoint: bundle.EntryPoint, Nonce: "1", GasCost: "1", LogEnd: 3}}}
 	db.receipt = `{"logs":[` + entry("0xbad", opHash, "01") + "," + entry(bundle.EntryPoint, "0x02", "02") + "," + entry(bundle.EntryPoint, opHash, "4c9c8ce3ff") + "]}"
-	for end, want := range map[int]any{3: "0x4c9c8ce3ff", 2: nil} {
+	for end, want := range map[int]any{3: "0x4c9c8ce3ff", 2: "0x"} {
 		db.indexed[0].LogEnd = end
 		var got map[string]any
 		json.Unmarshal(ask(t, &server{rpcDB: db}, client, byHash("eth_getUserOperationReceipt")).Result, &got)
 		if got["userOpHash"] != opHash || got["reason"] != want {
 			t.Errorf("%d logs: got %v", end, got["reason"])
+		}
+	}
+}
+
+// A client that expects every member can read the receipt of an operation that
+// paid for itself and did not fail.
+func TestReceiptMembers(t *testing.T) {
+	db := &memoryDB{receipt: `{"logs":[]}`, indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Success, TxHash: "0xc", EntryPoint: bundle.EntryPoint, Nonce: "1", GasCost: "1"}}}
+	for paymaster, want := range map[string]string{"": "0x0000000000000000000000000000000000000000", someone: someone} {
+		db.indexed[0].Paymaster = paymaster
+		var got map[string]any
+		json.Unmarshal(ask(t, &server{rpcDB: db}, client, byHash("eth_getUserOperationReceipt")).Result, &got)
+		if got["paymaster"] != want || got["reason"] != "0x" || got["success"] != true {
+			t.Errorf("paid by %q: %v", paymaster, got)
+		}
+	}
+}
+
+func TestHashParams(t *testing.T) {
+	s := &server{rpcDB: &memoryDB{}}
+	for _, c := range []struct {
+		method, params string
+		code           int
+	}{
+		{"eth_getUserOperationReceipt", `"` + opHash + `"`, 0},
+		{"eth_getUserOperationReceipt", `"` + opHash + `","latest"`, 0},
+		{"eth_getUserOperationReceipt", `"` + opHash + `",{"blockNumber":"0x1"}`, 0},
+		{"eth_getUserOperationReceipt", `"` + opHash + `","latest",1`, -32602},
+		{"eth_getUserOperationReceipt", `"latest","` + opHash + `"`, -32602},
+		{"eth_getUserOperationReceipt", "", -32602},
+		{"eth_getUserOperationByHash", `"` + opHash + `"`, 0},
+		{"eth_getUserOperationByHash", `"` + opHash + `","latest"`, -32602},
+	} {
+		if a := ask(t, s, client, fmt.Sprintf(`{"id":1,"method":%q,"params":[%s]}`, c.method, c.params)); a.code() != c.code {
+			t.Errorf("%s of %s: %+v", c.method, c.params, a.Error)
 		}
 	}
 }

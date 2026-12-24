@@ -441,8 +441,14 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 
 // byHash returns an operation or its receipt.
 func (s *server) byHash(ctx context.Context, c *caller, q rpcRequest) (any, error) {
-	var params []string
-	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
+	var params []any
+	json.Unmarshal(q.Params, &params)
+	hash := ""
+	if n := len(params); n == 1 || n == 2 && q.Method == "eth_getUserOperationReceipt" { // some clients add a block tag
+		given, _ := params[0].(string)
+		hash = strings.ToLower(given)
+	}
+	if !isHash.MatchString(hash) {
 		return nil, &aa.Rejection{Code: -32602, Message: "missing/invalid userOpHash: expected 32 bytes in hex"}
 	}
 	tooMuch := &aa.Rejection{Code: -32600, Message: fmt.Sprintf("the batch returns more than %d bytes, ask for the rest in another", maxRead)}
@@ -450,7 +456,6 @@ func (s *server) byHash(ctx context.Context, c *caller, q rpcRequest) (any, erro
 		return nil, tooMuch
 	}
 	first := c.read == 0
-	hash := strings.ToLower(params[0])
 	ops, err := s.rpcDB.OpsByHash(ctx, hash)
 	if err != nil {
 		return nil, err
@@ -510,19 +515,15 @@ func (s *server) byHash(ctx context.Context, c *caller, q rpcRequest) (any, erro
 	}
 	nonce, _ := new(big.Int).SetString(o.Nonce, 10)
 	cost, _ := new(big.Int).SetString(o.GasCost, 10)
-	res := map[string]any{
+	return map[string]any{
 		"userOpHash": o.Hash, "entryPoint": aa.Checksum(o.EntryPoint), "sender": o.Sender,
 		"nonce": "0x" + nonce.Text(16), "actualGasCost": "0x" + cost.Text(16),
 		"actualGasUsed": quantity(o.GasUsed), "success": o.Outcome == aa.Success,
 		"logs": logs, "receipt": receipt,
-	}
-	if o.Paymaster != "" {
-		res["paymaster"] = o.Paymaster
-	}
-	if revert := aa.RevertData(o.EntryPoint, o.Hash, entries); len(revert) > 0 {
-		res["reason"] = eth.Hex(revert)
-	}
-	return res, nil
+		// Some clients cannot read a receipt without these two.
+		"paymaster": cmp.Or(o.Paymaster, "0x"+strings.Repeat("0", 40)),
+		"reason":    eth.Hex(aa.RevertData(o.EntryPoint, o.Hash, entries)),
+	}, nil
 }
 
 // sent returns an operation the bundler has sent and the index has yet to see.

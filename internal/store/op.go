@@ -19,7 +19,7 @@ func (o Op) Included() bool { return o.Outcome == aa.Success || o.Outcome == aa.
 const (
 	PaidByAccount   = "account"
 	PaidByPaymaster = "paymaster"
-	NotCharged      = "none" // rolled back with its bundle
+	NotCharged      = "none" // rolled back with its bundle, or for no fee
 	PayerUnknown    = "unknown"
 )
 
@@ -31,6 +31,8 @@ func (o Op) Payer() string {
 		return PayerUnknown
 	case o.Paymaster != "":
 		return PaidByPaymaster
+	case o.GasCost == "0":
+		return NotCharged
 	}
 	return PaidByAccount
 }
@@ -92,9 +94,9 @@ func (o Op) States(finalized int64) []State {
 
 // OwnCode reports whether the account's own code checked the signature: an
 // included operation whose validation called precompiles, the EntryPoint and
-// the account, and nothing else.
+// the account, and nothing else, or for a scheme that is known without a call.
 func (o Op) OwnCode() bool {
-	if !o.Included() || o.Verifier != "" || len(o.ValidationCalls) == 0 {
+	if !o.Included() || o.Verifier != "" || len(o.ValidationCalls) == 0 && o.Scheme == "" {
 		return false
 	}
 	for _, c := range o.ValidationCalls {

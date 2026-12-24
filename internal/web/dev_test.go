@@ -412,6 +412,14 @@ func TestSchemeRow(t *testing.T) {
 	if row.Low != 3 || row.High != 9 || len(row.Verifiers) != 1 || row.Bytes() != "2,420 to 2,485" || len(row.Placeholder) != 2+2*2420 {
 		t.Errorf("%+v", row)
 	}
+	for want, verifiers := range map[string][]string{
+		"4 × HashBasedValidator": {hashBased1, hashBased2, hashBased1, hashBased2},
+		"2 verifiers":            {"0x40df7e23f0ff67f6819169c1e77e61bd4541e117", mldsa}, // of two names
+	} {
+		if got := (schemeRow{Verifiers: verifiers}).Checker(); string(got) != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
 }
 
 // The copied commands run in one shell. A refused step leaves the operation as

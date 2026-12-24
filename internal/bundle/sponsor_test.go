@@ -167,6 +167,21 @@ func TestSponsorRefuses(t *testing.T) {
 		}
 	}
 
+	// Only the stub is given for a placeholder price.
+	b, _, _ := newSponsor(t)
+	for _, c := range []struct {
+		tip, max int64
+		final    bool
+		want     bool
+	}{{1, 1, false, true}, {1, 1, true, false}, {2, 15, false, false}, {1, 23, false, false}} {
+		op := testOp(t, alice, 0, uint64(c.max))
+		op.MaxPriorityFeePerGas = big.NewInt(c.tip)
+		raw, _ := json.Marshal(op.Fields("0.7"))
+		if _, err := b.sponsorData(context.Background(), raw, c.final); (err == nil) != c.want {
+			t.Errorf("fees %d and %d, final %t: %v", c.max, c.tip, c.final, err)
+		}
+	}
+
 	// A new account, of any factory, with the maximum proposed at a base fee of 8.
 	b, n, _ := newSponsor(t)
 	n.empty = bob

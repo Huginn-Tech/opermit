@@ -13,7 +13,8 @@ func TestStates(t *testing.T) {
 		want  [4]string
 	}{
 		{Op{Outcome: aa.Success, GasUsed: 1}, PaidByAccount, [4]string{"Passed ok", "Succeeded ok", "Included ok", "Finalized ok"}},
-		{Op{Outcome: aa.Failed, GasUsed: 1, Paymaster: "0x1"}, PaidByPaymaster, [4]string{"Passed ok", "Failed bad", "Included ok", "Finalized ok"}},
+		{Op{Outcome: aa.Success, GasUsed: 1, GasCost: "0"}, NotCharged, [4]string{"Passed ok", "Succeeded ok", "Included ok", "Finalized ok"}},
+		{Op{Outcome: aa.Failed, GasUsed: 1, GasCost: "0", Paymaster: "0x1"}, PaidByPaymaster, [4]string{"Passed ok", "Failed bad", "Included ok", "Finalized ok"}},
 		{Op{Outcome: aa.NotExecuted, ValidationGas: 5}, PayerUnknown, [4]string{"Unknown none", "Unknown none", "Included ok", "Finalized ok"}},
 		{Op{Outcome: aa.Success}, PayerUnknown, [4]string{"Passed ok", "Succeeded ok", "Included ok", "Finalized ok"}},
 		{Op{Outcome: aa.Reverted, Paymaster: "0x1", Reason: "AA25 invalid account nonce"}, NotCharged, [4]string{"Failed bad", "Not reached none", "Reverted back", "Finalized ok"}},
@@ -34,5 +35,24 @@ func TestStates(t *testing.T) {
 	}
 	if s := (Op{Outcome: aa.Success}).States(0)[3]; s.Word != "Unknown" {
 		t.Errorf("finality %v without a finalized block", s)
+	}
+}
+
+func TestOwnCode(t *testing.T) {
+	ecdsa := []aa.CallStat{{Name: "ecrecover"}}
+	for _, c := range []struct {
+		op   Op
+		want bool
+	}{
+		{Op{Outcome: aa.Success, ValidationCalls: ecdsa}, true},
+		{Op{Outcome: aa.Success, Scheme: aa.WOTS}, true}, // hashes without a call
+		{Op{Outcome: aa.Success}, false},
+		{Op{Outcome: aa.Success, Scheme: aa.WOTS, Verifier: "v"}, false},
+		{Op{Outcome: aa.Success, ValidationCalls: append(ecdsa, aa.CallStat{To: "x"})}, false},
+		{Op{Outcome: aa.Reverted, ValidationCalls: ecdsa}, false},
+	} {
+		if c.op.OwnCode() != c.want {
+			t.Errorf("%+v: %v", c.op, !c.want)
+		}
 	}
 }

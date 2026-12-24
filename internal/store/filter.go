@@ -41,9 +41,9 @@ const (
 const (
 	included    = `o.outcome in ('success', 'failed')`
 	charged     = included + ` and o.gas_used > 0`
-	byAccount   = charged + ` and o.paymaster is null`
+	byAccount   = charged + ` and o.paymaster is null and o.gas_cost > 0`
 	byPaymaster = charged + ` and o.paymaster is not null`
-	notCharged  = `o.outcome = 'reverted'`
+	notCharged  = `(o.outcome = 'reverted' or ` + charged + ` and o.paymaster is null and coalesce(o.gas_cost, 0) = 0)`
 	unknown     = `o.outcome <> 'reverted' and (` + charged + `) is not true`
 )
 

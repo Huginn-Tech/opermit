@@ -17,7 +17,7 @@ type Related struct {
 	Neighbours      []Op // five of that list with this one among them
 
 	Alike      int   // records with the same reason, or 0 when all are this operation
-	SizeMedian int64 // validation gas of included operations with a signature of this size
+	SizeMedian int64 // validation gas of included operations with this signature size and verifier
 	SizeOps    int   // how many were measured
 
 	// Only for one that was reverted.
@@ -36,7 +36,7 @@ func (db *DB) Related(ctx context.Context, op Op) (Related, error) {
 	}
 	err := db.pool.QueryRow(ctx, `
 select coalesce(round((percentile_cont(0.5) within group (order by `+validationGas+`))::numeric), 0)::bigint, count(*)
-from ops o where signature_bytes = $1 and validation_gas > 0 and `+included, op.SignatureBytes).Scan(&r.SizeMedian, &r.SizeOps)
+from ops o where signature_bytes = $1 and o.verifier is not distinct from $2 and validation_gas > 0 and `+included, op.SignatureBytes, null(op.Verifier)).Scan(&r.SizeMedian, &r.SizeOps)
 	if err != nil || op.Outcome != aa.Failed && op.Outcome != aa.Reverted {
 		return r, err
 	}

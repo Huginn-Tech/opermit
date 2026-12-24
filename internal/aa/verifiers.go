@@ -1,6 +1,7 @@
 package aa
 
 import (
+	"encoding/binary"
 	"math/big"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -12,6 +13,7 @@ const (
 	MLDSA44 = "ML-DSA-44"
 	WOTS    = "WOTS"
 	LMS     = "LMS"
+	SPHINCS = "SPHINCS+"
 )
 
 // Verifier is a contract that accounts call to check a signature.
@@ -23,10 +25,12 @@ type Verifier struct {
 }
 
 // Verifiers are the known verifier contracts of QMS Testnet. The names are from
-// the same places as those of other contracts. The one without a name but with a
-// scheme has no public source: what it accepts are ML-DSA-44 signatures.
+// the same places as those of other contracts. The one without a name says itself
+// that its parameter set is one of SPHINCS+. The two called MLDSA44Verifier have
+// the same code: an account moves from one to the other and keeps its address.
 var Verifiers = map[string]Verifier{
-	"0xdc1ccdcebaff06356563a85489f329dda01be18c": {"MLDSA44Verifier", MLDSA44, "0x478f3c15d746f22026973b8815915f45df5a1d04af056e0638ec6422e1dbc68a", 1_226_000},
+	"0xdc1ccdcebaff06356563a85489f329dda01be18c": {"MLDSA44Verifier", MLDSA44, storedKey, 1_226_000},
+	"0x1a4906c229762b55c89c9bb945e3e123860d4d30": {"MLDSA44Verifier", MLDSA44, storedKey, 1_226_000},
 	"0x23b23b34babd152fb4af9e4e83ebd1bbc62b02e5": {"HashBasedValidator", WOTS, "", 0},
 	"0x8a7f64a8f3a9d78b06f1359bf1bc43504ffb4ad9": {"HashBasedValidator", WOTS, "", 0},
 	"0x454ad7dc725c645a6f1b78059b5335b6fe5c42ba": {"HashBasedValidator", WOTS, "", 0},
@@ -38,9 +42,16 @@ var Verifiers = map[string]Verifier{
 	"0xfd75f719e7d8c7fc3acc4a54e6d9f10453dc89b2": {"ECDSAValidator", "", "", 0},
 	"0x932dc77d98010cef34eaa1d3c2a222047e6a1e65": {"ECDSAValidator", "", "", 0},
 	"0xf8a81767e52dfdbfa96f2e89628b6068a7996567": {"ECDSAValidator", "", "", 0},
-	"0x40df7e23f0ff67f6819169c1e77e61bd4541e117": {"", MLDSA44, "0xdff861ad3af6d490582117bc2026936dd2933474269fbf2f04b69e5018ef0af6", 5_758_000},
-	"0x5afec0756e47697c6eae592debf44c4e67b0fd0a": {},
+	"0x40df7e23f0ff67f6819169c1e77e61bd4541e117": {"MLDSAVerifier", MLDSA44, "0xdff861ad3af6d490582117bc2026936dd2933474269fbf2f04b69e5018ef0af6", 5_758_000},
+	"0x5afec0756e47697c6eae592debf44c4e67b0fd0a": {"", SPHINCS, "", 0},
 }
+
+// storedKey is the code hash of MLDSA44Verifier, which the accounts in
+// contracts/src rely on: it reads the public key from a contract.
+const storedKey = "0x478f3c15d746f22026973b8815915f45df5a1d04af056e0638ec6422e1dbc68a"
+
+// ReadsKey reports whether an address is a verifier with that code.
+func ReadsKey(address string) bool { return Verifiers[address].CodeHash == storedKey }
 
 var (
 	// The functions of the ML-DSA-44 verifiers. The first one reads the public
@@ -48,6 +59,9 @@ var (
 	// 0 for ML-DSA-44, then key, message and signature.
 	Verify        = Selector("verify(address,bytes,bytes)")
 	VerifyWithKey = Selector("verify(uint8,bytes,bytes,bytes)")
+
+	// The one of the SPHINCS+ verifier: both halves of the key, then the message.
+	verifyHash = Selector("verify(bytes32,bytes32,bytes32,bytes)")
 
 	validateSignature = Selector("validateSignature(address,bytes32,bytes)")
 
@@ -76,11 +90,22 @@ func identify(validation *eth.Call, hash string, signature []byte) (verifier, sc
 	// LMS accounts have no verifier contract. What shows is the format of RFC
 	// 8554 (LMS_SHA256_M32_H10 with LMOTS_SHA256_N32_W4), at least one hash
 	// for each of its 67 chains, and an account that accepted the signature.
-	if verifier == "" && hashes >= 67 && len(signature) == 2508 &&
-		string(signature[4:8]) == "\x00\x00\x00\x03" && string(signature[2184:2188]) == "\x00\x00\x00\x06" {
+	own := ""
+	switch {
+	case verifier != "":
+	case hashes >= 67 && len(signature) == 2508 &&
+		string(signature[4:8]) == "\x00\x00\x00\x03" && string(signature[2184:2188]) == "\x00\x00\x00\x06":
+		own = LMS
+	// The accounts of QShield have none either, and hash without a call. What
+	// shows is their EntryPoint and the format in their source: the index of one
+	// of 64 leaves, 67 chains and a path of six hashes.
+	case validation.From == qshield && len(signature) == 4+67*32+6*32 && binary.BigEndian.Uint32(signature) < 64:
+		own = WOTS
+	}
+	if own != "" {
 		d := &dec{b: eth.Bytes(validation.Output)}
 		if w := d.window(0); w.signer.Sign() == 0 && !d.bad && validation.Error == "" {
-			scheme = LMS
+			scheme = own
 		}
 	}
 	return verifier, scheme
@@ -90,7 +115,7 @@ func identify(validation *eth.Call, hash string, signature []byte) (verifier, sc
 // validators answer with ERC-4337 validation data, where zero is a match.
 func matched(c *eth.Call) bool {
 	switch callSelector(c) {
-	case Verify, VerifyWithKey:
+	case Verify, VerifyWithKey, verifyHash:
 		return c.Error == "" && c.Output == oneWord
 	case validateSignature:
 		return c.Error == "" && c.Output == zeroWord
@@ -108,6 +133,8 @@ func accepted(c *eth.Call, hash string) bool {
 	switch callSelector(c) {
 	case validateSignature:
 		return hashIn(c) == hash
+	case verifyHash:
+		return eth.Hex(d.word(64)) == hash
 	case VerifyWithKey:
 		if d.big(0).Sign() != 0 { // another scheme than ML-DSA-44
 			return false

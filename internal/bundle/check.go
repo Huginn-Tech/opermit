@@ -112,7 +112,7 @@ func readContract(ctx context.Context, node *eth.Client, address string, last []
 	if out, reverted, err = view("", address, aa.Selector("signer()")); err != nil {
 		return nil, err
 	}
-	if !reverted && len(out) == 4*32 && eth.Hex(out[12:32]) == account.Verifier { // see account.Signer
+	if !reverted && len(out) == 4*32 && aa.ReadsKey(eth.Hex(out[12:32])) { // see account.Signer
 		c.Key = eth.Hex(out[44:64])
 	}
 	if c.EntryPoint != EntryPoint && c.EntryPoint != "" { // some accounts have none

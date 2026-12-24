@@ -73,7 +73,7 @@ var filterKinds = []filterKind{
 	{"entryPoint", "EntryPoint", addressForm, "entrypoint"},
 	{"reason", "Reason", "The message of the contract, or none", ""},
 	{"outcome", "Status", "One of success, failed, reverted, not_executed and included", ""},
-	{"scheme", "Signature scheme", "One of ML-DSA-44, WOTS, LMS and any", ""},
+	{"scheme", "Signature scheme", "One of ML-DSA-44, WOTS, LMS, SPHINCS+ and any", ""},
 	{"verifier", "Verifier", "An address, or none", "contract"},
 	{"sender", "Account", addressForm, "account"},
 	{"paymaster", "Paymaster", addressForm, "paymaster"},

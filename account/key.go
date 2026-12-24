@@ -41,8 +41,8 @@ type Key struct {
 
 // Expand returns the code of the contract that holds an ML-DSA-44 public key
 // for the on-chain verifier: a zero byte, the hash of the key, t1 and the
-// matrix A, both ready for multiplication. It refuses a key that anybody could
-// sign for.
+// matrix A, both ready for multiplication. It refuses a degenerate key, whose
+// t1 is mostly close to zero.
 func Expand(publicKey []byte) ([]byte, error) {
 	if len(publicKey) != PublicKeySize {
 		return nil, errors.New("an ML-DSA-44 public key has 1,312 bytes")

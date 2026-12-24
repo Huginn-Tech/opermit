@@ -6,9 +6,11 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"html"
 	"html/template"
 	"math/big"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -104,8 +106,58 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(p.UserOp, &p.Fields)
 	s.render(w, r, http.StatusOK, "op", page{
-		Title: "Operation " + short(p.Hash) + " · Cupel", Heading: "User operation", Menu: "Operations", Data: p, Status: status,
+		Title: "Operation " + short(p.Hash) + " · Cupel", Heading: "User operation", Menu: "Operations", Description: p.Description(), Data: p, Status: status,
 	})
+}
+
+// Description says what happened in the preview of a link. A chat keeps what it
+// has read, so there is none before the block is final and the call is known.
+func (p opPage) Description() string {
+	if p.Block > p.finalized || p.Call == nil {
+		return ""
+	}
+	said := []string{word(p.Outcome) + "."}
+	if why := p.Why(); why != nil {
+		said[0] = word(p.Outcome) + ": " + strings.TrimSuffix(why.Label, ".") + "."
+	}
+	facts := []string{plain(call(p.Op, ""))}
+	if p.Factory != "" && p.Included() {
+		facts = append(facts, "account created")
+	}
+	facts = append(facts, signed(p.Op))
+	if p.ValidationGas > 0 {
+		facts = append(facts, num(p.ValidationGas)+" validation gas")
+	}
+	switch p.Payer() {
+	case store.PaidByPaymaster:
+		facts = append(facts, "fee paid by "+label(p.Paymaster, "paymaster"))
+	case store.PaidByAccount:
+		facts = append(facts, "fee paid by the account")
+	}
+	said = append(said, strings.Join(facts, ", ")+".")
+	for _, s := range p.Followed() {
+		said = append(said, plain(s))
+	}
+	return strings.Join(said, " ")
+}
+
+// signed is the signature in words.
+func signed(o store.Op) string {
+	size := "signature of " + plural(o.SignatureBytes, "byte")
+	switch {
+	case o.Scheme == "":
+		return size
+	case bothSigned(o):
+		return o.Scheme + " and ECDSA " + size
+	}
+	return o.Scheme + " " + size
+}
+
+var tag = regexp.MustCompile("<[^>]*>")
+
+// plain is the text of a piece of a page.
+func plain(piece template.HTML) string {
+	return html.UnescapeString(tag.ReplaceAllString(string(piece), ""))
 }
 
 // Place names an operation whose hash the chain never revealed.
@@ -316,17 +368,28 @@ func (p opPage) Precompiles() []aa.CallStat {
 	return all
 }
 
+// bothSigned reports whether ecrecover checked a second signature beside the
+// one of the verifier.
+func bothSigned(o store.Op) bool {
+	return o.Verifier != "" && slices.ContainsFunc(o.ValidationCalls, func(c aa.CallStat) bool { return c.Name == "ecrecover" && c.To != "" })
+}
+
 const accountCode = `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
 
 // Checked says who checked the signature, or is empty. The scheme is known of a
 // signature that was accepted.
 func (p opPage) Checked() template.HTML {
 	if p.Scheme != "" {
+		// With both named the line has no room for the verifier, which the
+		// tooltip has.
+		if bothSigned(p.Op) {
+			return `<span class="scheme">` + signedWith(p.Scheme, p.Op) + ` with ECDSA</span>`
+		}
 		by := template.HTML("account code")
 		if p.Verifier != "" {
 			by = address(p.Verifier, "contract", "copy")
 		}
-		return `<span class="scheme">` + link("/operations?scheme="+p.Scheme, p.Scheme, "") + `, </span>` + by
+		return `<span class="scheme">` + link("/operations?scheme="+url.QueryEscape(p.Scheme), p.Scheme, "") + `, </span>` + by
 	}
 	switch {
 	case p.Verifier != "" && aa.Name(p.Verifier, "contract") == "" && p.Drawn():
@@ -372,7 +435,7 @@ type gasRow struct {
 	Limit int64 // of the same gas, or 0
 	Tone  string
 	Class string
-	// Median of the operations with a signature of this size, or 0.
+	// Median of the operations with this signature size and verifier, or 0.
 	Median int64
 	Call   *aa.CallStat
 	page   *opPage

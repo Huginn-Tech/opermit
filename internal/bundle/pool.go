@@ -68,6 +68,8 @@ type Bundler struct {
 	added   atomic.Bool // an operation entered the pool since the last round
 	head    eth.Uint    // the block of that round, 0 to run another in it
 
+	failing atomic.Int64 // unix time since when no round has succeeded, or 0
+
 	most        int             // operations in one bundle
 	sent        int             // bundles since the start
 	alone       map[string]bool // operations of the pool that failed in company
@@ -202,15 +204,24 @@ func (b *Bundler) check(ctx context.Context, op aa.Op, quote *eth.Quote, from se
 	if _, err := transactionGas(b.input(op), op); err != nil {
 		return c, err
 	}
-	limit, _ := limits(op)
-	if err := checkPreVerification(op, limit.Uint64(), 0); err != nil {
-		return c, err
-	}
-	if err := b.checkFunds(ctx); err != nil {
+	if err := b.checkOpen(ctx); err != nil {
 		return c, err
 	}
 	price, block := b.price(quote, op.Paymaster()), hexGas(quote.Block)
 	if err := checkFees(feesOf(op), price); err != nil {
+		return c, err
+	}
+	checkPaid := func(validation uint64, context int) error {
+		err := checkPreVerification(op, validation, context)
+		// The price of a sponsored operation is fixed, the paymaster pays it. Of
+		// an earlier block only the base fee is known, not our price.
+		if err != nil && !from.lent && !b.sponsor.pays(op.Paymaster()) && makesUp(op, validation, context, quote.Base, price) {
+			return nil
+		}
+		return err
+	}
+	limit, _ := limits(op)
+	if err := checkPaid(limit.Uint64(), 0); err != nil {
 		return c, err
 	}
 
@@ -218,7 +229,7 @@ func (b *Bundler) check(ctx context.Context, op aa.Op, quote *eth.Quote, from se
 	if c.trace, c.validation, err = Simulate(ctx, b.node, op, block, from, price, now); err != nil {
 		return c, err
 	}
-	if err := checkPreVerification(op, c.validation.Gas, c.validation.Context); err != nil {
+	if err := checkPaid(c.validation.Gas, c.validation.Context); err != nil {
 		c.step = StepFields
 		return c, err
 	}
@@ -377,9 +388,12 @@ func (b *Bundler) banned(ctx context.Context, op store.PoolOp) (string, error) {
 
 // Estimate returns the gas fields for an operation on the latest state, with
 // overrides if there are any and with what the index knows of operations like
-// it. Fees that Add would refuse are refused here, before the account signs: a
-// one-time key would be spent on them.
+// it. Fees that Add would refuse are refused here, and so is everything while the
+// bundler is paused, before the account signs: a one-time key would be spent.
 func (b *Bundler) Estimate(ctx context.Context, op aa.Op, changed overrides) (*aa.Gas, error) {
+	if err := b.checkOpen(ctx); err != nil {
+		return nil, err
+	}
 	if err := checkSize(op); err != nil {
 		return nil, err
 	}
@@ -447,6 +461,15 @@ func (b *Bundler) checkVerifiers(ctx context.Context) error {
 
 var bundlerPaused = &aa.Rejection{Code: internalError, Message: "the bundler is paused, try again later"}
 
+// checkOpen returns bundlerPaused while the bundler should take no operations:
+// the wallet should not send, or the loop has failed for two minutes.
+func (b *Bundler) checkOpen(ctx context.Context) error {
+	if since := b.failing.Load(); since != 0 && time.Now().Unix()-since > 120 {
+		return bundlerPaused
+	}
+	return b.checkFunds(ctx)
+}
+
 // checkFunds returns bundlerPaused while the wallet should not send a bundle.
 func (b *Bundler) checkFunds(ctx context.Context) error {
 	if b.broke.Load() {
@@ -497,6 +520,20 @@ func checkPreVerification(op aa.Op, validation uint64, context int) error {
 		return refuse("preVerificationGas must be at least %d", least)
 	}
 	return nil
+}
+
+// makesUp reports whether an operation with too little preVerificationGas still
+// covers its bundle by the price it pays above ours, for the gas of its
+// validation too. The account may have signed one that cannot be signed again.
+func makesUp(op aa.Op, validation uint64, context int, base uint64, price eth.Fees) bool {
+	n := func(x uint64) *big.Int { return new(big.Int).SetUint64(x) }
+	cost := n(op.MinPreVerificationGas(validation, context))
+	cost.Add(cost, n(validation)).Mul(cost, n(min(base+price.Tip, price.Max)))
+	paid := n(base)
+	if paid.Add(paid, op.MaxPriorityFeePerGas); paid.Cmp(op.MaxFeePerGas) > 0 {
+		paid.Set(op.MaxFeePerGas)
+	}
+	return paid.Mul(paid, n(validation).Add(n(validation), op.PreVerificationGas)).Cmp(cost) >= 0
 }
 
 // feesOf returns the operation's fees as far as they fit a column. No network

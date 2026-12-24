@@ -12,7 +12,7 @@ import (
 const (
 	hashBased1 = "0x23b23b34babd152fb4af9e4e83ebd1bbc62b02e5"
 	hashBased2 = "0x8a7f64a8f3a9d78b06f1359bf1bc43504ffb4ad9"
-	unnamed    = "0x40df7e23f0ff67f6819169c1e77e61bd4541e117"
+	unnamed    = "0x5afec0756e47697c6eae592debf44c4e67b0fd0a"
 	mldsa      = "0xdc1ccdcebaff06356563a85489f329dda01be18c"
 )
 
@@ -100,10 +100,24 @@ func TestSignedWith(t *testing.T) {
 	for _, c := range []struct{ scheme, verifier, want string }{
 		{aa.LMS, "", `href="/operations?scheme=LMS" data-tip="Checked by the account&#39;s own code">LMS</a>`},
 		{aa.MLDSA44, mldsa, ">ML-DSA-44</a>"},
+		{aa.SPHINCS, unnamed, `href="/operations?scheme=SPHINCS%2b" data-tip="Checked by ` + unnamed},
 		{"", mldsa, "MLDSA44Verifier"},
 	} {
 		if got := string(signedWith(c.scheme, store.Op{Verifier: c.verifier})); !strings.Contains(got, c.want) {
 			t.Errorf("got %q, want %q in it", got, c.want)
+		}
+	}
+}
+
+func TestKind(t *testing.T) {
+	ecrecover := []aa.CallStat{{To: "0x01", Name: "ecrecover"}}
+	for want, o := range map[string]store.Op{
+		"Post-quantum": {Scheme: aa.MLDSA44, SignatureBytes: 2485, ValidationCalls: ecrecover},
+		"ECDSA":        {SignatureBytes: 65, ValidationCalls: ecrecover},
+		"Signature":    {SignatureBytes: 2485, ValidationCalls: ecrecover},
+	} {
+		if got := kind(o); got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

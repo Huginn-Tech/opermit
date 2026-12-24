@@ -201,7 +201,7 @@ func apiGroups(bundler bool) []apiGroup {
 // limits are what the bundler takes. The pages have no number of their own.
 func limits() map[string]int {
 	return map[string]int{
-		"bytes": bundle.MaxOpSize, "validation": bundle.MaxValidationGas, "transaction": bundle.MaxTransactionGas,
+		"bytes": bundle.MaxOpSize, "validation": bundle.MaxValidationGas, "shared": sharedLimit, "transaction": bundle.MaxTransactionGas,
 		"sender": bundle.MaxPerSender, "entity": bundle.MaxPerEntity, "own": bundle.MaxOwn, "minutes": int(bundle.PoolLife.Minutes()),
 		"sends": clientBudget / sendCost, "estimates": clientBudget / estimateCost, "calls": maxCalls, "atOnce": clientCalls, "batch": maxBatch,
 		"sponsored": bundle.SponsorOps, "clientSponsored": clientApprovals, "newAccounts": clientNewAccounts,

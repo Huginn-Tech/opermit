@@ -1,5 +1,5 @@
 /* A phone: the shell and the blocks. A row of operations becomes three lines:
-   hash and age, the call, status and validation gas. */
+   hash, signature and age, the call, status and validation gas. */
 @media (max-width: 380px) {
   .demo { display: none; }
   .nav .small { display: flex; }
@@ -49,23 +49,26 @@
   .ops, .ops tbody { display: block; }
   .ops thead { position: absolute; clip-path: inset(50%); }
   .ops tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 12px;
     padding-block: 9px;
     border-bottom: 1px solid var(--line);
   }
   .ops tr:last-child { border-bottom: 0; }
-  .ops td:nth-child(n) { display: none; width: auto; height: 26px; padding: 0; border: 0; line-height: 26px; }
-  .ops td:is(.o-op, .o-age, .o-call, .o-status, .o-vgas, .empty):nth-child(n) { display: block; }
+  .ops td:nth-child(n) { display: none; width: auto; min-width: 0; height: 26px; padding: 0; border: 0; line-height: 26px; }
+  .ops td:is(.o-op, .o-sig, .o-age, .o-call, .o-status, .o-vgas, .empty):nth-child(n) { display: block; }
   .ops td .lk { padding-block: 0; }
   .ops .o-op { order: 1; }
-  .ops .o-age { order: 2; }
-  .ops .o-call { order: 3; grid-column: 1 / -1; }
-  .ops .o-status { order: 4; }
-  .ops .o-vgas { order: 5; }
+  .ops .o-sig { flex: 1 1 0; order: 2; font-size: 13px; }
+  .ops .o-age { order: 3; }
+  .ops .o-call { flex: 0 0 100%; order: 4; }
+  .ops .o-status { flex: 1 1 0; order: 5; }
+  .ops .o-vgas { order: 6; }
   .ops .vgas { min-width: 0; margin-left: 0; }
   .ops .stat { height: 26px; }
-  .ops td.empty:nth-child(n) { grid-column: 1 / -1; height: auto; }
+  .ops td.empty:nth-child(n) { flex-basis: 100%; height: auto; }
 }
 @media (max-width: 415px) {
   .top .wrap { gap: 4px; }
@@ -99,4 +102,5 @@
   .act .key { gap: 5px; font-size: 11px; letter-spacing: -.01em; }
   .act .key .od { margin-right: 3px; }
   .latest { grid-template-columns: minmax(0, 1fr) 102px; gap: 4px; }
+  .ops .sig > :first-child:has(+ .by:not(:empty)) { position: absolute; clip-path: inset(50%); }
 }

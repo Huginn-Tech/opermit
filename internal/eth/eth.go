@@ -189,7 +189,8 @@ const tracer = `{
 root: {calls: [], size: 0}, open: null, own: 0, inner: 0, left: 1 << 20,
 message: {
 	'0x5ade6633': 164, // verify(address,bytes,bytes)
-	'0x2f0853a3': 1540 // verify(uint8,bytes,bytes,bytes) with a key of ML-DSA-44
+	'0x2f0853a3': 1540, // verify(uint8,bytes,bytes,bytes) with a key of ML-DSA-44
+	'0x2bf6eda8': 100 // verify(bytes32,bytes32,bytes32,bytes)
 },
 enter: function(f) {
 	if (!this.open) this.open = [this.root];

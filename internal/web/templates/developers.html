@@ -49,13 +49,13 @@
 <section class="sheet parts" id="contract">
   <header class="sec"><h2>ML-DSA-44 account</h2><p>ERC-4337 v0.7</p></header>
   <dl class="facts">
-    <div><dt>Signature</dt><dd>ML-DSA-44 (FIPS 204), 2,420 bytes</dd></div>
+    <div><dt>Signature</dt><dd><span data-tip="Pure mode, empty context, over the 32-byte hash">ML-DSA-44 (FIPS 204), 2,420 bytes</span></dd></div>
     <div><dt>Second key</dt><dd>Optional ECDSA, both keys sign</dd></div>
-    <div><dt>Messages</dt><dd>ERC-1271</dd></div>
+    <div><dt>Messages</dt><dd><span data-tip="Void after a key change">ERC-1271, bound to chain, account and key</span></dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Key replacement</dt><dd>Signed by the current and the new key</dd></div>
-    <div><dt>Recovery</dt><dd>By a recovery key, after 2 days</dd></div>
+    <div><dt>Recovery</dt><dd>Optional recovery key, after 2 days</dd></div>
     <div><dt>Cancellation</dt><dd>By the current key, before it takes effect</dd></div>
   </dl>
   <dl class="facts whole">
@@ -90,7 +90,7 @@
     <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
     <div><dt>Time in pool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
-    <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}}</dd></div>
+    <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>
     <div><dt>Operation size</dt><dd>Up to {{num (index $l "bytes")}} bytes</dd></div>
   </dl>

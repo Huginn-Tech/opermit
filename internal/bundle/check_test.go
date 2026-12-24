@@ -81,6 +81,8 @@ func TestContract(t *testing.T) {
 			Contract{EntryPoint, alice, true, SignatureRejected, 2420}, 2420},
 		{"with an ECDSA key", 0, map[string]string{entry: is(EntryPoint), sign: signer(account.Verifier, bob[2:]), "validate": "0x" + word("1")},
 			Contract{EntryPoint, alice, true, SignatureRejected, 2485}, 2485},
+		{"with the second verifier", 0, map[string]string{entry: is(EntryPoint), sign: signer("0x1a4906c229762b55c89c9bb945e3e123860d4d30", "0"), "validate": "0x" + word("1")},
+			Contract{EntryPoint, alice, true, SignatureRejected, 2420}, 2420},
 		{"another verifier", 0, map[string]string{entry: is(EntryPoint), sign: signer(bob, "0")}, Contract{EntryPoint: EntryPoint}, 65},
 	} {
 		node, validated := contractNode(t, c.answers)
@@ -128,6 +130,16 @@ func TestCompareKeyRefused(t *testing.T) {
 	}
 	if rec := post(alice, key.Public()); rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), "127.0.0.1") {
 		t.Errorf("without a node: %d %s", rec.Code, rec.Body)
+	}
+	for code, want := range map[int]int{3: http.StatusOK, -32005: http.StatusBadGateway} { // a contract without signer(), a busy node
+		node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `[{"jsonrpc":"2.0","id":0,"result":"0x6001"},{"jsonrpc":"2.0","id":1,"error":{"code":%d,"message":"no"}}]`, code)
+		}))
+		defer node.Close()
+		b.node = eth.New(node.URL)
+		if rec := post(alice, key.Public()); rec.Code != want || strings.Contains(rec.Body.String(), "not an ML-DSA-44 account") != (code == 3) {
+			t.Errorf("error %d: %d %s", code, rec.Code, rec.Body)
+		}
 	}
 	// Anybody can sign for this one.
 	if rec := post(alice, make([]byte, account.PublicKeySize)); !strings.Contains(rec.Body.String(), `"signs":false`) || !strings.Contains(rec.Body.String(), "degenerate") {

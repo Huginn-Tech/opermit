@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"testing"
@@ -13,6 +14,34 @@ func places(ops []Op) string {
 		s += o.TxHash[2:]
 	}
 	return s
+}
+
+// The median is of one verifier: another may cost five times as much.
+func TestSizeMedian(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	o := testOp{entryPoint: "e", sender: "a", outcome: "success", size: 2485}
+	var ops []testOp
+	for _, o.gas = range []int{10, 50, 52, 54, 7, 90} {
+		ops = append(ops, o)
+	}
+	ops[5].size = 2420
+	db.insert(t, ops...)
+	if _, err := db.pool.Exec(ctx, `update ops set verifier = case when tx_hash = '0x0' then 'v' else 'w' end where tx_hash <> '0x4'`); err != nil {
+		t.Fatal(err)
+	}
+	for tx, want := range map[string][2]int64{"0x0": {10, 1}, "0x2": {52, 3}, "0x4": {7, 1}} {
+		found, err := db.OpAt(ctx, tx, 0)
+		if err != nil || len(found) != 1 {
+			t.Fatalf("%s: %+v, %v", tx, found, err)
+		}
+		r, err := db.Related(ctx, found[0])
+		if err != nil || r.SizeMedian != want[0] || r.SizeOps != int(want[1]) {
+			t.Errorf("%s: %d of %d, %v, want %v", tx, r.SizeMedian, r.SizeOps, err, want)
+		}
+		if n, err := db.Count(ctx, Filter{Size: "2485", Verifier: cmp.Or(found[0].Verifier, None)}); err != nil || n.Of(Included) != r.SizeOps {
+			t.Errorf("%s: the list has %d, the page says %d, %v", tx, n.Of(Included), r.SizeOps, err)
+		}
+	}
 }
 
 func TestRelated(t *testing.T) {
@@ -55,12 +84,15 @@ func TestRelated(t *testing.T) {
 		}
 	}
 	r := at("0x3")
-	if r.Newer.TxHash != "0x4" || r.Older.TxHash != "0x2" || r.Total != 8 || r.SizeMedian != 40 || r.SizeOps != 7 {
+	if r.Newer.TxHash != "0x4" || r.Older.TxHash != "0x2" || r.Total != 8 || r.SizeMedian != 40 || r.SizeOps != 6 {
 		t.Errorf("beside: %+v", r)
 	}
 	if r.NonceUsed == nil || r.NonceUsed.TxHash != "0x1" || r.LastNonce != "2" || r.Created == nil || r.Created.TxHash != "0x0" ||
 		!r.VerifierElsewhere || r.Alike != 0 {
 		t.Errorf("used nonce: %+v", r)
+	}
+	if r := at("0x1"); r.SizeMedian != 40 || r.SizeOps != 1 {
+		t.Errorf("another verifier with this size: %+v", r)
 	}
 	if r := at("0x7"); r.LastNonce != "" || r.NonceUsed != nil {
 		t.Errorf("other EntryPoint: %+v", r)

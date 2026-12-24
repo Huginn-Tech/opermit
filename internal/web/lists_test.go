@@ -93,7 +93,7 @@ func TestFilterText(t *testing.T) {
 		{"payer", "none", "Not charged"},
 		{"entryPoint", "0x0000000071727de22e5e9d8baf0edac6f37da032", "EntryPoint v0.7"},
 		{"verifier", "none", "None"},
-		{"verifier", "0x40df7e23f0ff67f6819169c1e77e61bd4541e117", "0x40df…e117"},
+		{"verifier", "0x40df7e23f0ff67f6819169c1e77e61bd4541e117", "MLDSAVerifier"},
 		{"reason", "none", "No reason given"},
 		{"reason", "AA25 invalid account nonce", "AA25 Invalid nonce"},
 		{"reason", "execution reverted", "Call reverted"},

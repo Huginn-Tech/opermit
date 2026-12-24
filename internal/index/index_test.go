@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -364,5 +365,175 @@ func TestStrangers(t *testing.T) {
 		if ops, err := ix.db.OpAt(ctx, hash, 0); err != nil || len(ops) != 1 || (ops[0].Factory != "") != kept {
 			t.Errorf("factory of %s: %+v, %v", hash, ops, err)
 		}
+	}
+}
+
+// follow serves blocks 0 to 5, whose hashes start with fork from block 3 on, with
+// the recorded bundle in block 3. The next answers to a request for a trace, as
+// many as refused, are a timeout, and the block called null is not there.
+type follow struct {
+	*indexer
+	ctx     context.Context
+	fork    string
+	refused int
+	null    string
+	final   uint64
+	asked   int // traces
+}
+
+func newFollow(t *testing.T) *follow {
+	fx, _ := open(t)
+	f := &follow{fork: "a", final: 3}
+	hash := func(n uint64) string {
+		if n < 3 {
+			return fmt.Sprint("h", n)
+		}
+		return fmt.Sprint(f.fork, n)
+	}
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var calls []struct {
+			ID     int
+			Method string
+			Params []any
+		}
+		json.NewDecoder(r.Body).Decode(&calls)
+		var answers []any
+		tx := map[string]any{"hash": "0x1", "to": fx.EntryPoint, "input": fx.Input}
+		for _, c := range calls {
+			answer := map[string]any{"id": c.ID, "result": tx}
+			switch c.Method {
+			case "eth_chainId":
+				answer["result"] = "0x4c18"
+			case "eth_blockNumber":
+				answer["result"] = "0x5"
+			case "eth_getBlockByNumber":
+				n := eth.Uint(f.final)
+				if c.Params[0] != "finalized" {
+					n.UnmarshalJSON([]byte(c.Params[0].(string)))
+				}
+				b := map[string]any{"number": n.String(), "hash": hash(uint64(n)), "timestamp": "0x1"}
+				if n > 0 {
+					b["parentHash"] = hash(uint64(n) - 1)
+				}
+				if n == 3 && f.fork == "a" {
+					b["transactions"] = []any{tx}
+				}
+				if answer["result"] = b; c.Params[0] == f.null {
+					answer["result"] = nil
+				}
+			case "eth_getTransactionReceipt":
+				receipt := maps.Clone(fx.Receipt)
+				receipt["blockHash"] = hash(3)
+				answer["result"] = receipt
+			case "debug_traceTransaction":
+				f.asked++
+				if answer["result"] = fx.Trace; f.refused > 0 {
+					f.refused--
+					answer = map[string]any{"id": c.ID, "error": map[string]any{"code": -32000, "message": "execution timeout"}}
+				}
+			}
+			answers = append(answers, answer)
+		}
+		json.NewEncoder(w).Encode(answers)
+	}))
+	t.Cleanup(node.Close)
+	f.indexer = &indexer{rpc: eth.New(node.URL), size: batch, noTrace: map[string]int{}}
+	f.ctx = openStore(t, f.indexer)
+	if err := f.checkGenesis(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+// status takes a step and returns what is stored after it.
+func (f *follow) status(t *testing.T) store.Status {
+	t.Helper()
+	if _, err := f.step(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	s, err := f.db.Status(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// A bundle that the node refuses to trace is read again, but not for ever.
+func TestRetry(t *testing.T) {
+	f := newFollow(t)
+	f.refused = 2
+	if s := f.status(t); s.Ops != 0 || s.Head != 5 || len(f.missed) != 1 {
+		t.Fatalf("refused: %+v, missed %+v", s, f.missed)
+	}
+	f.retry(f.ctx)
+	f.retry(f.ctx) // not due yet
+	if f.asked != 2 || len(f.missed) != 1 {
+		t.Fatalf("%d traces, missed %+v", f.asked, f.missed)
+	}
+	f.missed[0].next = time.Time{}
+	f.retry(f.ctx)
+	if s := f.status(t); s.Ops != 1 || len(f.missed) != 0 {
+		t.Errorf("traced: %+v, missed %+v", s, f.missed)
+	}
+
+	f = newFollow(t)
+	f.refused = 100
+	f.status(t)
+	for range 2 * tries {
+		f.retry(f.ctx)
+		for i := range f.missed {
+			f.missed[i].next = time.Time{}
+		}
+	}
+	if s := f.status(t); s.Ops != 0 || f.asked != 1+tries || len(f.missed) != 0 {
+		t.Errorf("never traced: %+v, %d traces, missed %+v", s, f.asked, f.missed)
+	}
+}
+
+// After a reorg nothing of the old block comes back.
+func TestRetryAfterReorg(t *testing.T) {
+	f := newFollow(t)
+	f.refused = 1
+	f.status(t)
+	f.fork = "b"
+	f.retry(f.ctx) // before the reorg is seen: the receipt is from another block
+	if len(f.missed) != 1 {
+		t.Errorf("missed %+v", f.missed)
+	}
+	if err := f.db.SetMeta(f.ctx, store.Next, "5"); err != nil { // so that there is a block to read
+		t.Fatal(err)
+	}
+	f.status(t)
+	if len(f.missed) != 0 {
+		t.Errorf("after the reorg: missed %+v", f.missed)
+	}
+	f.retry(f.ctx)
+	if s := f.status(t); s.Ops != 0 || s.Head != 5 {
+		t.Errorf("%+v", s)
+	}
+}
+
+// A block that the node does not have says nothing about the chain.
+func TestNull(t *testing.T) {
+	f := newFollow(t)
+	if s := f.status(t); s.Ops != 1 || s.Finalized != 3 {
+		t.Fatalf("%+v", s)
+	}
+	for _, change := range []func(){
+		func() { f.null = "finalized" },
+		func() { f.null, f.final = "", 2 },
+	} {
+		change()
+		if s := f.status(t); s.Finalized != 3 {
+			t.Errorf("finalized %d", s.Finalized)
+		}
+	}
+	f.null = "0x0"
+	if err := f.checkGenesis(f.ctx); err == nil {
+		t.Error("no error without block 0")
+	}
+	f.null = ""
+	if s := f.status(t); s.Ops != 1 || s.Head != 5 {
+		t.Errorf("without block 0: %+v", s)
 	}
 }

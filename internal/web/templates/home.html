@@ -1,6 +1,6 @@
 {{define "main"}}{{with .Data}}
 <div class="ways">
-  <p>ERC-4337 <a class="lk" href="/api#rest">REST API</a>, <a class="lk" href="/api#rpc">Read RPC</a>, <a class="lk" href="/api#bundler">Bundler</a></p>
+  <p>ERC-4337 <a class="lk" href="/operations">operations</a>, <a class="lk" href="/api#bundler">bundler</a>, <a class="lk" href="/developers#sponsorship">gas sponsorship</a>, <a class="lk" href="/api">API</a></p>
   <p>RPC <span class="mono">{{.Host}}/rpc</span>{{copy (print $.Base "/rpc") "RPC URL"}}</p>
 </div>
 
@@ -14,12 +14,13 @@
 
 <section class="sheet split l2">
   <div id="signatures" data-live="ops">
-    <header class="sec"><h2>Latest signatures</h2><p>One shape per byte</p><a class="lk" href="/try">Live demo</a></header>
+    <header class="sec"><h2>Latest signatures</h2><p>One shape per byte</p><p>No wallet or balance needed</p><a class="lk" href="/try">Live demo</a></header>
     {{range .Signatures}}
     <div class="written">
       <div class="cap">
+        <span>{{.Kind}}</span>
         <span><b>{{num .SignatureBytes}}</b> <small>bytes</small></span>
-        <span>{{.Checked}}{{with .Precompile}}<span class="mono opt"> {{.}}</span>{{end}}</span>
+        <span>{{.Checked}}</span>
         <span>{{if .ValidationGas}}{{od (tone .ValidationGas)}}{{num .ValidationGas}} <small>validation gas</small>{{end}}</span>
         {{operation .Op}}
         {{age .Time}}

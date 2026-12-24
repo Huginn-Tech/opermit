@@ -1,7 +1,6 @@
 package web
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -68,7 +67,7 @@ func TestBatch(t *testing.T) {
 		"3 calls on 2 addresses":                                 {router, "0x12345678", ""},
 	} {
 		o := store.Op{Sender: account, Call: &aa.Call{Kind: "batch", To: []string{router, account}, Count: 3, Main: c.main, Selector: c.selector}}
-		if got := regexp.MustCompile("<[^>]*>").ReplaceAllString(string(call(o, c.here)), ""); got != want {
+		if got := plain(call(o, c.here)); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}

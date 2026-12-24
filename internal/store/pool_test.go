@@ -95,7 +95,8 @@ func TestKnownGas(t *testing.T) {
 		testOp{entryPoint: "private", sender: "z", outcome: "success", size: 2508, gas: 206_000},
 		testOp{entryPoint: "private", sender: "z", outcome: "success", size: 65, gas: 90_000},
 		testOp{entryPoint: "private", sender: "v", outcome: "success", scheme: "ML-DSA-44", size: 2485, gas: 5_870_000},
-		testOp{entryPoint: "private", sender: "v", outcome: "success", scheme: "ML-DSA-44", size: 2420, gas: 5_800_000},
+		testOp{entryPoint: "private", sender: "v", outcome: "success", scheme: "ML-DSA-44", size: 2420, gas: 2_000_000},
+		testOp{entryPoint: "canonical", sender: "w", outcome: "success", size: 2485, gas: 1_230_000},
 	)
 	for _, c := range []struct {
 		name, sender, factory string

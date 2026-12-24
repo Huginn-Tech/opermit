@@ -55,10 +55,10 @@ type total struct {
 // written is a signature drawn from its bytes.
 type written struct {
 	store.Op
-	Long       bool
-	Bytes      string // base64
-	Checked    template.HTML
-	Precompile string // called beside a verifier contract, or by a named scheme
+	Kind    string // of the signature: post-quantum, or ECDSA
+	Long    bool
+	Bytes   string // base64
+	Checked template.HTML
 }
 
 type reasonRow struct {
@@ -175,13 +175,13 @@ func totals(v store.Overview) []total {
 		return drawColumns(values, tips, float64(now), "Last "+num(n)+" days: "+strings.Join(label, "; "))
 	}
 	return []total{
-		{"operations", "User operations", "An operation sent in two bundles counts twice", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
+		{"operations", "User operations", "A call signed by a smart account and sent by a bundler\nCounts twice when it was sent in two bundles", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
 			draw(v.Ops, "operation", func(d store.DayFigures) int { return d.Ops })},
-		{"accounts", "Accounts", "In 24h: accounts that sent a user operation in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
+		{"accounts", "Accounts", "Contracts that check signatures in their own code\nIn 24h: accounts that sent a user operation in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
 			draw(v.Accounts, "account", func(d store.DayFigures) int { return d.Accounts })},
 		{"sponsored", "Sponsored operations", "Fee paid by a paymaster", "/operations?payer=" + store.PaidByPaymaster, v.ByPaymaster, share(v.ByPaymaster),
 			draw(v.ByPaymaster, "sponsored operation", func(d store.DayFigures) int { return d.Sponsored })},
-		{"post-quantum", "Post-quantum operations", "With an accepted " + aa.MLDSA44 + ", " + aa.LMS + " or " + aa.WOTS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
+		{"post-quantum", "Post-quantum operations", "Accepted " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
 			draw(v.PostQuantum, "post-quantum operation", func(d store.DayFigures) int { return d.PostQuantum })},
 	}
 }
@@ -230,15 +230,17 @@ func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, 
 	return nil
 }
 
+// shortSignature is the most bytes of one that is not post-quantum.
+const shortSignature = 200
+
 // latestSignatures are the newest included operation with a long signature,
 // and the newest with a short one, as every classical signature is. When the
 // newest operations have none, the sizes know it.
 func (s *server) latestSignatures(ctx context.Context, ops []store.Op, sizes []store.Size) ([]written, error) {
-	const short = 200 // bytes
 	var newest [2]store.Op
 	take := func(o store.Op) {
 		i := 0
-		if o.SignatureBytes <= short {
+		if o.SignatureBytes <= shortSignature {
 			i = 1
 		}
 		if o.Included() && o.SignatureBytes > 0 && cmp.Or(cmp.Compare(o.Block, newest[i].Block), strings.Compare(o.TxHash, newest[i].TxHash), cmp.Compare(o.Index, newest[i].Index)) > 0 {
@@ -261,16 +263,27 @@ func (s *server) latestSignatures(ctx context.Context, ops []store.Op, sizes []s
 			return nil, err
 		}
 		if len(found) > 0 {
-			w := written{Op: found[0], Long: i == 0, Bytes: base64.StdEncoding.EncodeToString(found[0].Signature()), Checked: signedWith(found[0].Scheme, found[0])}
-			for _, c := range w.ValidationCalls {
-				if w.Verifier != "" && (c.Name == "ecrecover" || c.Name == "p256verify") || w.Verifier == "" && w.Scheme != "" && c.Name != "" {
-					w.Precompile = c.Name
-				}
+			o := found[0]
+			w := written{Op: o, Kind: kind(o), Long: i == 0, Bytes: base64.StdEncoding.EncodeToString(o.Signature()), Checked: signedWith(o.Scheme, o)}
+			if o.Scheme == "" && o.OwnCode() {
+				w.Checked = draw("own code", nil) // the kind says what the precompile would
 			}
 			out = append(out, w)
 		}
 	}
 	return out, nil
+}
+
+// kind says in a word what a signature is. A long one without a known scheme
+// may have an ECDSA signature inside, which does not make it one.
+func kind(o store.Op) string {
+	switch signing, _ := precompiled(o); {
+	case o.Scheme != "":
+		return "Post-quantum"
+	case o.SignatureBytes <= shortSignature && (strings.Contains(signing, "ecrecover") || strings.Contains(signing, "p256verify")):
+		return "ECDSA"
+	}
+	return "Signature"
 }
 
 // apiCall is a way into the API with a call that can be run as it is.

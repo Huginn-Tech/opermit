@@ -151,12 +151,17 @@ document.addEventListener("focusin", (e) => {
 });
 document.addEventListener("focusout", hideTip);
 
-// reach lets the keyboard stop at headings and column names with a tooltip. On
-// a phone the column names are out of sight.
+// reach lets the keyboard stop at headings and column names with a tooltip. In
+// a narrow window CSS clips the column names and the schemes of some tables:
+// those are out of sight, and it passes over them and their links.
 function reach(from) {
-  const names = matchMedia("(max-width: 767px)").matches ? "h2[data-tip]" : "h2[data-tip], th [data-tip]";
-  for (const el of all(names, from)) if (!el.closest("a") && !el.querySelector("a")) el.tabIndex = 0;
+  const clipped = (box) => box && getComputedStyle(box).clipPath != "none";
+  for (const el of all("h2[data-tip], th [data-tip], th a, .by a", from)) {
+    if (!el.matches("a") && (el.closest("a") || el.querySelector("a"))) continue;
+    el.tabIndex = ["th", "thead", ".by"].some((box) => clipped(el.closest(box))) ? -1 : 0;
+  }
 }
+addEventListener("resize", () => reach(document));
 document.addEventListener("scroll", () => {
   if (tipOf?.getAttribute("aria-describedby") == "tip") showTip(tipOf, tipOf.dataset.tip); // scrolled by the focus itself
   else hideTip();
@@ -496,9 +501,9 @@ function swap(el, next) {
   for (const e of marks(next)) if (!had.has(idOf(e))) e.classList.add("fresh");
   for (const e of all("[data-n]", next)) if (count(e) > counts.get(e.dataset.n)) e.classList.add("grew");
   setAges(next);
-  reach(next);
   waiting.delete(el);
   el.replaceWith(next);
+  reach(next);
   arrive(el, next);
   all("canvas[data-sig]", next).forEach((canvas) => sized.observe(canvas));
   if (left) next.querySelector(".tw").scrollLeft = left;
@@ -538,6 +543,7 @@ async function showMore(link) {
     const rows = all("tr[data-id]", next).filter((row) => !has.has(row.dataset.id));
     setAges(next);
     addRows(el, rows, next.querySelector("[data-more]"));
+    reach(el);
     scrollTo(scrollX, y); // the browser can follow the button down
     if (keyboard && !link.isConnected) rows[0]?.querySelector("a").focus({ preventScroll: true });
   } catch (error) {

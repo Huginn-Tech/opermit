@@ -71,6 +71,7 @@
 .sec.id .badge { justify-content: center; min-width: 94px; } /* the hash keeps its place whatever the outcome */
 .sec .hash { font: 350 14px/20px var(--mono); letter-spacing: 0; word-spacing: 0; }
 .sec .addr { font: 400 16px/24px var(--mono); letter-spacing: -.01em; word-spacing: 0; }
+.sec h2 + .addr { font-size: 14px; color: var(--ink2); } /* behind a name */
 
 /* lists that belong together: tabs in one head, the open one in a frame as in the menu */
 .sec.tabs { gap: 2px; padding-left: calc(var(--pad) - 12px); }
@@ -236,7 +237,9 @@ tr.current, tr[data-go]:hover {
 .o-block { width: 70px; }
 .o-account { width: 120px; }
 .o-status { width: 167px; }
-.o-sig { width: 224px; }
+.o-sig { width: 160px; }
+/* not the precompile, nor the end of a shared name */
+.ops .o-sig .opt { position: absolute; clip-path: inset(50%); }
 .o-vgas { width: 91px; }
 .o-fee { width: 104px; }
 .o-payer { width: 173px; }
@@ -410,7 +413,7 @@ tr.current, tr[data-go]:hover {
   color: var(--ink3);
 }
 .states b { font: 500 12px/16px var(--sans); color: var(--ink3); }
-.states span { font-size: 16px; line-height: 28px; color: var(--ink2); }
+.states span { line-height: 28px; }
 .states .ok i { background: var(--ok-bg); color: var(--ok); }
 .states .bad { color: inherit; }
 .states .bad i { background: var(--bad-fill); color: #fff; }
@@ -561,15 +564,14 @@ tr.current, tr[data-go]:hover {
 
 /* ---------- narrower windows ---------- */
 
-/* A laptop. The table of operations hides the ends of names, precompiles, the
-   words Send and "on" and the marks of accounts. */
+/* A laptop. The table of operations hides the ends of names, the words
+   Send and "on" and the marks of accounts. */
 @media (max-width: 1430px) {
   .ops .o-block:has(+ .o-call) { display: none; }
   .ops .opt:not(.unit, .call .tail, .o-payer .tail) { position: absolute; clip-path: inset(50%); }
   .to:has(> .opt) { margin-left: 3px; }
   .ops .glyph { display: none; }
   .o-account { width: 96px; }
-  .o-sig { width: 160px; }
   .o-payer { width: 172px; }
   .ops .o-payer { padding-left: 4px; }
 }
@@ -625,7 +627,7 @@ tr.current, tr[data-go]:hover {
 @media (min-width: 768px) and (max-width: 1160px) {
   .ops:has(.o-block + .o-account) .call .to { flex-shrink: 1e5; min-width: 0; }
 }
-@media (max-width: 1000px) {
+@media (min-width: 768px) and (max-width: 1000px) {
   .ops .by { position: absolute; clip-path: inset(50%); }
   .o-sig { width: 104px; }
 }

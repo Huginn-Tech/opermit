@@ -121,6 +121,31 @@ func TestWhatHappened(t *testing.T) {
 	}
 }
 
+// A signature that needs a second one beside it names both.
+func TestChecked(t *testing.T) {
+	const verifier = "0xdc1ccdcebaff06356563a85489f329dda01be18c"
+	for _, c := range []struct {
+		op         store.Op
+		precompile string
+		want       string
+	}{
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "ecrecover", `">ML-DSA-44</a> with ECDSA</span>`},
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "p256verify", `scheme=ML-DSA-44">ML-DSA-44</a>, </span>`},
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "", `scheme=ML-DSA-44">ML-DSA-44</a>, </span>`},
+		{store.Op{Scheme: aa.WOTS, Verifier: someone}, "ecrecover", `">WOTS</a> with ECDSA</span>`},
+		{store.Op{Scheme: aa.WOTS}, "ecrecover", `scheme=WOTS">WOTS</a>, </span>account code`},
+		{store.Op{Scheme: "SPHINCS+"}, "", `scheme=SPHINCS%2B">SPHINCS+</a>`},
+		{store.Op{Outcome: aa.Success, Sender: someone}, "ecrecover", accountCode},
+	} {
+		if c.precompile != "" {
+			c.op.ValidationCalls = []aa.CallStat{{To: "0x0000000000000000000000000000000000000001", Name: c.precompile}}
+		}
+		if got := string(opPage{Op: c.op}.Checked()); !strings.Contains(got, c.want) {
+			t.Errorf("%s with %q: %s, want %s", c.op.Scheme, c.precompile, got, c.want)
+		}
+	}
+}
+
 func TestSimulated(t *testing.T) {
 	for _, c := range []struct {
 		op   store.Op
@@ -175,5 +200,31 @@ func TestMessage(t *testing.T) {
 	var line strings.Builder
 	if err := parts.ExecuteTemplate(&line, "request", asked{To: identity, Value: "5000000000000000000", Data: []byte("hello")}); err != nil || !strings.Contains(line.String(), "5 QMS") {
 		t.Error(line.String(), err)
+	}
+}
+
+// The preview of a link says what the page does, and nothing before the block
+// is final.
+func TestDescription(t *testing.T) {
+	const router, paymaster, verifier = "0xb425a4454917be86c8799daa4101afa53a5fd237", "0xfb18d10d985d634d2a539144eab7348ed030843e", "0xdc1ccdcebaff06356563a85489f329dda01be18c"
+	recover := []aa.CallStat{{To: "0x0000000000000000000000000000000000000001", Name: "ecrecover"}}
+	none := &aa.Call{Kind: "none"}
+	swap := &aa.Call{Kind: "batch", To: []string{router, someone}, Count: 3, Main: router, Selector: "0x38ed1739"}
+	for want, o := range map[string]store.Op{
+		"Success. swapExactTokensForTokens on UniswapV2Router02 +2 calls, ML-DSA-44 and ECDSA signature of 2,485 bytes, 1,241,109 validation gas, fee paid by SponsorPaymaster 843e.": {
+			Outcome: aa.Success, Call: swap, Scheme: aa.MLDSA44, Verifier: verifier, ValidationCalls: recover, SignatureBytes: 2485, ValidationGas: 1241109, Paymaster: paymaster, GasUsed: 9, GasCost: "7"},
+		"Success. Empty call to itself, account created, signature of 65 bytes.": {
+			Outcome: aa.Success, Call: &aa.Call{Kind: "send", To: []string{someone}, Value: "0"}, Factory: router, ValidationCalls: recover, SignatureBytes: 65, GasUsed: 9, GasCost: "0"},
+		"Failed: \"low\" <b>ratio. No call, WOTS signature of 1 byte, fee paid by the account.": {
+			Outcome: aa.Failed, Reason: `Vault: "low" <b>ratio.`, Call: none, Scheme: aa.WOTS, SignatureBytes: 1, GasUsed: 9, GasCost: "7"},
+		"Reverted: AA25 Invalid nonce. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.": {
+			Outcome: aa.Reverted, Reason: "AA25 invalid account nonce", Call: none, Factory: router, Index: 1, BundleOps: 2, SignatureBytes: 65},
+		"Not executed. No call, signature of 0 bytes.": {Outcome: aa.NotExecuted, Call: none},
+		"": {Outcome: aa.Success, Call: none, Block: 6},
+	} {
+		o.Sender = someone
+		if got := (opPage{Op: o, finalized: 5}).Description(); got != want {
+			t.Errorf("got  %q\nwant %q", got, want)
+		}
 	}
 }

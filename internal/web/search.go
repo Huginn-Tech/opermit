@@ -196,7 +196,7 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 			found = append(found, match{Kind: "Page", Text: p.text, Href: p.href, Whole: whole})
 		}
 	}
-	for _, scheme := range []string{aa.MLDSA44, aa.WOTS, aa.LMS} {
+	for _, scheme := range []string{aa.MLDSA44, aa.WOTS, aa.LMS, aa.SPHINCS} {
 		if has(scheme) {
 			found = append(found, match{Kind: "Scheme", Text: scheme, Href: listOf("scheme", scheme)})
 		}

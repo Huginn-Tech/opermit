@@ -78,7 +78,7 @@ test('Go creates the same accounts', () => {
   assert.ok(repository('account/account.go').includes(`"${sdk.accountFactory.toLowerCase()}"`));
 });
 
-test('a key that anybody can sign for is refused', () => {
+test('a degenerate key is refused', () => {
   const good = key(0).publicKey;
   for (const [kept, rest] of [[32, 0], [32, 255], [600, 0]])
     assert.throws(() => sdk.expandKey(good.map((v, i) => i < kept ? v : rest)), /degenerate/);

@@ -7,14 +7,14 @@ import (
 )
 
 // The names of contracts, as in the source verified on the public explorer or in
-// the source and the addresses that their team has published, read on 22 and 23
+// the source and the addresses that their team has published, read on 22 to 24
 // December 2026. Four EntryPoints whose source calls them only "EntryPoint" are
 // left out, and the two tokens of the live demo go by their symbols. Verifiers
 // have a table of their own, and SponsorPaymaster and MLDSA44AccountFactory are
 // the contracts in contracts/src.
 var names = map[string]string{
 	"0x0000000071727de22e5e9d8baf0edac6f37da032": "EntryPoint v0.7",
-	"0x6fee8dae46233b883e43f452dccdfba9d5017f35": "QShieldEntryPoint",
+	qshield: "QShieldEntryPoint",
 
 	"0x864c10f5151b6c1c2844a844c6de3e3282f7b82c": "VerifyingPaymaster",
 	"0x6a0dad332e9d847d6742550b3fb11903770eea5e": "BasicPaymaster",
@@ -22,13 +22,17 @@ var names = map[string]string{
 	"0x027985143467e4b5b9a5f808e98dea80c14ea5d0": "BasicPaymaster",
 	"0xfb18d10d985d634d2a539144eab7348ed030843e": "SponsorPaymaster",
 	"0xd9591c3d386ee885a1589b69731f80e72f02a8ee": "SponsorPaymaster",
+	"0xe97408a04d91cc9502d79577b6113c384f9ae606": "BasicPaymaster",
 	"0x05d9e21fb4a3b0e875735a2556c0ba29fd428ad7": "QShieldPaymaster",
+	"0xeeae6f639299643f34a1529a4e2b4b2a88187763": "SingletonPaymasterV7",
 
 	"0x2ff1bfbaa9c6816bb3a8ecdc77a15ee9b95164bc": "MLDSA44AccountFactory",
 	SimpleFactory: "SimpleAccountFactory",
 	"0xc0e3f6e65979466694c74e10a09019a3279ded21": "PQAccountV2Factory",
 	"0xbb92204312007d08a1568ed67afb877034e9023a": "QuantumSafeAccountFactory",
 	"0x251e9521be6b4a42a8f424a0778e13f85fe9fb1e": "QuantumSafeAccountFactory",
+	"0x95c9666200751695fda00db6d41e22565464244c": "QuantumSafeAccountFactory",
+	"0x8c5667b112d9e44eb129832afa9ea71d8639efdd": "HybridAccountFactory",
 	"0x63b8db21f404188d47ec5a0157d4f2e67afc5a9d": "NexusAccountFactory",
 	"0x63bc2009bf6bc07fdc1aeeae04ffbf827104d374": "PQAccountFactory",
 
@@ -53,6 +57,8 @@ const (
 
 	// SimpleFactory creates accounts that an ECDSA key signs for.
 	SimpleFactory = "0x91e60e0613810449d098b0b5ec8b51a0fe8c8985"
+
+	qshield = "0x6fee8dae46233b883e43f452dccdfba9d5017f35"
 )
 
 // shared counts the contracts behind each name.
@@ -133,7 +139,7 @@ func init() {
 		"validateUserOp(" + op07 + ",bytes32)",
 		"createAccount(address,uint256)", "incrementNonce(uint192)", "depositTo(address)", "withdrawTo(address,uint256)",
 		"addStake(uint32)", "unlockStake()", "withdrawStake(address)",
-		"verify(address,bytes,bytes)", "verify(uint8,bytes,bytes,bytes)", "validateSignature(address,bytes32,bytes)", "setValidator(address,bytes)",
+		"verify(address,bytes,bytes)", "verify(uint8,bytes,bytes,bytes)", "verify(bytes32,bytes32,bytes32,bytes)", "validateSignature(address,bytes32,bytes)", "setValidator(address,bytes)",
 		"proposeValidatorSwitch(address,bytes)", "executeValidatorSwitch(address,bytes)", "cancelValidatorSwitch()",
 		"addSessionKey(address,uint48,uint48,uint256,uint256,address)",
 		"proposeKeyRotation(bytes16,bytes32)", "finalizeKeyRotation(bytes32)", "cancelKeyRotation()",

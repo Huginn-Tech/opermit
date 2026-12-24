@@ -1,7 +1,6 @@
 /* The page of an address. */
 
 /* the head: what it is, and the figures one line high */
-.sec .tag + .tag { margin-left: -4px; }
 .pair { display: inline-flex; align-items: center; padding-right: 0; }
 .pair .adr { margin-left: 7px; padding: 0 8px; border-left: 1px solid var(--line2); font-weight: 400; }
 #also:empty { display: none; }
@@ -115,6 +114,12 @@ a.give:hover { color: var(--link); }
   .act .fl { padding-left: 7px; }
   .who dd > span ~ .n { display: none; }
 }
+/* a phone: the name, then the address in two lines beside the buttons */
+@media (max-width: 519px) {
+  .sec.id h2:has(+ .addr) { flex-basis: calc(100% - 36px); line-height: 32px; }
+  .sec.id h2 + .addr { width: 21ch; word-break: break-all; }
+  #also { order: 1; line-height: 22px; }
+}
 /* five figures in one row */
 @media (min-width: 1101px) and (max-width: 1240px) {
   #totals > div { padding-inline: 9px; }
@@ -122,4 +127,5 @@ a.give:hover { color: var(--link); }
 }
 @media (max-width: 359px) {
   .who .facts > div { grid-template-columns: 88px minmax(0, 1fr); gap: 4px; }
+  .sec.id h2 + .addr { width: 14ch; } /* three lines */
 }

@@ -15,9 +15,10 @@ func TestFilter(t *testing.T) {
 		testOp{entryPoint: "e", sender: "b", paymaster: "p", outcome: "reverted", size: 2420},
 		testOp{entryPoint: "f", sender: "b", factory: "m", outcome: "success", size: 2420, gas: 70},
 		testOp{entryPoint: "f", sender: "c", outcome: "not_executed", size: 0},
+		testOp{entryPoint: "g", sender: "d", outcome: "success", size: 1},
 	)
 	for _, q := range []string{
-		`update ops set gas_used = 9 where tx_hash in ('0x0', '0x1')`,
+		`update ops set gas_used = 9 where tx_hash in ('0x0', '0x1', '0x5')`,
 		`update ops set reason = 'AA25 invalid account nonce' where tx_hash = '0x2'`,
 		`update ops set verifier = 'v', scheme = 'ML-DSA-44', validation_calls = '[{"to": "v", "count": 1, "gas": 5}]' where tx_hash = '0x3'`,
 		`update ops set call = '{"kind": "call", "to": ["t"], "selector": "0xa9059cbb"}' where tx_hash = '0x1'`,
@@ -33,23 +34,23 @@ func TestFilter(t *testing.T) {
 		f    Filter
 		want string // the last digits of the transactions, newest first
 	}{
-		{"all", Filter{}, "43210"},
+		{"all", Filter{}, "543210"},
 		{"sender", Filter{Sender: "a"}, "10"},
 		{"EntryPoint", Filter{EntryPoint: "f"}, "43"},
 		{"paymaster", Filter{Paymaster: "p"}, "21"},
 		{"factory", Filter{Factory: "m"}, "3"},
 		{"outcome", Filter{Outcome: aa.Failed}, "1"},
-		{"included", Filter{Outcome: Included}, "310"},
+		{"included", Filter{Outcome: Included}, "5310"},
 		{"paid by the account", Filter{Payer: PaidByAccount}, "0"},
 		{"paid by the paymaster", Filter{Payer: PaidByPaymaster}, "1"},
-		{"not charged", Filter{Payer: NotCharged}, "2"},
+		{"not charged", Filter{Payer: NotCharged}, "52"},
 		{"payer unknown", Filter{Payer: PayerUnknown}, "43"},
 		{"reason", Filter{Reason: "AA25 invalid account nonce"}, "2"},
 		{"failed without a reason", Filter{Reason: None}, "1"},
 		{"size", Filter{Size: "2420"}, "32"},
 		{"size 0", Filter{Size: "0"}, "4"},
 		{"verifier", Filter{Verifier: "v"}, "3"},
-		{"no verifier", Filter{Verifier: None}, "4210"},
+		{"no verifier", Filter{Verifier: None}, "54210"},
 		{"scheme", Filter{Scheme: aa.MLDSA44}, "3"},
 		{"any scheme", Filter{Scheme: AnyScheme}, "3"},
 		{"target", Filter{Target: "t"}, "31"},
@@ -57,7 +58,7 @@ func TestFilter(t *testing.T) {
 		{"function", Filter{Call: "0xa9059cbb"}, "1"},
 		{"called in validation", Filter{ValidationCall: "v"}, "3"},
 		{"block", Filter{Block: "2"}, "2"},
-		{"day", Filter{Day: day}, "4321"},
+		{"day", Filter{Day: day}, "54321"},
 		{"before", Filter{Before: "2.0x2.0"}, "10"},
 		{"two conditions", Filter{Sender: "b", Outcome: Included}, "3"},
 	} {

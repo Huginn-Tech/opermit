@@ -193,6 +193,7 @@ func (s *server) answerText(p *simulatePage, ask func(json.RawMessage) (*bundle.
 		p.Answer = &simulated{*answer, opPage{Op: store.Op{
 			Hash: answer.UserOpHash, Sender: strings.ToLower(fields["sender"]), Paymaster: strings.ToLower(fields["paymaster"]),
 			EntryPoint: bundle.EntryPoint, SignatureBytes: len(eth.Bytes(fields["signature"])),
+			Scheme: answer.Scheme, Verifier: answer.Verifier, ValidationCalls: answer.ValidationCalls,
 		}, Fields: fields}}
 	}
 	if p.Problem != "" && p.Line > 0 {
@@ -559,7 +560,7 @@ func (a simulated) GasRows() []simulatedGas {
 	if g.PostOp > 0 {
 		add("PostOp", g.PostOp, "paymasterPostOpGasLimit")
 	}
-	add("Pre-verification", g.PreVerification, "preVerificationGas").Tip = "Least amount for this operation"
+	add("Pre-verification", g.PreVerification, "preVerificationGas").Tip = "Least amount at the minimum fees"
 	return rows
 }
 

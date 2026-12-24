@@ -102,21 +102,27 @@ func (b *Bundler) Run(ctx context.Context, addr string) error {
 }
 
 // tick runs a round for a new block. An operation that was accepted while
-// nothing was outstanding gets one without waiting for a block.
+// nothing was outstanding gets one without waiting for a block. It notes since
+// when rounds fail; one that is not run says nothing.
 func (b *Bundler) tick(ctx context.Context) error {
 	var head eth.Uint
-	if err := b.node.Call(ctx, &head, "eth_blockNumber"); err != nil {
-		return err
+	err := b.node.Call(ctx, &head, "eth_blockNumber")
+	if err == nil {
+		idle := b.outcome == nil && !b.wallet.Outstanding()
+		if head == b.head && !(idle && b.added.Load()) {
+			return nil
+		}
+		b.head = head
+		b.added.Store(false) // before the pool is read, to miss none
+		var again bool
+		if again, err = b.round(ctx); again {
+			b.head = 0
+		}
 	}
-	idle := b.outcome == nil && !b.wallet.Outstanding()
-	if head == b.head && !(idle && b.added.Load()) {
-		return nil
-	}
-	b.head = head
-	b.added.Store(false) // before the pool is read, to miss none
-	again, err := b.round(ctx)
-	if again {
-		b.head = 0
+	if err == nil || errors.Is(err, bundlerPaused) {
+		b.failing.Store(0)
+	} else {
+		b.failing.CompareAndSwap(0, time.Now().Unix())
 	}
 	return err
 }
@@ -124,11 +130,32 @@ func (b *Bundler) tick(ctx context.Context) error {
 // round follows the outstanding transaction or, when there is none, sends
 // the next bundle. It asks to be run again in the same block when sendNext does.
 func (b *Bundler) round(ctx context.Context) (again bool, err error) {
+	if err := b.dropOld(ctx); err != nil {
+		return false, err
+	}
 	if settled, err := b.settle(ctx); err != nil || !settled {
 		return false, err
 	}
 	return b.sendNext(ctx)
 }
+
+// dropOld drops what has been pending too long, also while nothing can be sent.
+func (b *Bundler) dropOld(ctx context.Context) error {
+	live, err := b.db.LivePool(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range live {
+		if o.State == store.Pending && time.Since(o.Received) > PoolLife {
+			if err := b.drop(ctx, o.Hash, tooOld); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+var tooOld = fmt.Sprintf("not included within %d minutes", int(PoolLife.Minutes()))
 
 // settle reports whether nothing is outstanding, after it has recorded the
 // outcome of the last transaction.
@@ -478,8 +505,8 @@ func (b *Bundler) due(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 		}
 	}
 	now := time.Now()
-	if now.Sub(o.Received) > PoolLife {
-		return false, b.drop(ctx, o.Hash, fmt.Sprintf("not included within %d minutes", int(PoolLife.Minutes())))
+	if now.Sub(o.Received) > PoolLife { // it was on its way when the round began
+		return false, b.drop(ctx, o.Hash, tooOld)
 	}
 	if o.ValidUntil != 0 && o.ValidUntil < uint64(now.Unix())+sendBefore {
 		return false, b.drop(ctx, o.Hash, "expires too soon")

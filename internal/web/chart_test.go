@@ -80,7 +80,10 @@ func TestGasScale(t *testing.T) {
 	if lane := string(s.Lane(7000, 7000, 7000)); strings.Contains(lane, "range") {
 		t.Errorf("one value has no range: %s", lane)
 	}
-	wellFormed(t, s.Head()+s.Lane(5494, 27_548, 44_676))
+	if head := string(s.Head()); !strings.Contains(head, `<text x="61.71%" y="12" data-tip="ERC-7562`) {
+		t.Errorf("no limit in %s", head)
+	}
+	wellFormed(t, s.Head()+s.Lane(5494, 27_548, 44_676)+validationKey)
 }
 
 func TestBarAndDial(t *testing.T) {

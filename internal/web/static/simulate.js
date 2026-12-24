@@ -60,7 +60,7 @@
       current = get("#templates [aria-current]");
       edited();
       mark();
-      say(page.querySelector("#problem")?.textContent || get("#answer .badge")?.textContent || "");
+      say(get("#problem").textContent || get("#answer .badge")?.textContent || "");
     } catch {
       if (id == asked) say(get("#problem").textContent = "No response. Try again shortly.");
     }

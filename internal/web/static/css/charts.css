@@ -118,8 +118,8 @@
 .day :is(b, i, .stack, .d) { position: relative; pointer-events: none; }
 .day a.n ~ .d { color: var(--ink2); }
 .day a.n:hover ~ .d { color: var(--link); text-decoration: underline; }
-.mid .day .n { justify-content: center; align-items: center; }
-.mid .day .d { display: flex; justify-content: center; }
+:is(.many, .mid) .day .n { justify-content: center; align-items: center; }
+:is(.many, .mid) .day .d { display: flex; justify-content: center; white-space: pre; }
 
 .stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; width: var(--w); }
 .stack a { display: grid; place-items: center; width: var(--p); height: var(--p); pointer-events: auto; }
@@ -191,6 +191,8 @@
 .key .sq.no { background: var(--bad-bg); box-shadow: inset 0 0 0 1.5px var(--bad); }
 .key .median { width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: var(--v2); }
 .key .range { width: 20px; height: 3px; margin-right: 8px; border-radius: 1.5px; background: var(--v2); }
+.key .limit { width: 1px; height: 14px; margin-right: 8px; background: var(--line2); }
+@media (max-width: 960px) { .key .erc { display: none; } }
 
 /* validation gas on a logarithmic scale: one lane for each row, whose lines run through the whole table */
 @media (min-width: 961px) {
@@ -203,8 +205,11 @@
 .sizes .plot { padding-right: 26px; overflow: visible; }
 .lane { display: block; width: 100%; height: 46px; overflow: visible; }
 .lane.head { height: 16px; }
+.scale { container-type: inline-size; }
+@container (max-width: 299.9px) { .lane.head [data-tip] { display: none; } } /* no room beside 1M */
 .lane text { fill: currentColor; text-anchor: middle; }
 .tick { height: calc(100% + 2px); fill: var(--line); shape-rendering: crispEdges; }
+.tick.limit { fill: var(--line2); }
 .lane .lead, .lane .range { transform: translateY(.5px); }
 .lane .lead { stroke: var(--line); }
 .lane .range { stroke: var(--c); stroke-width: 3; stroke-linecap: round; }

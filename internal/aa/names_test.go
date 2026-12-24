@@ -4,6 +4,7 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,10 @@ func TestNames(t *testing.T) {
 		t.Error("the paymaster in contracts/src has no name")
 	}
 	const router, paymaster = "0x59ca63b6c1e0b42377edb27d93aa9c1a211f1cb1", "0x6a0dad332e9d847d6742550b3fb11903770eea5e"
-	if Tail(router) != "" || Tail(paymaster) != "ea5e" || Tail(Cupel) != "" {
+	if Verifiers[moved] != Verifiers[mldsa44] || !ReadsKey(moved) || !ReadsKey(mldsa44) || ReadsKey(router) || ReadsKey("0x40df7e23f0ff67f6819169c1e77e61bd4541e117") {
+		t.Error("an account can move between the two verifiers with one code, and to no other")
+	}
+	if Tail(moved) != "4d30" || Tail(router) != "" || Tail(paymaster) != "ea5e" || Tail(Cupel) != "" {
 		t.Error("only a shared name has a tail")
 	}
 }
@@ -39,7 +43,7 @@ func TestFunctions(t *testing.T) {
 	for s, name := range map[string]string{
 		"0xa9059cbb": "transfer", "0xb61d27f6": "execute", "0xe9ae5c53": "execute", "0x47e1da2a": "executeBatch",
 		"0x34fcd5be": "executeBatch", "0xb67c23c3": "replaceKeys",
-		"0x755563ad": "setValidator", "0x971604c6": "validateSignature", "0x5ade6633": "verify", "0xfbfae033": "launchToken",
+		"0x755563ad": "setValidator", "0x971604c6": "validateSignature", "0x5ade6633": "verify", "0xfbfae033": "launchToken", "0x2bf6eda8": "verify",
 		"0x15aaf972": "proposeKeyRotation", "0x032303c9": "finalizeKeyRotation", "0x44100591": "cancelKeyRotation",
 		"0x0bd28e3b": "incrementNonce", "0x205c2878": "withdrawTo", "0x39d215c9": "proposeValidatorSwitch", "0xc40be261": "addSessionKey",
 		"0xf165b2fe": "setDailyLimit", "0xd103e95a": "mintLusd", "0xdb6b5246": "depositNative", "0x84f4fc6a": "revokeSessionKey",
@@ -124,6 +128,7 @@ func TestReasons(t *testing.T) {
 
 func TestScheme(t *testing.T) {
 	const wots, mldsa, other = "0x454ad7dc725c645a6f1b78059b5335b6fe5c42ba", "0xdc1ccdcebaff06356563a85489f329dda01be18c", "0xef75c3e037d29a384b656fcd5558ee61379f2971"
+	const sphincs = "0x5afec0756e47697c6eae592debf44c4e67b0fd0a"
 	hash, another := topic("a"), topic("b")
 	check := func(to, hash, output string) eth.Call {
 		return eth.Call{To: to, Input: validateSignature + strings.Repeat("0", 64) + hash[2:], Output: output}
@@ -131,8 +136,14 @@ func TestScheme(t *testing.T) {
 	verified := func(hash, output string) eth.Call {
 		return eth.Call{To: mldsa, Input: eth.Hex(calldata(Verify, 0, 96, 160, 32, hash)), Output: output}
 	}
+	// cut where the tracer cuts it
+	hashed := func(hash, output string) eth.Call {
+		return eth.Call{To: sphincs, Input: verifyHash + strings.Repeat("7", 128) + hash[2:], Output: output}
+	}
 	reverted := verified(hash, oneWord)
 	reverted.Error = "execution reverted"
+	second := verified(hash, oneWord)
+	second.To = moved
 	for name, c := range map[string]struct {
 		calls            []eth.Call
 		verifier, scheme string
@@ -141,9 +152,13 @@ func TestScheme(t *testing.T) {
 		"WOTS refused":           {[]eth.Call{check(wots, hash, oneWord)}, wots, ""},
 		"WOTS of another hash":   {[]eth.Call{check(wots, another, zeroWord)}, wots, ""},
 		"ML-DSA":                 {[]eth.Call{verified(hash, oneWord)}, mldsa, MLDSA44},
+		"ML-DSA, moved":          {[]eth.Call{second}, moved, MLDSA44},
 		"ML-DSA rejected":        {[]eth.Call{verified(hash, zeroWord)}, mldsa, ""},
 		"ML-DSA of another hash": {[]eth.Call{verified(another, oneWord)}, mldsa, ""},
 		"ML-DSA reverted":        {[]eth.Call{reverted}, mldsa, ""},
+		"SPHINCS+":               {[]eth.Call{hashed(hash, oneWord)}, sphincs, SPHINCS},
+		"SPHINCS+ refused":       {[]eth.Call{hashed(hash, zeroWord)}, sphincs, ""},
+		"SPHINCS+, another hash": {[]eth.Call{hashed(another, oneWord)}, sphincs, ""},
 		"other function":         {[]eth.Call{{To: mldsa, Input: "0x01020304", Output: oneWord}}, mldsa, ""},
 		"ECDSA":                  {[]eth.Call{check(other, hash, zeroWord)}, other, ""},
 		"account code":           {[]eth.Call{{To: precompile(0x01)}}, "", ""},
@@ -152,6 +167,12 @@ func TestScheme(t *testing.T) {
 		verifier, scheme := identify(&eth.Call{Calls: []eth.Call{{Calls: c.calls}}}, hash, nil)
 		if verifier != c.verifier || scheme != c.scheme {
 			t.Errorf("%s: %s %q", name, verifier, scheme)
+		}
+	}
+	// The tracer keeps an input as far as accepted reads it.
+	for _, selector := range []string{Verify, VerifyWithKey, verifyHash} {
+		if !strings.Contains(eth.Tracer["tracer"], "'"+selector+"': ") {
+			t.Errorf("the tracer does not know %s", selector)
 		}
 	}
 	for answer, yes := range map[string]bool{oneWord: true, zeroWord: false} {
@@ -220,5 +241,27 @@ func TestLMS(t *testing.T) {
 	}
 	if got := scheme(zeroWord); got != "" {
 		t.Errorf("66 hashes: %q", got)
+	}
+}
+
+// Block 98419: a WOTS signature, checked by the code of a QShield account.
+func TestQShield(t *testing.T) {
+	fx := load(t, "98419")
+	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+	if err != nil || r.Ops[0].Scheme != WOTS || r.Ops[0].Verifier != "" {
+		t.Fatalf("%+v, %v", r, err)
+	}
+	for name, change := range map[string]func(c *eth.Call, signature []byte) []byte{
+		"refused":            func(c *eth.Call, s []byte) []byte { c.Output = oneWord; return s },
+		"reverted":           func(c *eth.Call, s []byte) []byte { c.Error = "execution reverted"; return s },
+		"another EntryPoint": func(c *eth.Call, s []byte) []byte { c.From = account; return s },
+		"another length":     func(c *eth.Call, s []byte) []byte { return s[1:] },
+		"leaf 64":            func(c *eth.Call, s []byte) []byte { s[3] = 64; return s },
+	} {
+		validation := fx.Trace.Calls[0]
+		signature := change(&validation, slices.Clone(r.Ops[0].Signature))
+		if verifier, scheme := identify(&validation, r.Ops[0].Hash, signature); verifier != "" || scheme != "" {
+			t.Errorf("%s: %s %q", name, verifier, scheme)
+		}
 	}
 }

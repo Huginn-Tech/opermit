@@ -338,6 +338,7 @@ func TestAddRefused(t *testing.T) {
 		}},
 		{"low preVerificationGas", -32602, 0, func(op *aa.Op, _ *walletNode, _ *memoryPool) {
 			op.PreVerificationGas = big.NewInt(50_000)
+			op.MaxFeePerGas, op.MaxPriorityFeePerGas = big.NewInt(int64(firstFees.Max)), big.NewInt(int64(firstFees.Tip))
 		}},
 		{"high verification limit", -32602, 0, func(op *aa.Op, _ *walletNode, _ *memoryPool) {
 			op.VerificationGasLimit = big.NewInt(MaxValidationGas + 1)
@@ -393,6 +394,32 @@ func TestAddRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A price above the least pays for what preVerificationGas lacks, but not the
+// fixed one of a sponsored operation.
+func TestAddLowPreVerificationGas(t *testing.T) {
+	b, _, _ := newSponsor(t)
+	with := func(op aa.Op, gas int64) aa.Op {
+		op.PreVerificationGas = big.NewInt(gas)
+		return op
+	}
+	least := firstFees.Max
+	add(t, b, with(testOp(t, alice, 0, least*5/4), 60_000))
+	fixed := with(sponsored(t, b, bob, 0), 60_000)
+	fixed.MaxPriorityFeePerGas = big.NewInt(5)
+	for name, op := range map[string]aa.Op{
+		"at the least price": with(testOp(t, bob, 0, least), 60_000),
+		"sponsored":          fixed,
+	} {
+		if r := refused(t, b, op, -32602); !strings.HasPrefix(r.Message, "preVerificationGas must be at least ") {
+			t.Errorf("%s: %q", name, r.Message)
+		}
+	}
+	huge := with(testOp(t, bob, 0, least), 60_000) // both fit 120 bits
+	huge.MaxFeePerGas = new(big.Int).Lsh(big.NewInt(1), 119)
+	huge.MaxPriorityFeePerGas = huge.MaxFeePerGas
+	add(t, b, huge)
 }
 
 func TestAddReplaces(t *testing.T) {

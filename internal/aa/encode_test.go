@@ -124,7 +124,10 @@ func TestParseOpRefuses(t *testing.T) {
 		{"factoryData", nil, "missing field factoryData"},
 		{"factory", "0x7702", "invalid field factory"},
 		{"paymaster", nil, "field paymasterVerificationGasLimit without paymaster"},
-		{"paymasterPostOpGasLimit", nil, "missing field paymasterPostOpGasLimit"},
+		{"factory", "0x", "field factoryData without factory"},
+		{"paymaster", "0x", "field paymasterVerificationGasLimit without paymaster"},
+		{"paymasterPostOpGasLimit", "0x", "invalid field paymasterPostOpGasLimit"},
+		{"callGasLimit", nil, "missing field callGasLimit"},
 		{"paymasterAndData", address, "field paymasterAndData is not supported"},
 		{"eip7702Auth", map[string]any{}, "field eip7702Auth is not supported"},
 	}
@@ -146,6 +149,41 @@ func TestParseOpRefuses(t *testing.T) {
 		var r *Rejection
 		if _, err := ParseOp(json.RawMessage(raw)); !errors.As(err, &r) || r.Code != -32602 {
 			t.Errorf("%q: got %v", raw, err)
+		}
+	}
+}
+
+// Clients write what an operation does not have in several ways. None changes
+// what the account signed.
+func TestParseOpEmptyMembers(t *testing.T) {
+	for _, c := range []struct {
+		name, op string
+		members  map[string]any
+	}{
+		{"thirdweb", "simulations/valid", map[string]any{
+			"factoryData": "0x", "paymasterData": "0x", "paymasterVerificationGasLimit": "0x0", "paymasterPostOpGasLimit": "0x0"}},
+		{"go4337", "simulations/valid", map[string]any{"factory": "0x", "factoryData": "0x", "paymaster": "0x", "paymasterData": "0x"}},
+		{"null", "simulations/valid", map[string]any{"factory": nil, "factoryData": "0x", "paymaster": nil, "paymasterData": nil}},
+		{"limits of 0 as null", "simulations/valid-paymaster", map[string]any{"paymasterVerificationGasLimit": nil, "paymasterPostOpGasLimit": nil}},
+	} {
+		op, _ := decodeOne(t, load(t, c.op))
+		op.InitCode = nil
+		if len(op.PaymasterAndData) > 0 {
+			op = op.WithGas(Gas{PreVerification: 1, Verification: 1, Call: 1})
+		}
+		m := op.Fields("0.7")
+		for k, v := range c.members {
+			m[k] = v
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := ParseOp(raw)
+		if err != nil {
+			t.Errorf("%s: %v", c.name, err)
+		} else if got.Hash("0.7", "", chain) != op.Hash("0.7", "", chain) {
+			t.Errorf("%s: another hash", c.name)
 		}
 	}
 }

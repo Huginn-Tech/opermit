@@ -59,7 +59,7 @@ const Q = 8380417;
 
 /**
  * Returns the code of the contract that holds a public key for the verifier: a zero byte, the hash of the
- * key, t1 and the matrix A, both in the NTT domain. Refuses a key that anybody could sign for.
+ * key, t1 and the matrix A, both in the NTT domain. Refuses a degenerate key, whose t1 is mostly close to zero.
  */
 export function expandKey(publicKey) {
   if (publicKey.length !== 1312) throw new Error('An ML-DSA-44 public key has 1,312 bytes');

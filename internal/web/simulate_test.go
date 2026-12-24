@@ -88,6 +88,10 @@ func TestSimulatePage(t *testing.T) {
 	// The call itself succeeds when the postOp of its paymaster reverts.
 	h, _ = simulateServer(t, `"result":{"outcome":"reverts","step":"execution","reason":"custom error 0xad7954bc"}`)
 	has(t, visit(h, "/simulate?h="+sampled), "</svg>Reverts</span>", "but its call would have no effect.")
+
+	h, _ = simulateServer(t, `"result":{"outcome":"accepted","scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
+		"validationCalls":[{"to":"0x0000000000000000000000000000000000000001","name":"ecrecover"}]}`)
+	has(t, visit(h, "/simulate?h="+sampled), ">ML-DSA-44</a> with ECDSA</span>")
 }
 
 // One limit is for the creation and the validation of a new account. A change

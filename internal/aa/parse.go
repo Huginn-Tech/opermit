@@ -76,7 +76,7 @@ func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 		op.InitCode = append(f.bytes("factory", isAddress), f.bytes("factoryData", isBytes)...)
 	}
 	if f.with("paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData") {
-		limits := pair(f.gas("paymasterVerificationGasLimit"), f.gas("paymasterPostOpGasLimit"))
+		limits := pair(f.limit("paymasterVerificationGasLimit"), f.limit("paymasterPostOpGasLimit"))
 		op.PaymasterAndData = append(f.bytes("paymaster", isAddress), limits...)
 		if f.has("paymasterData") {
 			op.PaymasterAndData = append(op.PaymasterAndData, f.bytes("paymasterData", isBytes)...)
@@ -95,6 +95,7 @@ var (
 	isAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 	isBytes   = regexp.MustCompile(`^0x([0-9a-fA-F]{2})*$`)
 	isNumber  = regexp.MustCompile(`^0x[0-9a-fA-F]+$`)
+	isEmpty   = regexp.MustCompile(`^"0x0*"$`) // as it stands in the JSON
 )
 
 // fields reads the members of an operation. The first bad one sets err and
@@ -121,14 +122,14 @@ func (f *fields) has(name string) bool {
 	return len(v) > 0 && string(v) != "null"
 }
 
-// with reports whether the operation has the named member. The others may
-// not appear without it.
+// with reports whether the operation has the named address. Clients also write
+// a missing one as "0x". The others may not say anything without it.
 func (f *fields) with(name string, others ...string) bool {
-	if f.has(name) {
+	if f.has(name) && string(f.m[name]) != `"0x"` {
 		return true
 	}
 	for _, o := range others {
-		if f.has(o) {
+		if f.has(o) && !isEmpty.Match(f.m[o]) {
 			f.fail("field %s without "+name, o)
 		}
 	}
@@ -158,6 +159,14 @@ func (f *fields) gas(name string) *big.Int {
 		return new(big.Int)
 	}
 	return f.num(name, 120)
+}
+
+// limit reads a gas limit of the paymaster. Clients leave out one of 0.
+func (f *fields) limit(name string) *big.Int {
+	if !f.has(name) {
+		return new(big.Int)
+	}
+	return f.gas(name)
 }
 
 func (f *fields) num(name string, bits int) *big.Int {

@@ -599,6 +599,8 @@ func (t opTable) Cell(o store.Op, key string) template.HTML {
 		by := "Account"
 		if o.Paymaster != "" {
 			by = "Paymaster, " + label(o.Paymaster, "paymaster")
+		} else if o.Payer() == store.NotCharged {
+			by = "Not charged"
 		}
 		return drawCoin(o.GasCost, 3, num(o.GasCost)+" wei, "+num(o.GasUsed)+" gas\nFee payer: "+by)
 	case "payer":

@@ -40,7 +40,7 @@
   {{- if .Account}}{{template "address signature" .}}{{end}}
   <div><header class="sec"><h2>Overview</h2></header>{{template "address facts" .Overview}}</div>
   {{- if not .Account}}
-  <div><header class="sec"><h2>{{if eq .Role "verifier"}}Signatures checked{{else}}Account signatures{{end}}</h2></header>
+  <div><header class="sec"><h2>{{if eq .Role "verifier"}}Signatures checked{{else}}Account signatures{{end}}</h2>{{if .Hidden}}<a class="lk" href="{{.List}}" data-tip="{{.HiddenSizes}}">All {{num (len .Sizes)}}</a>{{end}}</header>
     {{- if gt (len .Sizes) 1}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>
   {{- end}}
   {{- if .Activity}}
@@ -58,8 +58,8 @@
 </section>
 </div>{{end}}{{end}}{{end}}
 
-{{define "address head"}}{{with .Data}}<header class="sec id">{{glyph .Address 26}}<h2 class="addr">{{.Address}}</h2>{{copy .Address "address"}}
-  {{- with .Name}}<span class="tag">{{.}}</span>{{end}}
+{{define "address head"}}{{with .Data}}<header class="sec id">{{glyph .Address 26}}
+  {{- if .Name}}<h2>{{.Name}}</h2><span class="addr">{{.Address}}</span>{{else}}<h2 class="addr">{{.Address}}</h2>{{end}}{{copy .Address "address"}}
   {{- with .State}}{{with .Delegate}}<span class="tag pair">Delegated code{{address . "contract"}}</span>{{end}}{{end}}
   <span id="also" data-live="ops">{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{end}}</span>
   <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
@@ -87,24 +87,26 @@
   <div class="pic{{if .Long}} long{{if gt (len .Shown) 1}} two{{end}}{{end}}"><canvas class="sign" data-sig="{{.Bytes}}" data-id="{{.Drawn.TxHash}}-{{.Drawn.Index}}-signature" role="img" aria-label="Signature, {{plural .Drawn.SignatureBytes "byte"}}"></canvas></div>
   {{- if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
 
-{{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}" aria-label="Signature sizes">
-<thead><tr><th><span{{if not (or $wide .Hidden)}} data-tip="Size of the signature, and its scheme or what checked it"{{end}}>Signature, bytes</span>
-  {{- if .Hidden}} <a class="of" href="{{.List}}" data-tip="{{.HiddenSizes}}">+{{num (len .Hidden)}}</a>{{end}}</th>
+{{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}{{$more := and .Account .Hidden}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}" aria-label="Signature sizes">
+<thead><tr><th><span{{if not (or $wide $more)}} data-tip="Size of the signature, and its scheme or what checked it"{{end}}>Signature, bytes</span>
+  {{- if $more}} <a class="of" href="{{.List}}" data-tip="{{.HiddenSizes}}">+{{num (len .Hidden)}}</a>{{end}}</th>
   {{- if $wide}}<th><span data-tip="What checked the signature">Verifier</span></th><th>Precompiles</th>{{end}}
   <th class="e"><span data-tip="Validation gas, median of the included operations">{{if .Single}}Validation gas{{else}}Median gas{{end}}</span></th>
-  {{- if $wide}}<th class="e every"><span data-tip="Median validation gas of all included operations with this signature size">All accounts</span></th>{{end}}
+  {{- if $wide}}<th class="e every"><span data-tip="Median validation gas of all included operations with this signature size and verifier">All accounts</span></th>{{end}}
   <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>
 <tbody>{{range .Shown}}<tr{{if $wide}} data-go{{end}}>
   {{- if $wide}}<td>{{$p.SizeAlone .}}</td><td>{{$p.CheckedBy .}}</td><td>{{$p.Precompiles .}}</td>{{else}}<td>{{$p.SizeCell .}}</td>{{end}}
   <td class="e strong">{{vgas .Median}}</td>
-  {{- if $wide}}<td class="e every">{{with $p.Same .Bytes}}{{num .Median}}{{else}}{{dash}}{{end}}</td>{{end}}
+  {{- if $wide}}<td class="e every">{{with $p.Same .}}{{num .Median}}{{else}}{{dash}}{{end}}</td>{{end}}
   <td class="e"><a class="lk" href="{{$p.SizeList .}}">{{num .Ops}}</a></td></tr>{{end}}</tbody></table></div>{{end}}
 
-{{define "address accounts"}}{{$p := .}}{{$functions := .Functions}}{{$who := index .Figures.Common "account"}}{{$hidden := .Unlisted}}<div>
-  <header class="sec"><h2>{{if $functions}}Accounts and calls{{else}}Accounts{{end}}</h2></header>
-  <div class="tw"><table class="few" aria-label="Accounts"><thead><tr><th>Account{{if $hidden}} <span class="of" data-tip="{{plural $hidden "more account"}}">+{{num $hidden}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+{{define "address accounts"}}{{$p := .}}{{$functions := .Functions}}<div>
+  <header class="sec"><h2>{{if $functions}}Accounts and calls{{else}}Accounts{{end}}</h2>
+    {{- if .Unlisted}}<p class="nest">{{len .Accounts}} of {{num .Figures.Accounts}}</p>
+    {{- else if and $functions .UnlistedFunctions}}<p class="nest">{{len $functions}} of {{plural (index .Figures.Common "function").All "function"}}</p>{{end}}</header>
+  <div class="tw"><table class="few" aria-label="Accounts"><thead><tr><th>Account</th><th class="e">Operations</th></tr></thead>
   <tbody>{{range .Accounts}}<tr data-go data-id="{{.Value}}"><td>{{address .Value "account"}}</td><td class="e"><a class="lk" href="{{$p.Where "sender" .Value}}">{{num .Ops}}</a></td></tr>{{end}}</tbody></table></div>
   {{- if $functions}}
-  <div class="tw"><table class="few" aria-label="Functions"><thead><tr><th>Function{{with .UnlistedFunctions}} <span class="of" data-tip="{{plural . "more function"}}">+{{num .}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+  <div class="tw"><table class="few" aria-label="Functions"><thead><tr><th>Function</th><th class="e">Operations</th></tr></thead>
   <tbody>{{range $functions}}<tr><td>{{$p.FunctionName .}}</td><td class="e">{{if $p.IsFunction .}}<a class="lk" href="{{$p.Where "call" .Value}}">{{num .Ops}}</a>{{else}}{{num .Ops}}{{end}}</td></tr>{{end}}</tbody></table></div>
   {{- end}}</div>{{end}}

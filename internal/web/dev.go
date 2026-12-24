@@ -222,7 +222,8 @@ func (row schemeRow) Checker() template.HTML {
 	case 1:
 		return address(row.Verifiers[0], "contract")
 	}
-	if name := aa.Name(row.Verifiers[0], "contract"); name != "" {
+	name := aa.Name(row.Verifiers[0], "contract")
+	if name != "" && !slices.ContainsFunc(row.Verifiers, func(a string) bool { return aa.Name(a, "contract") != name }) {
 		return template.HTML(escaped(fmt.Sprintf("%d × %s", len(row.Verifiers), name)))
 	}
 	return template.HTML(plural(len(row.Verifiers), "verifier"))

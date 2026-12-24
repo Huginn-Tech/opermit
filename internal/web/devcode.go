@@ -100,6 +100,7 @@ func must[T any](v T, err error) T {
 }`
 
 const typescriptInstall = `curl -O {site}/sdk/mldsa44.mjs
+curl -O {site}/sdk/mldsa44.d.mts
 npm install viem@2.58.15 @noble/post-quantum@0.8.1 @noble/hashes@2.5.1`
 
 const typescriptProgram = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -131,6 +132,7 @@ await bundler.waitForUserOperationReceipt({ hash })`
 }
 
 const ownInstall = `curl -O {site}/sdk/fees.mjs
+curl -O {site}/sdk/fees.d.mts
 npm install viem@2.58.15`
 
 // An account of SimpleAccountFactory: a new one, or the one that was checked.

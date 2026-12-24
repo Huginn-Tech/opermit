@@ -32,8 +32,7 @@ const (
 
 var (
 	// ErrForeign means the wallet must stop until its key is used here only.
-	// To resume after a nonce was lost, delete the sender's wallet_txs rows.
-	ErrForeign = errors.New("used by a transaction this wallet did not send, another program has its key")
+	ErrForeign = errors.New("used by a transaction this wallet did not send: stop using the key elsewhere, then delete its rows in wallet_txs and restart")
 
 	// ErrFees means the network now asks more than the given ceiling or maxFee.
 	ErrFees = errors.New("the fee ceiling is below the network's price")

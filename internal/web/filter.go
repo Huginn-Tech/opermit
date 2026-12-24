@@ -32,7 +32,7 @@ var parameters = []struct {
 	{"call", func(f *store.Filter) *string { return &f.Call }, isSelector.MatchString},
 	{"outcome", func(f *store.Filter) *string { return &f.Outcome }, oneOf(store.Included, aa.Success, aa.Failed, aa.Reverted, aa.NotExecuted)},
 	{"payer", func(f *store.Filter) *string { return &f.Payer }, oneOf(store.PaidByAccount, store.PaidByPaymaster, store.NotCharged, store.PayerUnknown)},
-	{"scheme", func(f *store.Filter) *string { return &f.Scheme }, oneOf(store.AnyScheme, aa.MLDSA44, aa.LMS, aa.WOTS)},
+	{"scheme", func(f *store.Filter) *string { return &f.Scheme }, oneOf(store.AnyScheme, aa.MLDSA44, aa.LMS, aa.WOTS, aa.SPHINCS)},
 	{"reason", func(f *store.Filter) *string { return &f.Reason }, isReason},
 	{"size", func(f *store.Filter) *string { return &f.Size }, func(v string) bool { return isNumber(v, 9) }},
 	{"block", func(f *store.Filter) *string { return &f.Block }, func(v string) bool { return isNumber(v, 15) }},

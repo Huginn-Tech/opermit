@@ -27,6 +27,7 @@ const (
 	token      = "0x00000000000000000000000000000000000000c1"
 	nobody     = "0x00000000000000000000000000000000000000d1"
 	mldsa44    = "0xdc1ccdcebaff06356563a85489f329dda01be18c"
+	moved      = "0x1a4906c229762b55c89c9bb945e3e123860d4d30" // the same code
 )
 
 // The recordings are debug_traceTransaction replies of mined bundles, cut to
@@ -59,6 +60,21 @@ func TestCheckRulesRecorded(t *testing.T) {
 	// Without its entry the verifier's GAS is a violation.
 	op, trace := recording(t, "ml-dsa-44")
 	wantRule(t, CheckRules(op, trace, nil, DefaultStake, nil), "OP-012", ruleViolation)
+
+	// The account has moved to the second contract with that code.
+	var move func(*RuleTrace)
+	move = func(f *RuleTrace) {
+		for _, a := range []*string{&f.From, &f.To} {
+			*a = strings.ReplaceAll(*a, mldsa44, moved)
+		}
+		for i := range f.Calls {
+			move(&f.Calls[i])
+		}
+	}
+	move(trace)
+	if err := CheckRules(op, trace, nil, DefaultStake, Verifiers); err != nil {
+		t.Error(err)
+	}
 }
 
 func recording(t *testing.T, name string) (Op, *RuleTrace) {

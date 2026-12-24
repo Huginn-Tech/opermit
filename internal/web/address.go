@@ -84,7 +84,20 @@ func (s *server) address(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "address", page{
 		Title: cmp.Or(p.Name(), p.Word()) + " " + short(a) + " · Cupel", Heading: p.Word(), Menu: addressRoles[role].Menu, Status: showing(status, p.Status), Data: p,
+		Description: p.Description(),
 	})
+}
+
+// Description is for the preview of a link.
+func (p *addressPage) Description() string {
+	if p.Total() == 0 {
+		return ""
+	}
+	said := p.Word() + " on QMS Testnet, " + plural(p.Total(), "user operation")
+	if p.Account() && p.Drawn.Included() {
+		said += ", " + signed(p.Drawn)
+	}
+	return said + "."
 }
 
 // readAddress returns an address in lower case, as the index has it, or "". It
@@ -510,20 +523,40 @@ func (p *addressPage) SizeList(z store.Size) string {
 
 // The cells of the wide table.
 func (p *addressPage) SizeAlone(z store.Size) template.HTML   { return sizeLink(z.Bytes, "", "") }
-func (p *addressPage) CheckedBy(z store.Size) template.HTML   { return verifierFact(z.Cost) }
 func (p *addressPage) Precompiles(z store.Size) template.HTML { return precompileList(z.Cost) }
+
+// CheckedBy names the verifier of a size, or says how many there are.
+func (p *addressPage) CheckedBy(z store.Size) template.HTML {
+	if len(z.Parts) < 2 {
+		return verifierFact(z.Cost)
+	}
+	text, list := checkers(z.Parts)
+	return template.HTML(`<span data-tip="` + escaped(list) + `">` + escaped(text) + "</span>")
+}
 
 // Bytes is the signature that is drawn, for the script.
 func (p *addressPage) Bytes() string { return base64.StdEncoding.EncodeToString(p.Drawn.Signature()) }
 
 // Same are the included operations of all accounts with a signature size, when
-// there are enough to compare with.
-func (p *addressPage) Same(bytes int) *store.Size {
-	i := slices.IndexFunc(p.Everyone, func(z store.Size) bool { return z.Bytes == bytes && z.Ops > 2 })
+// there are enough to compare with. Where one contract, or none, checked the
+// signatures, it is those that the same one checked.
+func (p *addressPage) Same(size store.Size) *store.Cost {
+	i := slices.IndexFunc(p.Everyone, func(z store.Size) bool { return z.Bytes == size.Bytes })
 	if i < 0 {
 		return nil
 	}
-	return &p.Everyone[i]
+	same := p.Everyone[i].Cost
+	if len(size.Parts) == 1 {
+		parts := p.Everyone[i].Parts
+		if i = slices.IndexFunc(parts, func(c store.Cost) bool { return c.Verifier == size.Parts[0].Verifier }); i < 0 {
+			return nil
+		}
+		same = parts[i]
+	}
+	if same.Ops < 3 {
+		return nil
+	}
+	return &same
 }
 
 // SizeCell is a size and its scheme, or what checked it, for the narrow table.
@@ -603,7 +636,7 @@ func (p *addressPage) SizeFacts() []addressFact {
 		facts = append(facts, p.most("Verifier", "Verifiers", by, len(by), z.Ops))
 	}
 	facts = append(facts, addressFact{Label: "Precompiles", Value: "<span>" + precompileList(z.Cost) + "</span>"})
-	same := p.Same(z.Bytes)
+	same := p.Same(z)
 	compare := p.Account() || !own && same != nil && same.Ops > z.Ops
 	if own {
 		all := 0.0
@@ -623,8 +656,12 @@ func (p *addressPage) SizeFacts() []addressFact {
 	if compare {
 		f := addressFact{Label: "All accounts", Value: dash}
 		if same != nil {
-			f.Value = template.HTML(`<span data-tip="Median of all included operations with this signature size">` + num(same.Median) + "</span>")
-			f.Ops, f.OpsLink = same.Ops, fmt.Sprintf("/operations?size=%d&outcome=%s", z.Bytes, store.Included)
+			tip, list := "this signature size", fmt.Sprintf("/operations?size=%d&outcome=%s", z.Bytes, store.Included)
+			if len(z.Parts) == 1 {
+				tip, list = tip+" and verifier", list+"&verifier="+cmp.Or(same.Verifier, store.None)
+			}
+			f.Value = template.HTML(`<span data-tip="Median of all included operations with ` + tip + `">` + num(same.Median) + "</span>")
+			f.Ops, f.OpsLink = same.Ops, list
 		}
 		facts = append(facts, f)
 	}

@@ -79,7 +79,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
   <div><h2>Latest block</h2><p class="fig"><a href="/block/{{.Number}}">{{num .Number}}</a><small>{{age .Time " ago"}}</small></p></div>
   <div><p class="final" data-tip="Finalized block">Finalized {{num .Final}}</p>
     <div class="blocks" role="group" aria-label="Last blocks with their user operations">
-      {{- range .Cells}}<a class="{{.Class}}" href="/block/{{.Number}}" data-tip="{{.Tip}}" aria-label="{{.Tip}}">{{.Text}}</a>{{end}}</div></div>
+      {{- range .Cells}}<a class="{{.Class}}" href="/block/{{.Number}}" tabindex="-1" data-tip="{{.Tip}}" aria-label="{{.Tip}}">{{.Text}}</a>{{end}}</div></div>
 </div>{{end}}
 
 {{/* The names of lists that share a card. The open one is its title. */}}

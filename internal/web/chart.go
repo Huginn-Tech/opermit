@@ -200,6 +200,13 @@ func slotOf(t, first time.Time, step time.Duration) int {
 // gasScale is a logarithmic scale for validation gas.
 type gasScale struct{ low, high float64 } // powers of ten
 
+// sharedLimit is MAX_VERIFICATION_GAS of ERC-7562: in the mempool that bundlers
+// share, the verificationGasLimit of an operation has to be below it.
+const (
+	sharedLimit = 500_000
+	sharedTip   = "ERC-7562, shared mempool&#10;verificationGasLimit below 500,000"
+)
+
 // newGasScale reaches from 4,000 to 10 million gas, and further when a value
 // needs it.
 func newGasScale(values ...int64) gasScale {
@@ -233,7 +240,7 @@ func (s gasScale) ticks() []int64 {
 // Head names the lines of the scale, for the head of the column.
 func (s gasScale) Head() template.HTML {
 	var b strings.Builder
-	b.WriteString(`<svg class="lane head">`)
+	b.WriteString(`<div class="scale"><svg class="lane head">`)
 	for _, v := range s.ticks() {
 		name := num(v)
 		for _, u := range []struct {
@@ -247,7 +254,7 @@ func (s gasScale) Head() template.HTML {
 		}
 		fmt.Fprintf(&b, `<text x="%s%%" y="12">%s</text>`, s.at(v), name)
 	}
-	b.WriteString("</svg>")
+	fmt.Fprintf(&b, `<text x="%s%%" y="12" data-tip="%s">500k</text></svg></div>`, s.at(sharedLimit), sharedTip)
 	return template.HTML(b.String())
 }
 
@@ -267,6 +274,7 @@ func (s gasScale) Lane(low, median, high int64) template.HTML {
 	for _, v := range s.ticks() {
 		fmt.Fprintf(&b, `<rect class="tick" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(v))
 	}
+	fmt.Fprintf(&b, `<rect class="tick limit" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(sharedLimit))
 	if median > 0 {
 		b.WriteString(`<line class="lead" x2="100%" y1="50%" y2="50%"/>`)
 		if low > 0 && low < high {
@@ -695,4 +703,4 @@ func activityKey(many, small bool, slots []slot) template.HTML {
 }
 
 // validationKey says what the marks of a lane are.
-const validationKey template.HTML = `<ul class="key"><li><i class="range"></i>Lowest to highest</li><li><i class="median"></i>Median</li></ul>`
+const validationKey template.HTML = `<ul class="key"><li><i class="range"></i>Lowest to highest</li><li><i class="median"></i>Median</li><li class="erc"><i class="limit"></i><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562#limitations" data-tip="` + sharedTip + `">ERC-7562 limit</a></li></ul>`

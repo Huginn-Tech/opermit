@@ -18,6 +18,7 @@ func TestFilter(t *testing.T) {
 		{"size=&payer=paymaster&unknown=1", "", store.Filter{Payer: "paymaster"}},
 		{"sender=" + a + "&verifier=none", "", store.Filter{Sender: strings.ToLower(a), Verifier: "none"}},
 		{"call=0xA9059CBB&outcome=included&scheme=any", "", store.Filter{Call: "0xa9059cbb", Outcome: "included", Scheme: "any"}},
+		{"scheme=SPHINCS%2B", "", store.Filter{Scheme: "SPHINCS+"}},
 		{"reason=0xABC&size=2420&day=2026-12-22&block=7", "", store.Filter{Reason: "0xABC", Size: "2420", Day: "2026-12-22", Block: "7"}},
 		{"reason=a%00", "reason", store.Filter{}},
 		{"reason=%ff", "reason", store.Filter{}},

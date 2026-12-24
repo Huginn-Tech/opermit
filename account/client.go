@@ -103,6 +103,9 @@ func (c *Client) State(ctx context.Context, a *Account) (*State, error) {
 		if len(out[6]) != 128 || len(out[7]) != 32 || len(out[8]) != 32 {
 			return nil, fmt.Errorf("%s is not an ML-DSA-44 account", Checksum(a.Address))
 		}
+		if by := eth.Hex(out[6][12:32]); aa.ReadsKey(by) {
+			signer.Verifier = by
+		}
 		s.Signs, s.Both = bytes.Equal(out[6], encode(signer)), number(out[6][96:]).Sign() != 0
 		s.Recovery, s.Pending = [32]byte(out[7]), [32]byte(out[8])
 		s.Epoch, s.ReadyAt = number(out[9]).Uint64(), number(out[10]).Int64()
@@ -512,10 +515,12 @@ func (c *Client) Check(ctx context.Context, account string, publicKey []byte) (*
 		return nil, err
 	}
 	out, err := c.read(ctx, code(account), view(account, "signer()"))
-	if err != nil {
+	var refused *eth.Error
+	reverted := errors.As(err, &refused) && refused.Code == 3 // a contract without signer()
+	if err != nil && !reverted {
 		return nil, err
 	}
-	if len(out[0]) == 0 {
+	if reverted || len(out[0]) == 0 {
 		return nil, fmt.Errorf("%w %s", ErrNoAccount, Checksum(account))
 	}
 	// Any contract can claim to have a signer. An account has the code that the
@@ -525,12 +530,12 @@ func (c *Client) Check(ctx context.Context, account string, publicKey []byte) (*
 	switch {
 	case err != nil:
 		return nil, err
-	case len(out[1]) != 128 || !bytes.Equal(out[0], runtime[0]) || eth.Hex(out[1][12:32]) != Verifier:
+	case len(out[1]) != 128 || !bytes.Equal(out[0], runtime[0]) || !aa.ReadsKey(eth.Hex(out[1][12:32])):
 		return nil, fmt.Errorf("%w %s", ErrNoAccount, Checksum(account))
 	case !bytes.Equal(out[1][64:96], eth.Keccak(expanded)):
 		return nil, fmt.Errorf("%w %s", ErrOtherKey, Checksum(account))
 	}
-	s := &Signer{Verifier: Verifier, Key: eth.Hex(out[1][44:64]), KeyHash: [32]byte(out[1][64:96])}
+	s := &Signer{Verifier: eth.Hex(out[1][12:32]), Key: eth.Hex(out[1][44:64]), KeyHash: [32]byte(out[1][64:96])}
 	if ecdsa := out[1][108:]; number(ecdsa).Sign() != 0 {
 		s.ECDSA = eth.Hex(ecdsa)
 	}

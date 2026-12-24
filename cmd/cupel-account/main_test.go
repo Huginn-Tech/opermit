@@ -651,6 +651,16 @@ func TestCheck(t *testing.T) {
 	must(t, "Yes", "check", a.Address, "public.txt")
 	must(t, "Yes", "check", a.Address, "key.json")
 	refused(t, "beef.txt is neither", "check", a.Address, "beef.txt")
+
+	// The account moves to the second verifier with the same key.
+	copy(f.account(a.Address).signer[12:], eth.Bytes("0x1a4906c229762b55c89c9bb945e3e123860d4d30"))
+	must(t, "Yes", "check", a.Address, "key.json")
+	must(t, "Included", "send", "--wait", "key.json")
+	copy(f.account(a.Address).signer[12:], eth.Bytes(beef))
+	refused(t, "no ML-DSA-44 account", "check", a.Address, "key.json")
+	refused(t, "does not sign", "send", "key.json")
+	copy(f.account(a.Address).signer[12:], eth.Bytes(account.Verifier))
+
 	public[0] ^= 1
 	refused(t, "another key", "check", a.Address, eth.Hex(public))
 	refused(t, "degenerate", "check", a.Address, eth.Hex(append(public[:32:32], make([]byte, 1280)...)))

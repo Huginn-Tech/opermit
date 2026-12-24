@@ -86,7 +86,7 @@ func (s *server) handler() http.Handler {
 	s.api(mux)
 	mux.HandleFunc("GET /static/", s.static)
 	mime.AddExtensionType(".mts", "text/plain; charset=utf-8") // some systems take it for a 3D model
-	for _, name := range []string{"mldsa44.mjs", "mldsa44.d.mts", "fees.mjs"} {
+	for _, name := range []string{"mldsa44.mjs", "mldsa44.d.mts", "fees.mjs", "fees.d.mts"} {
 		mux.HandleFunc("GET /sdk/"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sdk.Files, name) })
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

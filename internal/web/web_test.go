@@ -34,8 +34,10 @@ func TestAddresses(t *testing.T) {
 			t.Errorf("%s: %q", path, got)
 		}
 	}
-	if got := get(h, "/sdk/mldsa44.d.mts").Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
-		t.Errorf("types of the SDK: %q", got)
+	for _, path := range []string{"/sdk/mldsa44.d.mts", "/sdk/fees.d.mts"} {
+		if got := get(h, path); got.Code != http.StatusOK || got.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+			t.Errorf("%s: %d %q", path, got.Code, got.Header().Get("Content-Type"))
+		}
 	}
 	page := get(h, "/search?q=%3Cscript%3Ex").Body.String()
 	if strings.Contains(page, "<script>x") || !strings.Contains(page, "&lt;script&gt;x") || !strings.Contains(page, `href="/block/191002"`) {

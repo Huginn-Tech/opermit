@@ -104,6 +104,9 @@ func sponsorMax(quote *eth.Quote) uint64 { return min(2*quote.Base+sponsorTip, m
 // approval of the operation as it is. The account's signature comes later and
 // is no part of it.
 func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bool) (any, error) {
+	if err := b.checkOpen(ctx); err != nil {
+		return nil, err
+	}
 	op, err := b.parseToSponsor(raw, final)
 	if err != nil {
 		return nil, err
@@ -124,7 +127,8 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 	if least.Max > most {
 		return nil, &aa.Rejection{Code: aa.Throttled, Message: "the network's price is above what is sponsored"}
 	}
-	if (final || fees != eth.Fees{}) && (fees.Tip != sponsorTip || fees.Max < least.Max || fees.Max > most) {
+	// Clients ask for the stub with a placeholder of 1 as well.
+	if (final || fees != eth.Fees{}) && (fees.Tip != sponsorTip || final && fees.Max < least.Max || fees.Max > most) {
 		return nil, refuse("a sponsored operation must have maxPriorityFeePerGas %d and maxFeePerGas from %d to %d", sponsorTip, least.Max, most)
 	}
 	until := uint64(1<<48 - 1)
@@ -329,7 +333,7 @@ func (b *Bundler) status(ctx context.Context) (*Status, error) {
 	}
 	s := &Status{Address: b.wallet.Address, Fees: fees(quote.Max, quote.Tip)}
 	var paused *aa.Rejection
-	if err := b.checkFunds(ctx); errors.As(err, &paused) {
+	if err := b.checkOpen(ctx); errors.As(err, &paused) {
 		s.Paused = paused.Message
 	} else if err != nil {
 		return nil, err

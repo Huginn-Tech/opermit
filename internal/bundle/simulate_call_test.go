@@ -210,6 +210,12 @@ func TestSimulateOp(t *testing.T) {
 			changed: "maxFeePerGas=7",
 		},
 		{
+			name:    "low preVerificationGas on an earlier block",
+			change:  func(op *aa.Op, _ *walletNode) { op.PreVerificationGas = big.NewInt(50_000) },
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "preVerificationGas must be at least 91720", Field: "preVerificationGas", Execution: &Execution{Success: true}},
+			changed: "preVerificationGas=96452",
+		},
+		{
 			name:    "no gas limits",
 			without: []string{"callGasLimit", "verificationGasLimit", "preVerificationGas"},
 			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field callGasLimit", Field: "callGasLimit", Execution: &Execution{Success: true}},
@@ -344,6 +350,10 @@ func TestSimulateLikeAdd(t *testing.T) {
 		"too large":              func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.CallData = make([]byte, MaxOpSize) },
 		"banned":                 func(op *aa.Op, _ *walletNode, db *memoryPool) { db.blamed = []string{op.Sender} },
 		"bad signature":          func(_ *aa.Op, n *walletNode, _ *memoryPool) { _, _, n.trace = recorded(t, "bad-signature") },
+		"low preVerificationGas at the least price": func(op *aa.Op, _ *walletNode, _ *memoryPool) {
+			op.PreVerificationGas = big.NewInt(50_000)
+			op.MaxFeePerGas, op.MaxPriorityFeePerGas = big.NewInt(int64(firstFees.Max)), big.NewInt(int64(firstFees.Tip))
+		},
 		"rule": func(_ *aa.Op, n *walletNode, _ *memoryPool) {
 			n.rules = ruleTrace(`{"type":"CALL","to":"` + carol + `","usedOpcodes":{"0x42":1}}`)
 		},

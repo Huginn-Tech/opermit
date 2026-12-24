@@ -223,11 +223,11 @@ func (db *DB) SponsoredOps(ctx context.Context, entryPoint, paymaster, sender st
 // KnownGas returns the gas validateUserOp is known to use in operations like
 // this one, or 0. It looks for included operations with, in this order, the
 // same sender and signature size, the same factory and size, the same size
-// alone when that is above 200 bytes, that size on another EntryPoint, and the
-// same sender. Only the canonical EntryPoint counts otherwise, as on another one
-// operations can cost nothing: there a known verifier must have accepted the
-// signature. That helps a wallet that moves to the canonical EntryPoint with a
-// new factory.
+// alone when that is above 200 bytes, and the same sender. Only the canonical
+// EntryPoint counts, as on another one operations can cost nothing. For the size
+// alone the others count too where a known verifier accepted the signature, and
+// the larger of the two is returned: a wallet that moves to the canonical
+// EntryPoint with a new factory may use more than the first there with its size.
 //
 // Except for the sender's own, one of these can be built to use more than it
 // has to, so the most any used counts only up to twice the median of their
@@ -255,9 +255,10 @@ func (db *DB) KnownGas(ctx context.Context, entryPoint, sender, factory string, 
 		), known as (
 			select 1 as place, max(gas) as gas from canonical where sender = $2 and size = $4
 			union all select 2, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from made
-			union all select 3, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from alike
-			union all select 4, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from elsewhere
-			union all select 5, max(gas) from canonical where sender = $2
+			union all select 3, greatest(
+				(select least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from alike),
+				(select least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from elsewhere))
+			union all select 4, max(gas) from canonical where sender = $2
 		)
 		select gas, place = 1 from known where gas > 0 order by place limit 1`,
 		entryPoint, sender, factory, signatureBytes).Scan(&gas, &own)
