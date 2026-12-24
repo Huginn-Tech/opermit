@@ -56,9 +56,6 @@ create table if not exists ops (
   scheme                   text,  -- signature scheme it accepted
   primary key (tx_hash, op_index)
 );
-alter table ops add column if not exists call jsonb,
-  add column if not exists verifier text,
-  add column if not exists scheme text;
 create index if not exists ops_hash on ops (hash);
 create index if not exists ops_sender on ops (sender);
 create index if not exists ops_paymaster on ops (paymaster);
@@ -114,9 +111,9 @@ create table if not exists pool (
   state       text not null,   -- pending, sent, included, failed or dropped
   reason      text,
   updated     timestamptz not null default now(),
-  userop      jsonb not null   -- JSON null once it failed or was dropped
+  userop      jsonb not null,  -- JSON null once it failed or was dropped
+  prefund     bigint not null default 0 -- most it can cost, in wei
 );
-alter table pool add column if not exists prefund bigint not null default 0; -- most it can cost, in wei
 create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
 
 -- The login of the public web process. It can only read, and not the wallet's

@@ -45,7 +45,7 @@ func TestArguments(t *testing.T) {
 		for range n {
 			words = append(words, bob)
 		}
-		return calldata(selector("swapExactETHForTokens(uint256,address[],address,uint256)"), words...)
+		return calldata(Selector("swapExactETHForTokens(uint256,address[],address,uint256)"), words...)
 	}
 	for name, c := range map[string]struct {
 		data []byte
@@ -53,10 +53,10 @@ func TestArguments(t *testing.T) {
 	}{
 		"no data":          {nil, nil},
 		"unknown function": {calldata("0x12345678", 1), nil},
-		"no arguments":     {calldata(selector("deposit()")), nil},
-		"other kinds":      {calldata(selector("setValidator(address,bytes)"), alice, 64, 0), nil},
+		"no arguments":     {calldata(Selector("deposit()")), nil},
+		"other kinds":      {calldata(Selector("setValidator(address,bytes)"), alice, 64, 0), nil},
 		"too short":        {calldata("0xa9059cbb", alice), nil},
-		"list too long":    {calldata(selector("swapExactETHForTokens(uint256,address[],address,uint256)"), 5, 128, alice, 99, 9000), nil},
+		"list too long":    {calldata(Selector("swapExactETHForTokens(uint256,address[],address,uint256)"), 5, 128, alice, 99, 9000), nil},
 		"transfer":         {calldata("0xa9059cbb", alice, 5), []Argument{{Type: "address", Values: []string{alice}}, {Type: "uint256", Values: []string{"5"}}}},
 		"list": {path(2), []Argument{{Type: "uint256", Values: []string{"5"}}, {Type: "address[]", Values: []string{bob, bob}},
 			{Type: "address", Values: []string{alice}}, {Type: "uint256", Values: []string{"99"}}}},

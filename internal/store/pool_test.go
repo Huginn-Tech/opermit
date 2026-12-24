@@ -50,8 +50,8 @@ func openTest(t *testing.T) *DB {
 
 // testOp is a row of the index.
 type testOp struct {
-	entryPoint, sender, factory, paymaster, outcome string
-	size, gas, cost, hoursAgo                       int
+	entryPoint, sender, factory, paymaster, outcome, scheme string
+	size, gas, cost, hoursAgo                               int
 }
 
 func (db *DB) insert(t *testing.T, ops ...testOp) {
@@ -71,9 +71,9 @@ func (db *DB) insert(t *testing.T, ops ...testOp) {
 		}
 		if _, err := db.pool.Exec(context.Background(), `
 			insert into ops (tx_hash, op_index, sender, nonce, factory, paymaster, outcome, signature_bytes,
-				validation_gas, gas_cost, userop, standard)
-			values ($1, 0, $2, 0, $3, $4, $5, $6, $7, $8, '{}', true)`,
-			tx, o.sender, null(o.factory), null(o.paymaster), o.outcome, o.size, o.gas, o.cost); err != nil {
+				validation_gas, gas_cost, scheme, userop, standard)
+			values ($1, 0, $2, 0, $3, $4, $5, $6, $7, $8, $9, '{}', true)`,
+			tx, o.sender, null(o.factory), null(o.paymaster), o.outcome, o.size, o.gas, o.cost, null(o.scheme)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -94,6 +94,8 @@ func TestKnownGas(t *testing.T) {
 		testOp{entryPoint: "canonical", sender: "y", factory: "f", outcome: "success", size: 2420, gas: 7_350_000},
 		testOp{entryPoint: "private", sender: "z", outcome: "success", size: 2508, gas: 206_000},
 		testOp{entryPoint: "private", sender: "z", outcome: "success", size: 65, gas: 90_000},
+		testOp{entryPoint: "private", sender: "v", outcome: "success", scheme: "ML-DSA-44", size: 2485, gas: 5_870_000},
+		testOp{entryPoint: "private", sender: "v", outcome: "success", scheme: "ML-DSA-44", size: 2420, gas: 5_800_000},
 	)
 	for _, c := range []struct {
 		name, sender, factory string
@@ -104,6 +106,7 @@ func TestKnownGas(t *testing.T) {
 		{"same factory", "new", "f", 2420, 2_520_000, false}, // twice the median
 		{"same size", "new", "other", 2420, 2_520_000, false},
 		{"same size elsewhere", "new", "", 2508, 0, false}, // costs nothing on an EntryPoint of one's own
+		{"verified elsewhere", "old", "", 2485, 5_870_000, false},
 		{"size before other signatures of its own", "old", "", 2420, 2_520_000, false},
 		{"its own with another size", "old", "", 2304, 44_000, false},
 		{"small signatures say nothing", "new", "", 65, 0, false},
@@ -157,16 +160,15 @@ func TestSponsored(t *testing.T) {
 		testOp{entryPoint: "canonical", sender: "a", paymaster: "p", outcome: "success", cost: 3_000, hoursAgo: 25},
 		testOp{entryPoint: "canonical", sender: "a", paymaster: "other", outcome: "success", cost: 3_000},
 		testOp{entryPoint: "canonical", sender: "b", paymaster: "p", outcome: "success", cost: 3},
-		// Anybody can name an account and a factory on an EntryPoint of his own.
-		testOp{entryPoint: "private", sender: "b", factory: "f", paymaster: "p", outcome: "success", cost: 3_000},
+		// Anybody can name an account and a paymaster on an EntryPoint of his own.
+		testOp{entryPoint: "private", sender: "b", paymaster: "p", outcome: "success", cost: 3_000},
 	)
 	if spent, err := db.SponsorSpent(ctx, "canonical", "p"); err != nil || spent != 123 {
 		t.Errorf("spent %d, %v", spent, err)
 	}
-	for sender, want := range map[string]string{"a": "f 2", "b": " 1", "c": " 0"} {
-		factory, ops, err := db.SponsoredSender(ctx, "canonical", "p", sender)
-		if got := fmt.Sprint(factory, " ", ops); err != nil || got != want {
-			t.Errorf("%s: got %q, %v", sender, got, err)
+	for sender, want := range map[string]int{"a": 2, "b": 1, "c": 0} {
+		if got, err := db.SponsoredOps(ctx, "canonical", "p", sender); err != nil || got != want {
+			t.Errorf("%s: got %d, %v", sender, got, err)
 		}
 	}
 }
@@ -184,6 +186,28 @@ func TestLock(t *testing.T) {
 		t.Error(err)
 	}
 	stop() // or closing the database would wait for the connections
+}
+
+func TestService(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	db.insert(t,
+		testOp{entryPoint: "canonical", sender: "a", outcome: "success"},
+		testOp{entryPoint: "canonical", sender: "a", outcome: "failed"},
+		testOp{entryPoint: "canonical", sender: "a", outcome: "reverted"},
+		testOp{entryPoint: "private", sender: "a", outcome: "success"}, // anybody can repeat a hash there
+	)
+	for i, seconds := range []int{10, 30, 500, 500} {
+		if _, err := db.pool.Exec(ctx, "update ops set hash = tx_hash where tx_hash = $1", fmt.Sprint("0x", i)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.pool.Exec(ctx, `insert into pool (hash, sender, nonce, max_fee, tip, valid_until, received, state, userop)
+			select tx_hash, 'a', $2::int, 0, 0, 0, block_time - $2::int * interval '1 second', 'included', 'null' from bundles where tx_hash = $1`, fmt.Sprint("0x", i), seconds); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := db.Service(ctx, "canonical"); err != nil || s != (Service{Ops: 2, Median: 20}) {
+		t.Errorf("got %+v, %v", s, err)
+	}
 }
 
 func TestPoolOp(t *testing.T) {

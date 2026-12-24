@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
@@ -103,7 +106,7 @@ func TestEstimateGas(t *testing.T) {
 			answers = append(answers, simulated(call), trace)
 		}
 		node, sent := replayNode(t, answers)
-		got, err := EstimateGas(context.Background(), node, op, atLeast(c.known), "0x22775")
+		got, err := EstimateGas(context.Background(), node, op, atLeast(c.known), state{block: "0x22775"})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
@@ -115,6 +118,47 @@ func TestEstimateGas(t *testing.T) {
 			if err := json.Unmarshal(s.Params, &params); err != nil || params[1] != "0x22775" {
 				t.Errorf("%s: %s at %v, %v", c.name, s.Method, params[1], err)
 			}
+		}
+	}
+}
+
+// Every simulation of an estimate runs on the state the client asks for. The
+// sender keeps the 1 QMS it is lent unless its balance is among the overrides.
+func TestEstimateOverrides(t *testing.T) {
+	op, trace := traced(t, "bad-signature")
+	op.MaxFeePerGas = big.NewInt(1)
+	word := "0x" + strings.Repeat("0", 63) + "1"
+	for _, balance := range []string{"", "0x5"} {
+		changed, err := parseOverrides(json.RawMessage(fmt.Sprintf(`{%q:{"stateDiff":{%q:%q}},"0x%s":{"code":"0xEF0100%s","nonce":"0x2"}}`,
+			bob, word, word, strings.ToUpper(op.Sender[2:]), bob[2:])))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if balance != "" {
+			changed[op.Sender]["balance"] = balance
+		}
+		node, sent := replayNode(t, []exchange{trace, simulated(`{"maxUsedGas":"0x38a000"},{"maxUsedGas":"0x93f4"}`)})
+		on := state{"latest", changed}
+		used, err := measureGas(context.Background(), node, op, aa.Gas{}, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := simulateCallGas(context.Background(), node, op.Sender, used, on); err != nil {
+			t.Fatal(err)
+		}
+
+		var traceParams, simulateParams []struct {
+			StateOverrides  overrides
+			BlockStateCalls []struct{ StateOverrides overrides }
+		}
+		json.Unmarshal((*sent)[0].Params, &traceParams) // the block does not fit, and stays empty
+		json.Unmarshal((*sent)[1].Params, &simulateParams)
+		if got := simulateParams[0].BlockStateCalls[0].StateOverrides; !reflect.DeepEqual(got, changed) {
+			t.Errorf("executed on %v", got)
+		}
+		changed[op.Sender]["balance"] = cmp.Or(balance, "0xde0b6b3a7640000")
+		if got := traceParams[2].StateOverrides; !reflect.DeepEqual(got, changed) {
+			t.Errorf("traced on %v", got)
 		}
 	}
 }
@@ -134,7 +178,7 @@ func TestEstimateGasLowCallLimit(t *testing.T) {
 	}
 	trace.Result = raw
 	node, _ := replayNode(t, []exchange{trace, simulated(`{"maxUsedGas":"0x38a000"},{"maxUsedGas":"0x93f4"}`)})
-	got, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+	got, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 	if err != nil || got.Verification != 4302875 || got.Call != 20600 {
 		t.Errorf("got %+v, %v", got, err)
 	}
@@ -150,7 +194,7 @@ func TestEstimateGasPaying(t *testing.T) {
 	call := simulated(`{"maxUsedGas":"0x38a000"},{"maxUsedGas":"0x93f4"}`)
 	for name, first := range map[string]exchange{"refuses": unpaid, "reverts": reverted} {
 		node, sent := replayNode(t, []exchange{first, paid, call, paid})
-		got, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+		got, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 		if err != nil || got.Verification < 1_216_453*11/10 {
 			t.Fatalf("%s: got %+v, %v", name, got, err)
 		}
@@ -176,7 +220,7 @@ func TestEstimateGasPaying(t *testing.T) {
 	// One that fails either way is refused for its first reason.
 	node, _ := replayNode(t, []exchange{reverted, exchange{Method: "debug_traceCall", Result: json.RawMessage(
 		`{"gasUsed":"0x40000","error":"execution reverted","output":"` + failedOp("AA21 didn't pay prefund") + `"}`)}})
-	_, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+	_, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 	var r *aa.Rejection
 	if !errors.As(err, &r) || r.Message != "AA23 reverted" {
 		t.Errorf("got %v", err)
@@ -186,23 +230,25 @@ func TestEstimateGasPaying(t *testing.T) {
 func TestEstimateGasExecutionReverts(t *testing.T) {
 	op, trace := traced(t, "bad-signature")
 	op = op.WithGas(aa.Gas{})
-	cases := []struct{ failure, message string }{
-		{`{"code":3,"message":"execution reverted","data":"0x4e487b710000000000000000000000000000000000000000000000000000000000000011"}`, "panic 0x11"},
-		{`{"code":3,"message":"execution reverted","data":"0x"}`, "execution reverted"},
-		{`{"code":-32015,"message":"out of gas"}`, "out of gas"},
+	panicked := "0x4e487b71" + fmt.Sprintf("%064x", 0x11)
+	cases := []struct{ failure, message, data string }{
+		{`{"code":3,"message":"execution reverted","data":"` + panicked + `"}`, "panic 0x11", panicked},
+		{`{"code":3,"message":"execution reverted","data":"0x4c9c8ce3` + strings.Repeat("0", 8192) + `"}`, "custom error 0x4c9c8ce3", ""},
+		{`{"code":3,"message":"execution reverted","data":"0x"}`, "execution reverted", ""},
+		{`{"code":-32015,"message":"out of gas"}`, "out of gas", ""},
 	}
 	for _, c := range cases {
 		node, _ := replayNode(t, []exchange{trace, trace, simulated(`{"maxUsedGas":"0x38a000"},{"maxUsedGas":"0x93f4","error":` + c.failure + `}`)})
-		_, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+		_, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 		var r *aa.Rejection
-		if !errors.As(err, &r) || r.Code != -32521 || r.Message != c.message {
-			t.Errorf("got %v, want %q", err, c.message)
+		if !errors.As(err, &r) || r.Code != -32521 || r.Message != c.message || r.Data["revertData"] != c.data {
+			t.Errorf("got %v with %v, want %q", err, r.Data, c.message)
 		}
 	}
 
 	// An account that was not created says nothing about the operation.
 	node, _ := replayNode(t, []exchange{trace, trace, simulated(`{"maxUsedGas":"0x38a000","error":{"code":3,"message":"no"}},{"maxUsedGas":"0x93f4"}`)})
-	_, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+	_, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 	var r *aa.Rejection
 	if err == nil || errors.As(err, &r) {
 		t.Errorf("got %v", err)
@@ -220,13 +266,13 @@ func TestEstimateGasRaises(t *testing.T) {
 			`000000000000000000000000000000000000000000000000000000000000001e` +
 			`41413236206f76657220766572696669636174696f6e4761734c696d69740000"}`)}
 	node, _ := replayNode(t, []exchange{trace, low, trace})
-	got, err := EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+	got, err := EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 	if err != nil || got.Verification != 4336007*3/2 {
 		t.Errorf("got %+v, %v", got, err)
 	}
 
 	node, _ = replayNode(t, []exchange{trace, low, low})
-	_, err = EstimateGas(context.Background(), node, op, atLeast(0), "latest")
+	_, err = EstimateGas(context.Background(), node, op, atLeast(0), state{block: "latest"})
 	var r *aa.Rejection
 	if !errors.As(err, &r) || r.Message != "AA26 over verificationGasLimit" {
 		t.Errorf("got %v", err)
@@ -274,12 +320,6 @@ func verifierTrace(t *testing.T, spent uint64) (aa.Op, exchange) {
 	if err := json.Unmarshal(trace.Result, &root); err != nil {
 		t.Fatal(err)
 	}
-	var verifier string
-	for a := range aa.Verifiers {
-		if aa.Verifiers[a].Scheme == aa.MLDSA44 {
-			verifier = a
-		}
-	}
 	number := func(v any) (n eth.Uint) {
 		n.UnmarshalJSON([]byte(v.(string)))
 		return n
@@ -288,7 +328,7 @@ func verifierTrace(t *testing.T, spent uint64) (aa.Op, exchange) {
 		if input := c["input"].(string); input[:10] == "0x19822f7c" {
 			total := number(root["gasUsed"]) - number(c["gasUsed"]) + 60_000 + eth.Uint(spent)
 			root["gasUsed"], c["gasUsed"] = hexGas(uint64(total)), hexGas(60_000+spent)
-			c["calls"] = []any{map[string]any{"to": verifier, "input": "0x", "gasUsed": hexGas(spent)}}
+			c["calls"] = []any{map[string]any{"to": mldsa44, "input": "0x", "gasUsed": hexGas(spent)}}
 		}
 	}
 	var err error
@@ -309,7 +349,7 @@ func TestEstimateVerifier(t *testing.T) {
 		node, _ := replayNode(t, []exchange{trace, simulated(`{"maxUsedGas":"0x38a000"},{"maxUsedGas":"0x93f4"}`), trace})
 		b.node, db.known, db.own = node, known, own
 		op.MaxFeePerGas, op.MaxPriorityFeePerGas = new(big.Int), new(big.Int)
-		gas, err := b.Estimate(context.Background(), op)
+		gas, err := b.Estimate(context.Background(), op, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -430,7 +470,7 @@ func TestRecordedEstimates(t *testing.T) {
 				}
 				use := minedUse(t, rec.Trace)
 				node, sent := replayNode(t, rec.Exchanges)
-				got, err := EstimateGas(context.Background(), node, op, atLeast(knownFor(kind, use)), rec.Block)
+				got, err := EstimateGas(context.Background(), node, op, atLeast(knownFor(kind, use)), state{block: rec.Block})
 				if err != nil {
 					t.Fatal(err)
 				}

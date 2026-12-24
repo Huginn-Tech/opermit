@@ -22,14 +22,14 @@ func TestNames(t *testing.T) {
 			t.Errorf("verifier %q", a)
 		}
 	}
-	if Name(Cupel, "bundler") != "Cupel" || Name(cupel2, "bundler") != "Cupel 2" || Name(cupel2, "account") != "" || Name(Cupel, "contract") != "" {
+	if Name(Cupel, "bundler") != "Cupel" || Name(Cupel2, "bundler") != "Cupel 2" || Name(Cupel2, "account") != "" || Name(Cupel, "contract") != "" {
 		t.Error("the name of the bundler belongs to that role alone")
 	}
 	if Name("0xfb18d10d985d634d2a539144eab7348ed030843e", "paymaster") != "SponsorPaymaster" {
 		t.Error("the paymaster in contracts/src has no name")
 	}
-	const router, erc20 = "0x59ca63b6c1e0b42377edb27d93aa9c1a211f1cb1", "0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c"
-	if Tail(router) != "" || Tail(erc20) != "f47c" || Tail(Cupel) != "" {
+	const router, paymaster = "0x59ca63b6c1e0b42377edb27d93aa9c1a211f1cb1", "0x6a0dad332e9d847d6742550b3fb11903770eea5e"
+	if Tail(router) != "" || Tail(paymaster) != "ea5e" || Tail(Cupel) != "" {
 		t.Error("only a shared name has a tail")
 	}
 }
@@ -41,6 +41,7 @@ func TestFunctions(t *testing.T) {
 		"0x34fcd5be": "executeBatch", "0xb67c23c3": "replaceKeys",
 		"0x755563ad": "setValidator", "0x971604c6": "validateSignature", "0x5ade6633": "verify", "0xfbfae033": "launchToken",
 		"0x15aaf972": "proposeKeyRotation", "0x032303c9": "finalizeKeyRotation", "0x44100591": "cancelKeyRotation",
+		"0x0bd28e3b": "incrementNonce", "0x205c2878": "withdrawTo", "0x39d215c9": "proposeValidatorSwitch", "0xc40be261": "addSessionKey",
 		"0xf165b2fe": "setDailyLimit", "0xd103e95a": "mintLusd", "0xdb6b5246": "depositNative", "0x84f4fc6a": "revokeSessionKey",
 		"0x12345678": "", "": "",
 	} {
@@ -72,7 +73,7 @@ func TestOwnFunctions(t *testing.T) {
 			}
 			signature := strings.NewReplacer("PackedUserOperation", op07, "Signer", "(address,address,bytes32,address)", "Call[]", "(address,uint256,bytes)[]").
 				Replace(f[1] + "(" + strings.Join(types, ",") + ")")
-			if Functions[selector(signature)] != signature && f[1] != "validatePaymasterUserOp" {
+			if Functions[Selector(signature)] != signature && f[1] != "validatePaymasterUserOp" {
 				t.Errorf("%s has no name", signature)
 			}
 			n++
@@ -127,25 +128,61 @@ func TestScheme(t *testing.T) {
 	check := func(to, hash, output string) eth.Call {
 		return eth.Call{To: to, Input: validateSignature + strings.Repeat("0", 64) + hash[2:], Output: output}
 	}
-	reverted := eth.Call{To: mldsa, Input: verify, Output: oneWord, Error: "execution reverted"}
+	verified := func(hash, output string) eth.Call {
+		return eth.Call{To: mldsa, Input: eth.Hex(calldata(Verify, 0, 96, 160, 32, hash)), Output: output}
+	}
+	reverted := verified(hash, oneWord)
+	reverted.Error = "execution reverted"
 	for name, c := range map[string]struct {
 		calls            []eth.Call
 		verifier, scheme string
 	}{
-		"WOTS":                 {[]eth.Call{check(wots, hash, zeroWord)}, wots, WOTS},
-		"WOTS refused":         {[]eth.Call{check(wots, hash, oneWord)}, wots, ""},
-		"WOTS of another hash": {[]eth.Call{check(wots, another, zeroWord)}, wots, ""},
-		"ML-DSA":               {[]eth.Call{{To: mldsa, Input: verify, Output: oneWord}}, mldsa, MLDSA44},
-		"ML-DSA refused":       {[]eth.Call{{To: mldsa, Input: verify, Output: zeroWord}}, mldsa, ""},
-		"ML-DSA reverted":      {[]eth.Call{reverted}, mldsa, ""},
-		"other function":       {[]eth.Call{{To: mldsa, Input: "0x01020304", Output: oneWord}}, mldsa, ""},
-		"ECDSA":                {[]eth.Call{check(other, hash, zeroWord)}, other, ""},
-		"account code":         {[]eth.Call{{To: precompile(0x01)}}, "", ""},
+		"WOTS":                   {[]eth.Call{check(wots, hash, zeroWord)}, wots, WOTS},
+		"WOTS refused":           {[]eth.Call{check(wots, hash, oneWord)}, wots, ""},
+		"WOTS of another hash":   {[]eth.Call{check(wots, another, zeroWord)}, wots, ""},
+		"ML-DSA":                 {[]eth.Call{verified(hash, oneWord)}, mldsa, MLDSA44},
+		"ML-DSA rejected":        {[]eth.Call{verified(hash, zeroWord)}, mldsa, ""},
+		"ML-DSA of another hash": {[]eth.Call{verified(another, oneWord)}, mldsa, ""},
+		"ML-DSA reverted":        {[]eth.Call{reverted}, mldsa, ""},
+		"other function":         {[]eth.Call{{To: mldsa, Input: "0x01020304", Output: oneWord}}, mldsa, ""},
+		"ECDSA":                  {[]eth.Call{check(other, hash, zeroWord)}, other, ""},
+		"account code":           {[]eth.Call{{To: precompile(0x01)}}, "", ""},
 	} {
 		// The verifier may be called from further down.
 		verifier, scheme := identify(&eth.Call{Calls: []eth.Call{{Calls: c.calls}}}, hash, nil)
 		if verifier != c.verifier || scheme != c.scheme {
 			t.Errorf("%s: %s %q", name, verifier, scheme)
+		}
+	}
+	for answer, yes := range map[string]bool{oneWord: true, zeroWord: false} {
+		if s := stopped(&eth.Call{Calls: []eth.Call{verified(another, answer)}}); (s == nil) != yes {
+			t.Errorf("stopped by the answer %s: %+v", answer, s)
+		}
+	}
+}
+
+// Block 154974: an ECDSA and an ML-DSA-44 signature. The input of the verifier
+// is recorded up to the end of the message.
+func TestHybrid(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(*eth.Call)
+		scheme string
+	}{
+		"as recorded":    {func(*eth.Call) {}, MLDSA44},
+		"rejected":       {func(c *eth.Call) { c.Output = zeroWord }, ""},
+		"another scheme": {func(c *eth.Call) { c.Input = VerifyWithKey + oneWord[2:] + c.Input[74:] }, ""},
+		"another hash":   {func(c *eth.Call) { c.Input = c.Input[:len(c.Input)-2] + "00" }, ""},
+	} {
+		fx := load(t, "154974")
+		walk(&fx.Trace, func(x *eth.Call) bool {
+			if callSelector(x) == VerifyWithKey {
+				c.change(x)
+			}
+			return true
+		})
+		r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+		if err != nil || r.Ops[0].Scheme != c.scheme || r.Ops[0].Verifier != "0x40df7e23f0ff67f6819169c1e77e61bd4541e117" {
+			t.Errorf("%s: scheme %q, %v", name, r.Ops[0].Scheme, err)
 		}
 	}
 }

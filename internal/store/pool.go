@@ -106,6 +106,23 @@ func (db *DB) MovePoolOp(ctx context.Context, hash, from, to, reason string) (bo
 	return tag.RowsAffected() == 1, err
 }
 
+// Service is what the bundler did in the last day.
+type Service struct {
+	Ops    int // accepted and included
+	Median int // seconds from one to the other
+}
+
+// Shows says whether there are enough operations for a median.
+func (s Service) Shows() bool { return s.Ops >= 10 }
+
+func (db *DB) Service(ctx context.Context, entryPoint string) (s Service, err error) {
+	err = db.pool.QueryRow(ctx, `
+		select count(*), coalesce(round(percentile_cont(0.5) within group (order by extract(epoch from b.block_time - p.received)))::int, 0)
+		from pool p join ops o on o.hash = p.hash join bundles b on b.tx_hash = o.tx_hash
+		where p.received > now() - interval '1 day' and p.state = 'included' and `+included+` and b.entry_point = $1`, entryPoint).Scan(&s.Ops, &s.Median)
+	return s, err
+}
+
 // PrunePool deletes operations that were finished three days ago, and losses
 // of that age.
 func (db *DB) PrunePool(ctx context.Context) error {
@@ -153,7 +170,7 @@ func (db *DB) Banned(ctx context.Context, entryPoint, sender, factory, paymaster
 		group by blamed having blamed = $1 or count(*) >= 3 and count(*) * 10 > (
 			select count(*) from ops o join bundles b using (tx_hash)
 			where (o.factory = blamed or o.paymaster = blamed) and b.entry_point = $4
-				and o.outcome in ('success', 'failed') and b.block_time > now() - interval '1 day')
+				and `+included+` and b.block_time > now() - interval '1 day')
 		limit 1`,
 		sender, factory, paymaster, entryPoint).Scan(&banned)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -186,29 +203,31 @@ func (db *DB) SponsorSpent(ctx context.Context, entryPoint, paymaster string) (u
 	err := db.pool.QueryRow(ctx, `
 		select least(coalesce(sum(o.gas_cost), 0), 9e18)::bigint
 		from ops o join bundles b using (tx_hash)
-		where o.paymaster = $2 and b.entry_point = $1 and o.outcome in ('success', 'failed')
+		where o.paymaster = $2 and b.entry_point = $1 and `+included+`
 			and b.block_time > now() - interval '1 day'`, entryPoint, paymaster).Scan(&wei)
 	return wei, err
 }
 
-// SponsoredSender returns the factory an included operation created an account
-// with, if one did, and how many operations the paymaster paid for it in the
-// last day.
-func (db *DB) SponsoredSender(ctx context.Context, entryPoint, paymaster, sender string) (factory string, ops int, err error) {
-	err = db.pool.QueryRow(ctx, `
-		select coalesce(max(o.factory), ''),
-			count(*) filter (where o.paymaster = $2 and b.block_time > now() - interval '1 day')
+// SponsoredOps returns how many operations a paymaster paid for an account in
+// the last day.
+func (db *DB) SponsoredOps(ctx context.Context, entryPoint, paymaster, sender string) (int, error) {
+	var ops int
+	err := db.pool.QueryRow(ctx, `
+		select count(*)
 		from ops o join bundles b using (tx_hash)
-		where o.sender = $3 and b.entry_point = $1 and o.outcome in ('success', 'failed')`,
-		entryPoint, paymaster, sender).Scan(&factory, &ops)
-	return factory, ops, err
+		where o.sender = $3 and o.paymaster = $2 and b.entry_point = $1
+			and b.block_time > now() - interval '1 day' and `+included, entryPoint, paymaster, sender).Scan(&ops)
+	return ops, err
 }
 
 // KnownGas returns the gas validateUserOp is known to use in operations like
 // this one, or 0. It looks for included operations with, in this order, the
 // same sender and signature size, the same factory and size, the same size
-// alone when that is above 200 bytes, and the same sender. Only the canonical
-// EntryPoint counts: on another one operations can cost nothing.
+// alone when that is above 200 bytes, that size on another EntryPoint, and the
+// same sender. Only the canonical EntryPoint counts otherwise, as on another one
+// operations can cost nothing: there a known verifier must have accepted the
+// signature. That helps a wallet that moves to the canonical EntryPoint with a
+// new factory.
 //
 // Except for the sender's own, one of these can be built to use more than it
 // has to, so the most any used counts only up to twice the median of their
@@ -218,20 +237,27 @@ func (db *DB) KnownGas(ctx context.Context, entryPoint, sender, factory string, 
 		with canonical as (
 			select o.sender, o.factory, o.signature_bytes as size, o.validation_gas as gas
 			from ops o join bundles b using (tx_hash)
-			where b.entry_point = $1 and o.outcome in ('success', 'failed') and (o.sender = $2 or o.factory = $3)
+			where b.entry_point = $1 and `+included+` and (o.sender = $2 or o.factory = $3)
 		), made as (
 			select max(gas) as gas from canonical where factory = $3 and size = $4 group by sender
 		), alike as (
 			select max(gas) as gas from (
 				select o.sender, o.validation_gas as gas from ops o join bundles b using (tx_hash)
 				where o.signature_bytes = $4 and $4 > 200 and b.entry_point = $1
-					and o.outcome in ('success', 'failed') limit 5000) o
+					and `+included+` limit 5000) o
+			group by sender
+		), elsewhere as (
+			select max(gas) as gas from (
+				select o.sender, o.validation_gas as gas from ops o
+				where o.signature_bytes = $4 and $4 > 200 and o.scheme is not null
+					and `+included+` limit 5000) o
 			group by sender
 		), known as (
 			select 1 as place, max(gas) as gas from canonical where sender = $2 and size = $4
 			union all select 2, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from made
 			union all select 3, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from alike
-			union all select 4, max(gas) from canonical where sender = $2
+			union all select 4, least(max(gas), 2 * percentile_disc(0.5) within group (order by gas)) from elsewhere
+			union all select 5, max(gas) from canonical where sender = $2
 		)
 		select gas, place = 1 from known where gas > 0 order by place limit 1`,
 		entryPoint, sender, factory, signatureBytes).Scan(&gas, &own)

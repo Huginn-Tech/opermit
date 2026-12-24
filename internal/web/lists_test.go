@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"html"
 	"math"
 	"net/http"
@@ -94,16 +95,35 @@ func TestFilterText(t *testing.T) {
 		{"verifier", "none", "None"},
 		{"verifier", "0x40df7e23f0ff67f6819169c1e77e61bd4541e117", "0x40df…e117"},
 		{"reason", "none", "No reason given"},
-		{"reason", "AA25 invalid account nonce", "AA25 invalid account nonce"},
-		{"reason", strings.Repeat("é", 1000), strings.Repeat("é", 79) + "…"},
+		{"reason", "AA25 invalid account nonce", "AA25 Invalid nonce"},
+		{"reason", "execution reverted", "Call reverted"},
+		{"reason", "Faucet: nothing to claim", "Nothing to claim"},
+		{"reason", strings.Repeat("É", 1000), strings.Repeat("É", 79) + "…"},
 		{"outcome", "included", "Included"},
 		{"call", "0xa9059cbb", "transfer"},
 		{"call", "0x12345678", "0x12345678"},
 		{"day", "2026-12-20", "20 Dec"},
 	} {
 		i := slices.IndexFunc(filterKinds, func(k filterKind) bool { return k.Key == c.key })
-		if got := filterKinds[i].text(c.value); got != c.want {
+		if got := filterKinds[i].text(c.value, nil); got != c.want {
 			t.Errorf("%s=%s: %q, want %q", c.key, c.value, got, c.want)
+		}
+	}
+}
+
+// A message has the name that the list of reasons gives it, and one that no
+// operation has stays out of the title.
+func TestChosen(t *testing.T) {
+	reasons := []store.Failure{{Raw: "AA24 signature error", Outcomes: []string{aa.Failed}}, {Outcomes: []string{aa.Failed}}}
+	for q, want := range map[string]string{
+		"":                            "",
+		"outcome=failed&size=2420":    "Signature size: 2,420 bytes · Status: Failed · ",
+		"reason=AA24+signature+error": "Reason: AA24 signature error · ",
+		"reason=none&before=9.0x1.0":  "Reason: No reason given · ",
+		"reason=Moved&payer=none":     "Fee payer: Not charged · ",
+	} {
+		if values, _ := url.ParseQuery(q); chosen(values, reasons) != want {
+			t.Errorf("%s: %q", q, chosen(values, reasons))
 		}
 	}
 }
@@ -227,7 +247,7 @@ func TestMenus(t *testing.T) {
 	s, ctx, status := &server{}, context.Background(), store.Status{Ops: 1}
 	reasons, parties := make([]store.Failure, 1000), make([]store.Party, 1000)
 	for i := range reasons {
-		reasons[i].Raw = num(i) + strings.Repeat("'", 1000)
+		reasons[i] = store.Failure{Raw: num(i) + strings.Repeat("'", 1000), Outcomes: []string{aa.Failed}}
 		parties[i].Address = num(i)
 	}
 	kept(ctx, &s.cache, status, "reasons", func(context.Context) ([]store.Failure, error) { return reasons, nil })
@@ -249,6 +269,46 @@ func TestMenus(t *testing.T) {
 				t.Errorf("%d reasons, %q", n, m.Text)
 			}
 		}
+	}
+}
+
+// The list of accounts ends at 1,000. Their number does not.
+func TestAccountTotal(t *testing.T) {
+	s, ctx, status := &server{}, context.Background(), store.Status{Head: 100, Ops: 3}
+	h := s.handler()
+	parties := make([]store.Party, 1000)
+	for i := range parties {
+		parties[i] = store.Party{Address: fmt.Sprintf("0x%040x", i), Ops: 1, Fees: "0"}
+	}
+	cached(ctx, &s.cache, "status", func(context.Context) (store.Status, error) { return status, nil })
+	kept(ctx, &s.cache, status, "overview", func(context.Context) (store.Overview, error) { return store.Overview{Accounts: 16667}, nil })
+	kept(ctx, &s.cache, status, "rank account", func(context.Context) ([]store.Party, error) { return parties, nil })
+	kept(ctx, &s.cache, status, "rank factory", func(context.Context) ([]store.Party, error) { return parties[:9], nil })
+	body := get(h, "/accounts").Body.String()
+	for _, want := range []string{"16,667 accounts", "of 16,667", "9 factories"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("no %q", want)
+		}
+	}
+}
+
+func TestDailyOps(t *testing.T) {
+	busy, quiet := string(dailyOps([]int{0, 40, 20, 1})), string(dailyOps([]int{0, 1, 0, 0}))
+	today := time.Now().UTC()
+	on := func(before int) string { return day(today.AddDate(0, 0, -before)) }
+	for _, want := range []string{
+		`class="none" data-tip="` + on(3) + "\n0 operations", `height="27" data-tip="` + on(2) + "\n40 operations",
+		`height="14" data-tip="` + on(1), `height="2" data-tip="` + on(0) + "\n1 operation\"", "Last 4 days, most on " + on(2) + ", 40 operations",
+	} {
+		if !strings.Contains(busy, want) {
+			t.Errorf("no %q in %s", want, busy)
+		}
+	}
+	if !strings.Contains(quiet, `height="27"`) {
+		t.Error("every row has a scale of its own:", quiet)
+	}
+	if none := string(dailyOps(make([]int, 4))); strings.Contains(none, "height") {
+		t.Error("columns for nothing:", none)
 	}
 }
 

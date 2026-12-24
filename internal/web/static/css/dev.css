@@ -42,7 +42,7 @@
 .dev .map h2:last-child { margin-bottom: -10px; }
 .dev .map a { display: block; padding: 0 11px; border-radius: var(--r2); font-size: 13px; line-height: 23px; color: var(--ink2); white-space: nowrap; }
 .dev .map h2 a { font: 600 12px/22px var(--sans); color: var(--ink); }
-.dev .map .mono { font-size: 12px; }
+.dev .map .mono { padding-right: 0; font-size: 11.5px; letter-spacing: -.2px; }
 .dev .map a:hover { color: var(--link); }
 .dev .map nav { scroll-target-group: auto; }
 .dev .map a:target-current { background: var(--over); color: var(--ink); }
@@ -125,7 +125,7 @@
 .dev .codes h3 { font: 500 13px/26px var(--sans); }
 .dev .codes dl { columns: 2; column-gap: 40px; }
 .dev .codes dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); break-inside: avoid; }
-.dev .codes.fields dl div { grid-template-columns: 128px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
+.dev .codes.fields dl div { grid-template-columns: 144px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
 .dev .codes dd { color: var(--ink2); }
 .dev .codes dd code { font-size: 12px; }
 
@@ -135,7 +135,8 @@
 .dev .langs > * { display: none; }
 .dev .first:has([value="typescript"]:checked) .langs > .typescript,
 .dev .first:has([value="go"]:checked) .langs > .go,
-.dev .first:has([value="curl"]:checked) .langs > .curl { display: block; }
+.dev .first:has([value="curl"]:checked) .langs > .curl,
+.dev .first:has([value="own"]:checked) .langs > .own { display: block; }
 .dev .seg label { position: relative; }
 .dev .first { padding-bottom: 14px; }
 .dev .step { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 6px 24px; }
@@ -231,6 +232,7 @@
   .dev .about { grid-template-columns: minmax(0, 1fr); }
   .dev .about > .code { grid-column: 1; }
   .dev .terms { display: none; }
+  .dev .codes.fields dl { columns: 1; }
   .dev .needs { grid: none; }
   .dev .needs > div:nth-child(n):not(:last-child) { border-bottom-color: var(--line); }
 }
@@ -278,6 +280,10 @@
   .dev .schemes .t-bytes::after { content: " bytes"; }
   .dev .schemes .t-by { display: none; }
   .dev .keys div { grid-template-columns: minmax(0, 1fr); margin-bottom: 6px; line-height: 20px; }
+}
+@media (max-width: 480px) {
+  .dev .first :is(.acts, .seg) { width: 100%; }
+  .dev .first .seg label { flex: auto; padding: 0; }
 }
 @media (max-width: 374px) {
   .dev .network div:first-child dt { display: none; }

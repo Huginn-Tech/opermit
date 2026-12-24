@@ -41,6 +41,7 @@ func TestDetailsAreEscaped(t *testing.T) {
 		p := opOf(o, map[string]string{"callData": evil, "signature": evil, "callGasLimit": evil, "sender": evil})
 		p.Related = store.Related{Position: 1, Total: 2, Newer: &o, Older: &o, Neighbours: []store.Op{o}, Alike: 2, NonceUsed: &o, Created: &o, LastNonce: evil}
 		p.Attempts = []store.Op{o, o}
+		p.Moved = transfers{[]transfer{{store.Transfer{Token: evil, From: evil, To: evil, Value: evil}, bundle.TokenInfo{Symbol: evil}}, {Transfer: store.Transfer{TokenID: evil}}}, 2}
 		group := groupOf([]store.Op{o})
 		for name, html := range map[string]string{
 			"op": drawn(t, s, "op", p), "tx": drawn(t, s, "tx", txPage{Op: o, group: group}), "block": drawn(t, s, "block", blockPage{group: group, Number: 7, Hash: evil}),
@@ -148,5 +149,31 @@ func TestGroup(t *testing.T) {
 	}
 	if g.Total != 3 || g.Accounts != 2 || g.Bundles != 2 || g.Failed != 1 || g.Reverted != 1 || g.Charged != 2 || g.Fees != "15" || g.Gas != 1<<24+4 {
 		t.Errorf("%+v", g)
+	}
+}
+
+func TestMessage(t *testing.T) {
+	for _, c := range []struct{ to, data, want string }{
+		{identity, "Signed with an ML-DSA-44 key", "Signed with an ML-DSA-44 key"},
+		{someone, "Signed with an ML-DSA-44 key", ""},
+		{identity, "", ""},
+		{identity, "one\ntwo", ""},
+		{identity, "turned \u202eround", ""},
+		{identity, "\xa9\x05\x9c\xbb", ""},
+		{identity, strings.Repeat("a", 101), ""},
+	} {
+		if got := (asked{To: c.to, Data: []byte(c.data)}).Message(); got != c.want {
+			t.Errorf("%q to %s: %q", c.data, c.to, got)
+		}
+	}
+	for selector, message := range map[string]bool{"0x5369676e": true, "0xdeadbeef": false} {
+		list := string(call(store.Op{Sender: someone, Call: &aa.Call{Kind: "call", To: []string{identity}, Selector: selector}}, ""))
+		if strings.Contains(list, "Message") != message || strings.Contains(list, selector) == message {
+			t.Error(list)
+		}
+	}
+	var line strings.Builder
+	if err := parts.ExecuteTemplate(&line, "request", asked{To: identity, Value: "5000000000000000000", Data: []byte("hello")}); err != nil || !strings.Contains(line.String(), "5 QMS") {
+		t.Error(line.String(), err)
 	}
 }

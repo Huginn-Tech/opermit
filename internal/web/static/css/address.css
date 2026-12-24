@@ -92,6 +92,21 @@ a.give:hover { color: var(--link); }
 @media (max-width: 1260px) {
   .who .adr ~ .n:has(+ .give) { display: none; }
 }
+/* on a phone the verifier stands under the size, and the precompiles are on
+   the page of each operation */
+@media (max-width: 767px) {
+  .siz.wide { --min: 0; }
+  .siz.wide :is(thead, tbody) { display: block; }
+  .siz.wide tr { display: grid; grid-template-columns: minmax(0, 1fr) 98px 74px; }
+  .siz.wide :is(th, td):nth-child(n) { width: auto; }
+  .siz.wide :is(th:nth-child(2), th:nth-child(3), td:nth-child(3)) { display: none; }
+  .siz.wide .opt { position: static; clip-path: none; }
+  .siz.wide th:nth-child(n) { padding-top: 12px; }
+  .siz.wide tbody tr { padding-block: 5px; }
+  .siz.wide tr + tr { border-top: 1px solid var(--line); }
+  .siz.wide td:nth-child(n) { height: 32px; padding-block: 0; border-bottom: 0; line-height: 32px; }
+  .siz.wide td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+}
 /* the head takes a second line when it has several marks */
 @media (max-width: 1240px) {
   .sec.id:has(.addr) { flex-wrap: wrap; row-gap: 6px; height: auto; min-height: 56px; padding-block: 10px; }
@@ -104,4 +119,7 @@ a.give:hover { color: var(--link); }
 @media (min-width: 1101px) and (max-width: 1240px) {
   #totals > div { padding-inline: 9px; }
   #totals .fig { gap: 4px; }
+}
+@media (max-width: 359px) {
+  .who .facts > div { grid-template-columns: 88px minmax(0, 1fr); gap: 4px; }
 }

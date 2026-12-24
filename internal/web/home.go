@@ -29,17 +29,14 @@ type homePage struct {
 
 type homeData struct {
 	store.Overview
-	Status    store.Status // that all of this was loaded with
-	Sponsored string       // percent of all operations
-	Gas       gasShare
-	Trends    struct{ Ops, Accounts, Sponsored, Share template.HTML }
+	Status store.Status // that all of this was loaded with
+	Totals []total
 
 	Signatures  []written
 	Sizes       []sizeRow // the five used most, the most expensive first
 	SizeCount   int
 	Latest      opTable
 	Days, Hours activityChart
-	Week        activityChart // the days on a phone
 	Reasons     []reasonRow
 	ReasonCount int
 	Payers      template.HTML
@@ -47,7 +44,13 @@ type homeData struct {
 	receipt     string // hash of an operation that has one
 }
 
-type example struct{ Name, Href string }
+// total is a figure at the top, with how it grew over the last days.
+type total struct {
+	ID, Name, Tip, Href string
+	N                   int
+	Note                string
+	Trend               template.HTML
+}
 
 // written is a signature drawn from its bytes.
 type written struct {
@@ -84,13 +87,13 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	blocks, err := cached(ctx, &s.cache, fmt.Sprint("blocks ", status.Head), func(ctx context.Context) ([]store.RecentBlock, error) { return s.db.Blocks(ctx, 14) })
+	blocks, err := cached(ctx, &s.cache, fmt.Sprint("blocks ", status.Head), func(ctx context.Context) ([]store.RecentBlock, error) { return s.db.Blocks(ctx, status.Head, 14) })
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", page{
-		Title: "Cupel · ERC-4337 smart accounts on QMS Testnet", Heading: "Smart accounts on QMS Testnet", Status: showing(status, data.Status),
+		Title: "Cupel · ERC-4337 smart accounts on QMS Network", Heading: "Smart accounts on QMS Network", Status: showing(status, data.Status),
 		Data: homePage{data, latest(blocks, status.Finalized), r.Host, apiCalls("https://"+r.Host, data.receipt)},
 	})
 }
@@ -101,16 +104,14 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	if d.Overview, err = s.overview(ctx, status); err != nil {
 		return nil, err
 	}
-	d.Sponsored = pct(float64(d.ByPaymaster), float64(d.Ops))
-	d.Gas = gasShareOf(d.Overview)
-	d.drawTrends()
+	d.Totals = totals(d.Overview)
 	d.drawPayers()
 
 	ops, err := s.db.List(ctx, store.Filter{}, maxDots+1)
 	if err != nil {
 		return nil, err
 	}
-	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: "op account call status sig vgas fee payer age"}
+	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: allColumns}
 	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
 		d.receipt = ops[i].Hash
 	}
@@ -122,15 +123,15 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	if err != nil {
 		return nil, err
 	}
-	totals, err := s.totals(ctx, status)
+	included, err := s.totals(ctx, status)
 	if err != nil {
 		return nil, err
 	}
-	d.SizeCount = totals.Sizes
+	d.SizeCount = included.Sizes
 	if d.Signatures, err = s.latestSignatures(ctx, ops, sizes); err != nil {
 		return nil, err
 	}
-	d.Sizes = mostUsed(sizes, d.Signatures)
+	d.Sizes = mostUsed(sizes)
 
 	reasons, err := s.failures(ctx, status)
 	if err != nil {
@@ -156,45 +157,33 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	return d, nil
 }
 
-// drawTrends draws the figures as they stood at the end of each of the last
-// days, so that today's column is the figure beside it.
-func (d *homeData) drawTrends() {
+// totals are the figures of the whole index. The columns beside each are the
+// same figure at the end of each of the last days, so that today's column is
+// the figure itself.
+func totals(v store.Overview) []total {
 	const n = 7 // over more days the first ones are too low to see
-	added := d.Overview.Days[store.Days-n:]
-	so := make([]store.DayFigures, n)
-	sum := store.DayFigures{Ops: d.Ops, Accounts: d.Accounts, Sponsored: d.ByPaymaster, ValidationGas: d.ValidationGas, GasUsed: d.GasUsed}
-	for i := n - 1; i >= 0; i-- {
-		so[i] = sum
-		sum.Ops -= added[i].Ops
-		sum.Accounts -= added[i].Accounts
-		sum.Sponsored -= added[i].Sponsored
-		sum.ValidationGas -= added[i].ValidationGas
-		sum.GasUsed -= added[i].GasUsed
-	}
-	draw := func(top float64, column func(so, added store.DayFigures) (float64, string)) template.HTML {
-		values, tips := make([]float64, n), make([]string, n)
-		for i := range values {
-			value, tip := column(so[i], added[i])
-			values[i], tips[i] = value, day(added[i].Date)+"\n"+tip
+	share := func(part int) string { return pct(float64(part), float64(v.Ops)) }
+	draw := func(now int, noun string, added func(store.DayFigures) int) template.HTML {
+		values, tips, label := make([]float64, n), make([]string, n), make([]string, n)
+		at := now
+		for i := n - 1; i >= 0; i-- {
+			d := v.Days[store.Days-n+i]
+			values[i], label[i] = float64(at), num(at)
+			tips[i] = day(d.Date) + "\n" + plural(at, noun) + "\n" + num(added(d)) + " that day"
+			at -= added(d)
 		}
-		return drawColumns(values, tips, top, "The figure on each of the last "+num(n)+" days")
+		return drawColumns(values, tips, float64(now), "Last "+num(n)+" days: "+strings.Join(label, "; "))
 	}
-	count := func(noun string, of func(store.DayFigures) int) template.HTML {
-		return draw(float64(of(so[n-1])), func(so, added store.DayFigures) (float64, string) {
-			return float64(of(so)), plural(of(so), noun) + "\n" + num(of(added)) + " that day"
-		})
+	return []total{
+		{"operations", "User operations", "An operation sent in two bundles counts twice", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
+			draw(v.Ops, "operation", func(d store.DayFigures) int { return d.Ops })},
+		{"accounts", "Accounts", "In 24h: accounts that sent a user operation in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
+			draw(v.Accounts, "account", func(d store.DayFigures) int { return d.Accounts })},
+		{"sponsored", "Sponsored operations", "Fee paid by a paymaster", "/operations?payer=" + store.PaidByPaymaster, v.ByPaymaster, share(v.ByPaymaster),
+			draw(v.ByPaymaster, "sponsored operation", func(d store.DayFigures) int { return d.Sponsored })},
+		{"post-quantum", "Post-quantum operations", "With an accepted " + aa.MLDSA44 + ", " + aa.LMS + " or " + aa.WOTS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
+			draw(v.PostQuantum, "post-quantum operation", func(d store.DayFigures) int { return d.PostQuantum })},
 	}
-	d.Trends.Ops = count("operation", func(f store.DayFigures) int { return f.Ops })
-	d.Trends.Accounts = count("account", func(f store.DayFigures) int { return f.Accounts })
-	d.Trends.Sponsored = count("sponsored operation", func(f store.DayFigures) int { return f.Sponsored })
-	d.Trends.Share = draw(100, func(so, added store.DayFigures) (float64, string) {
-		share := store.Share(so.ValidationGas, so.GasUsed)
-		tip := pct(share, 100) + " of gas"
-		if added.GasUsed > 0 {
-			tip += "\n" + pct(added.ValidationGas, added.GasUsed) + " that day"
-		}
-		return share, tip
-	})
 }
 
 func (d *homeData) drawPayers() {
@@ -218,15 +207,7 @@ func (d *homeData) drawPayers() {
 func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, now time.Time) error {
 	marks := make([]activityOp, len(ops))
 	for i, o := range ops {
-		result := word(o.Outcome)
-		if why := o.Why(); why != nil && why.Label != "" {
-			result += ", " + why.Label
-		}
-		tip := fmt.Sprintf("%s, %s\n%s\n%s-byte signature", short(cmp.Or(o.Hash, o.TxHash)), utc(o.Time), result, num(o.SignatureBytes))
-		if o.ValidationGas > 0 {
-			tip += "\n" + num(o.ValidationGas) + " validation gas"
-		}
-		marks[i] = activityOp{ID: o.TxHash[:18] + "-" + strconv.Itoa(o.Index), Time: o.Time, Gas: o.ValidationGas, Outcome: o.Outcome, Link: path(o), Tip: tip}
+		marks[i] = activityMark(o)
 	}
 	since := func(t time.Time) []activityOp {
 		n := slices.IndexFunc(marks, func(m activityOp) bool { return m.Time.Before(t) })
@@ -235,7 +216,7 @@ func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, 
 		}
 		return marks[:n]
 	}
-	a := activity{Now: now, Width: 770, Height: 198, List: "/operations?day=", Days: store.Days}
+	a := activity{Now: now, Width: 770, Phone: 308, Height: 198, List: "/operations?day=", Days: store.Days}
 	a.Marks = since(now.Truncate(24*time.Hour).AddDate(0, 0, 1-store.Days))
 	if len(a.Marks) > maxDots {
 		var err error
@@ -244,10 +225,7 @@ func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, 
 		}
 	}
 	d.Days = a.Draw()
-	phone := a // it has no room for more days
-	phone.Days, phone.Width = 7, 308
-	d.Week = phone.Draw()
-	a.Days, a.Marks = 0, since(now.Add(-24*time.Hour))
+	a.Days, a.Phone, a.Marks = 0, 0, since(now.Add(-24*time.Hour))
 	d.Hours = a.Draw()
 	return nil
 }
@@ -315,8 +293,6 @@ func apiCalls(base, receipt string) []apiCall {
 	}
 }
 
-// ---------- validation gas ----------
-
 // gasShare is the validation gas of all accounts beside all gas used.
 type gasShare struct{ Percent, Validation, Used string }
 
@@ -336,20 +312,13 @@ type sizeRow struct {
 	Bytes int
 	store.Cost
 	Part    bool
-	Drawn   bool // the home page draws a signature of this size
 	Href    string
 	Checked template.HTML // what checked the signatures
 	Percent string
 	Bar     template.HTML
 	Also    template.HTML // the precompiles called
-	Ends    [2]end        // lowest and highest
-}
-
-// end is an extreme value with its operation.
-type end struct {
-	Gas int64
-	Op  store.Op
-	Tip string
+	Key     string        // where the public key is
+	OwnKey  bool          // the row of the size does not say so for this part
 }
 
 func newSizeRow(bytes int, c store.Cost, query string) sizeRow {
@@ -359,13 +328,6 @@ func newSizeRow(bytes int, c store.Cost, query string) sizeRow {
 		r.Percent = "–"
 	case c.Share < 0.05:
 		r.Percent = "<0.1%"
-	}
-	for i, e := range []struct {
-		side string
-		gas  int64
-		op   store.Op
-	}{{"Lowest", c.Low, c.Lowest}, {"Highest", c.High, c.Highest}} {
-		r.Ends[i] = end{e.gas, e.op, e.side + ", " + day(e.op.Time) + "\n" + short(cmp.Or(e.op.Hash, e.op.TxHash))}
 	}
 	return r
 }
@@ -446,7 +408,7 @@ func checkers(parts []store.Cost) (text, list string) {
 }
 
 // mostUsed are the five sizes with the most operations.
-func mostUsed(sizes []store.Size, drawn []written) []sizeRow {
+func mostUsed(sizes []store.Size) []sizeRow {
 	sizes = slices.Clone(sizes)
 	slices.SortStableFunc(sizes, func(a, b store.Size) int { return b.Ops - a.Ops })
 	sizes = sizes[:min(5, len(sizes))]
@@ -455,7 +417,6 @@ func mostUsed(sizes []store.Size, drawn []written) []sizeRow {
 	for _, s := range sizes {
 		r := newSizeRow(s.Bytes, s.Cost, "")
 		r.Bar = drawBar(s.Median, sizes[0].Median, gasTone(s.Median))
-		r.Drawn = slices.ContainsFunc(drawn, func(w written) bool { return w.SignatureBytes == s.Bytes })
 		if len(s.Parts) == 1 {
 			r.Checked = cmp.Or(signedWith(s.Scheme, s.Latest), dash)
 		} else {
@@ -500,7 +461,10 @@ func (s *server) validation(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	s.render(w, r, http.StatusOK, "validation", page{Title: "Validation · Cupel", Heading: "Validation", Menu: "Validation", Status: showing(status, data.Status), Data: data})
+	s.render(w, r, http.StatusOK, "validation", page{
+		Title: "Validation · Cupel", Heading: "Validation", Menu: "Validation", Status: showing(status, data.Status), Data: data,
+		Description: "Gas that signature checks take on QMS Testnet, by signature size, scheme and verifier.",
+	})
 }
 
 func (s *server) loadValidation(ctx context.Context, status store.Status) (*validationPage, error) {
@@ -549,7 +513,7 @@ func costRows(sizes []store.Size) []sizeRow {
 	var rows []sizeRow
 	for _, s := range sizes {
 		whole := newSizeRow(s.Bytes, s.Cost, "")
-		whole.Also = precompiles(s.Cost)
+		whole.Also, whole.Key = precompiles(s.Cost), keyWords[keyOf(s.Parts...)]
 		if len(s.Parts) == 1 {
 			whole.Checked = checkedBy(s.Parts[0])
 			rows = append(rows, whole)
@@ -560,12 +524,42 @@ func costRows(sizes []store.Size) []sizeRow {
 		rows = append(rows, whole)
 		for _, p := range s.Parts {
 			r := newSizeRow(s.Bytes, p, "&verifier="+cmp.Or(p.Verifier, store.None))
-			r.Part, r.Checked = true, checkedBy(p)
+			r.Part, r.Checked, r.Key = true, checkedBy(p), keyWords[keyOf(p)]
+			r.OwnKey = r.Key != whole.Key
 			rows = append(rows, r)
 		}
 	}
 	return rows
 }
+
+// keyOf says where the public key was for a signature check: "call" when the
+// account handed it to the verifier, "stored" when it was on the chain before,
+// or "" when that is not known or not the same for all.
+func keyOf(parts ...store.Cost) string {
+	key := ""
+	for i, p := range parts {
+		of := ""
+		if p.Scheme == aa.WOTS || p.Scheme == aa.LMS { // both keep a root
+			of = "stored"
+		}
+		for _, c := range p.Latest.ValidationCalls {
+			switch {
+			case p.Verifier == "" || c.To != p.Verifier:
+			case c.Selector == aa.VerifyWithKey:
+				of = "call"
+			case c.Selector == aa.Verify:
+				of = "stored"
+			}
+		}
+		if i > 0 && of != key {
+			return ""
+		}
+		key = of
+	}
+	return key
+}
+
+var keyWords = map[string]string{"call": "In the call", "stored": "Stored"}
 
 // precompiles says which ones the validations called, and how often when that
 // was more than a few times. The scheme stands before them.

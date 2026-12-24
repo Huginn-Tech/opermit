@@ -1,15 +1,14 @@
 {{define "main"}}{{with .Data}}
 <section class="sheet">
-  <header class="sec id"><h2>{{num .Number}}</h2>{{copy (print .Number) "block number"}}<span id="finality" data-live="{{.Number}}">{{finality .Number $.Status.Finalized}}</span>
+  <header class="sec id">{{if .Hash}}<span class="hash">{{.Hash}}</span>{{copy .Hash "block hash"}}{{else}}<h2>{{num .Number}}</h2>{{copy (print .Number) "block number"}}{{end}}<span id="finality" data-live="{{.Number}}">{{finality .Number $.Status.Finalized}}</span>
     <div class="acts">
       {{if .Number}}<a class="btn square" href="/block/{{.Prev}}" aria-label="Previous block" data-tip="Previous block">{{icon "prev"}}</a>{{else}}<span class="btn square">{{icon "prev"}}</span>{{end}}
       <span id="next"{{if lt .Number $.Status.Head}}><a class="btn square" href="/block/{{.Next}}" aria-label="Next block" data-tip="Next block">{{icon "next"}}</a>{{else}} data-live="head"><span class="btn square">{{icon "next"}}</span>{{end}}</span>
-      <button class="btn" type="button" data-copy="{{$.Base}}/block/{{.Number}}">{{icon "link"}}Copy link</button>
+      <button class="btn" type="button" data-copy="{{$.Base}}/block/{{.Number}}">{{icon "link"}}Copy link</button><a class="btn" href="/api/v1/operations?block={{.Number}}">JSON</a>
     </div>
   </header>
   <dl class="facts">
     {{if not .Time.IsZero}}<div><dt>Time</dt><dd>{{utc .Time}}{{if ge .Wait 0}}<span class="dim">{{plural .Wait "second"}} after the previous block</span>{{end}}<span class="note">{{age .Time " ago"}}</span></dd></div>{{end}}
-    {{with .Hash}}<div><dt>Hash</dt><dd><span class="mono">{{.}}</span>{{copy . "block hash"}}</dd></div>{{end}}
     {{if not .Ops}}<div><dt>User operations</dt><dd>0</dd></div>{{end}}
   </dl>
   {{if .Ops}}<div class="figs">
@@ -25,7 +24,7 @@
   {{.Table "op tx account call status sig vgas fee age"}}
 </section>{{end}}
 {{if .Near.Ops}}<section class="sheet">
-  <header class="sec"><h2>Operations in nearby blocks</h2><a class="lk" href="/blocks">All blocks</a></header>
+  <header class="sec"><h2>Nearest operations</h2><a class="lk" href="/blocks">All blocks</a></header>
   {{.Near.Table "op block account call status sig vgas fee age"}}
 </section>{{end}}
 {{end}}{{end}}

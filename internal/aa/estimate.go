@@ -10,7 +10,7 @@ import (
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
 
-var postOp = selector("postOp(uint8,bytes,uint256,uint256)")
+var postOp = Selector("postOp(uint8,bytes,uint256,uint256)")
 
 // Gas holds the gas fields of a v0.7 operation. The last two are for the
 // paymaster, zero without one.
@@ -99,7 +99,11 @@ func ReadUsage(op Op, trace *eth.Call) (*Usage, error) {
 		u.Execute = op.execution(hash)
 	case inner[0].Error != "":
 		u.Execute = op.execution(hash)
-		return u, RejectExecution(eth.Bytes(inner[0].Output), inner[0].Error)
+		r = RejectExecution(eth.Bytes(inner[0].Output), inner[0].Error)
+		if trace.Size > 1<<20 { // more than the tracer keeps, so this output may be cut to 68 bytes
+			r.Data = nil
+		}
+		return u, r
 	default:
 		u.Call = uint64(inner[0].GasUsed)
 		inner = inner[1:]
@@ -138,13 +142,35 @@ func (o Op) execution(hash []byte) []byte {
 	return slices.Concat(executeUserOp, word(big.NewInt(64)), hash, o.encode())
 }
 
+// maxRevertData is in bytes, above what a contract says with a custom error. The
+// tracer cuts an output here, so one of this length may be only the start.
+const maxRevertData = 4096
+
 // RejectExecution is the answer for an operation whose execution fails.
-// reason is used when the revert data has none.
+// reason is used when the revert data has none. The data goes with it under the
+// name viem decodes a contract's own errors from.
 func RejectExecution(revert []byte, reason string) *Rejection {
+	r := &Rejection{Code: ExecutionReverted, Message: reason}
 	if _, why := DecodeRevert(revert); why != "" {
-		reason = why
+		r.Message = why
 	}
-	return &Rejection{Code: ExecutionReverted, Message: reason}
+	if n := len(revert); n > 0 && n < maxRevertData {
+		r.Data = map[string]string{"revertData": eth.Hex(revert)}
+	}
+	return r
+}
+
+// RevertData returns what the call of an operation or its paymaster's postOp
+// reverted with, as the EntryPoint logged it, or nil. It logs nothing for a
+// revert without data, such as one that ran out of gas.
+func RevertData(entryPoint, hash string, logs []eth.Log) []byte {
+	for _, l := range logs {
+		if l.Address == entryPoint && len(l.Topics) > 1 && (l.Topics[0] == evRevertReason || l.Topics[0] == evPostOpRevert) && l.Topics[1] == hash {
+			d := &dec{b: eth.Bytes(l.Data)}
+			return d.bytes(d.num(32))
+		}
+	}
+	return nil
 }
 
 // IntrinsicGas is what a transaction pays before it runs.

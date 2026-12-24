@@ -4,7 +4,9 @@ package account
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/mldsa"
+	"crypto/rand"
 	"crypto/sha3"
 	"encoding/binary"
 	"encoding/hex"
@@ -33,7 +35,7 @@ var Placeholder = slices.Concat(bytes.Repeat([]byte{0x55}, 2336), make([]byte, 8
 
 // Key signs for an account.
 type Key struct {
-	mldsa *mldsa.PrivateKey
+	mldsa crypto.Signer
 	ecdsa *secp256k1.PrivateKey // nil unless the account wants both signatures
 }
 
@@ -139,6 +141,18 @@ func NewKey(both bool) (*Key, error) {
 	return k, err
 }
 
+// KeyOf returns a key that stays where it is, in an HSM or a KMS for example.
+// Public of the signer returns an ML-DSA-44 *mldsa.PublicKey. Sign gets the 32
+// bytes to sign themselves, not a digest of them, for a signature with an empty
+// context.
+func KeyOf(s crypto.Signer) (*Key, error) {
+	public, ok := s.Public().(*mldsa.PublicKey)
+	if !ok || len(public.Bytes()) != PublicKeySize {
+		return nil, errors.New("the signer has no ML-DSA-44 key")
+	}
+	return &Key{mldsa: s}, nil
+}
+
 // parseKey reads the hex form a key file has. ecdsa may be empty.
 func parseKey(seed, ecdsa string) (*Key, error) {
 	k := &Key{}
@@ -162,7 +176,7 @@ func parseECDSA(s string) (*secp256k1.PrivateKey, error) {
 }
 
 // Public returns the ML-DSA-44 public key.
-func (k *Key) Public() []byte { return k.mldsa.PublicKey().Bytes() }
+func (k *Key) Public() []byte { return k.mldsa.Public().(*mldsa.PublicKey).Bytes() }
 
 // Signer returns the key as an account stores it. The address of its key
 // contract depends on the factory that deploys it.
@@ -186,7 +200,7 @@ func keyAddress(factory string, code []byte) string {
 
 // Sign signs a hash the way the account checks it.
 func (k *Key) Sign(hash [32]byte) ([]byte, error) {
-	sig, err := k.mldsa.Sign(nil, hash[:], nil)
+	sig, err := k.mldsa.Sign(rand.Reader, hash[:], &mldsa.Options{})
 	if err != nil || k.ecdsa == nil {
 		return sig, err
 	}

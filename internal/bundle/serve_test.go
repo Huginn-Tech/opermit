@@ -79,6 +79,9 @@ func TestServeRefuses(t *testing.T) {
 	db.blamed = []string{bob}
 	op := testOp(t, alice, 0, 2e8).Fields("0.7")
 	const send, estimate = "eth_sendUserOperation", "eth_estimateUserOperationGas"
+	override := func(name string, value any) string {
+		return rpcBody(t, estimate, op, EntryPoint, map[string]any{alice: map[string]any{name: value}})
+	}
 	cases := []struct {
 		name, body string
 		code       int
@@ -88,7 +91,19 @@ func TestServeRefuses(t *testing.T) {
 		{"no entry point", rpcBody(t, send, op), -32602},
 		{"other entry point", rpcBody(t, send, op, zeroAddress), -32602},
 		{"entry point of another type", rpcBody(t, estimate, op, 7), -32602},
-		{"state overrides", rpcBody(t, estimate, op, EntryPoint, map[string]any{}), -32602},
+		{"state overrides to send", rpcBody(t, send, op, EntryPoint, map[string]any{}), -32602},
+		{"overrides of another type", rpcBody(t, estimate, op, EntryPoint, "latest"), -32602},
+		{"override of no address", rpcBody(t, estimate, op, EntryPoint, map[string]any{"0x01": nil}), -32602},
+		{"unknown override", override("movePrecompileToAddress", alice), -32602},
+		{"balance as a number", override("balance", 1), -32602},
+		{"nonce of 9 bytes", override("nonce", "0x112233445566778899"), -32602},
+		{"highest nonce", override("nonce", "0xffffffffffffFFFF"), -32602},
+		{"half a byte of code", override("code", "0x123"), -32602},
+		{"delegation to nobody", override("code", "0xEF0100"), -32602},
+		{"delegation of another version", override("code", "0xef0101"+alice[2:]), -32602},
+		{"no account", rpcBody(t, estimate, op, EntryPoint, map[string]any{alice: nil}), -32602},
+		{"short slot", override("stateDiff", map[string]string{"0x1": hexGas(1)}), -32602},
+		{"code of the entry point", rpcBody(t, estimate, op, EntryPoint, map[string]any{checksummed: map[string]string{"code": "0x00"}}), -32602},
 		{"no gas fields", rpcBody(t, send, map[string]string{"sender": alice}, EntryPoint), -32602},
 		{"too long", rpcBody(t, send, strings.Repeat("0", maxBody), EntryPoint), -32700},
 	}

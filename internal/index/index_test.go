@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -26,6 +27,7 @@ type fixture struct {
 	Receipt           map[string]any
 	Trace             json.RawMessage
 	code              int               // of the error in place of a nil trace
+	down              int               // requests for a trace that fail first
 	reverted          map[string]string // transactions that revert at another address
 }
 
@@ -58,6 +60,10 @@ func open(t *testing.T) (*fixture, *indexer) {
 		case "eth_getTransactionByHash":
 			answer["result"] = map[string]any{"hash": hash, "to": to, "input": fx.Input}
 		case "debug_traceTransaction":
+			if fx.down--; fx.down >= 0 {
+				http.Error(w, "down", http.StatusBadGateway)
+				return
+			}
 			answer["result"] = fx.Trace
 			if fx.Trace == nil {
 				answer = map[string]any{"id": 0, "error": map[string]any{"code": fx.code, "message": "timeout"}}
@@ -180,6 +186,101 @@ func TestReread(t *testing.T) {
 	}
 	if ops, err := ix.db.OpsByTx(ctx, "0x2"); err != nil || len(ops) != 1 || ops[0].Index != 1 || ops[0].Factory != "" {
 		t.Errorf("one claimed of two: %+v, %v", ops, err)
+	}
+}
+
+// A bundle that fails once is read again after the others.
+func TestRereadFailure(t *testing.T) {
+	fx, ix := open(t)
+	ctx := openStore(t, ix)
+	for i, hash := range []string{"0x1", "0x2"} {
+		b, err := ix.bundle(ctx, "", eth.Tx{Hash: hash, To: fx.EntryPoint, Input: fx.Input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Ops[0].ValidationGas = 0
+		if err := ix.db.Save(ctx, []store.Block{{Number: uint64(i), Bundles: []store.Bundle{*b}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fx.down = 1
+	if err := ix.reread(ctx); err == nil || len(ix.old) != 2 || ix.old[0].Bundles[0].TxHash != "0x2" {
+		t.Errorf("%v, left %+v", err, ix.old)
+	}
+	if err := ix.reread(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, hash := range []string{"0x1", "0x2"} {
+		if ops, err := ix.db.OpAt(ctx, hash, 0); err != nil || len(ops) != 1 || ops[0].ValidationGas == 0 {
+			t.Errorf("%s: %+v, %v", hash, ops, err)
+		}
+	}
+	if v, err := ix.db.Meta(ctx, store.Rules); err != nil || v != rules {
+		t.Errorf("rules %q, %v", v, err)
+	}
+}
+
+// The chain is followed between two portions of the stored bundles.
+func TestRereadPortions(t *testing.T) {
+	fx, ix := open(t)
+	ctx := openStore(t, ix)
+	for i := range portion + 1 {
+		b, err := ix.bundle(ctx, "", eth.Tx{Hash: fmt.Sprint("0x", i), To: fx.EntryPoint, Input: fx.Input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ix.db.Save(ctx, []store.Block{{Number: uint64(i), Bundles: []store.Bundle{*b}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for left, want := range []string{"", rules} {
+		if err := ix.reread(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if v, err := ix.db.Meta(ctx, store.Rules); err != nil || v != want || len(ix.old) != 1-left {
+			t.Errorf("%d bundles left, rules %q, %v", len(ix.old), v, err)
+		}
+	}
+}
+
+// After a request that was too large the next ones grow from the size that
+// worked.
+func TestBatchSize(t *testing.T) {
+	const most = 20
+	var asked []int
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var calls []struct {
+			ID     int
+			Method string
+			Params []any
+		}
+		json.NewDecoder(r.Body).Decode(&calls)
+		if p := calls[0].Params; len(p) == 2 && p[1] == true { // whole blocks
+			if asked = append(asked, len(calls)); len(calls) > most {
+				http.Error(w, "too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+		}
+		var answers []any
+		for _, c := range calls {
+			var result any = "0x3e8"
+			if c.Method == "eth_getBlockByNumber" {
+				n := eth.Uint(0)
+				n.UnmarshalJSON([]byte(fmt.Sprint(c.Params[0])))
+				result = map[string]any{"number": n.String(), "hash": fmt.Sprint("h", uint64(n)), "parentHash": fmt.Sprint("h", uint64(n)-1), "timestamp": "0x1"}
+			}
+			answers = append(answers, map[string]any{"id": c.ID, "result": result})
+		}
+		json.NewEncoder(w).Encode(answers)
+	}))
+	defer node.Close()
+	ix := &indexer{rpc: eth.New(node.URL), size: batch, noTrace: map[string]int{}}
+	ctx := openStore(t, ix)
+	for range 13 {
+		ix.step(ctx)
+	}
+	if want := []int{100, 50, 25, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21}; !slices.Equal(asked, want) {
+		t.Errorf("asked for %v blocks, want %v", asked, want)
 	}
 }
 

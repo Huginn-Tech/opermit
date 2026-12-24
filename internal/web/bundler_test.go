@@ -48,6 +48,10 @@ func (db *memoryDB) Receipt(context.Context, string) (json.RawMessage, error) {
 	return json.RawMessage(cmp.Or(db.receipt, `{"logs":[]}`)), nil
 }
 
+func (db *memoryDB) Service(context.Context, string) (store.Service, error) {
+	return store.Service{Ops: 12, Median: 21}, nil
+}
+
 func (db *memoryDB) PoolOp(_ context.Context, hash string) (*store.PoolOp, error) {
 	for i := range db.pool {
 		if db.pool[i].Hash == hash {
@@ -116,7 +120,7 @@ func post(s *server, from, body string) string {
 type answer struct {
 	ID     json.RawMessage
 	Result json.RawMessage
-	Error  *rpcError
+	Error  *aa.Rejection
 }
 
 func (a answer) code() int {
@@ -165,6 +169,7 @@ func TestForwardBatch(t *testing.T) {
 	s, got := newServer(t, accept)
 	batch := askBatch(t, s, `[{"id":1,"method":"eth_chainId"},`+send+`,
 		{"id":"x","method":"eth_estimateUserOperationGas"},
+		{"method":"eth_sendUserOperation","params":[{"nonce":"0x2"},"0xe"]}, {"id":null,"method":"eth_chainId"},
 		{"id":4,"method":"debug_bundler_dumpMempool"}, 5]`)
 	want := []struct {
 		id, result string
@@ -173,6 +178,7 @@ func TestForwardBatch(t *testing.T) {
 		{"1", `"0x4c18"`, 0},
 		{"7", `"0x01"`, 0},
 		{`"x"`, `"0x01"`, 0},
+		{"null", `"0x4c18"`, 0},
 		{"4", "", -32601},
 		{"null", "", -32600},
 	}
@@ -186,6 +192,18 @@ func TestForwardBatch(t *testing.T) {
 	}
 	if calls := []string{`eth_sendUserOperation [{"nonce":"0x1"},"0xe"]`, "eth_estimateUserOperationGas null"}; !slices.Equal(got.all(), calls) {
 		t.Errorf("forwarded %q", got.all())
+	}
+}
+
+// Notifications get no answer, not even an empty batch.
+func TestNotification(t *testing.T) {
+	const one = `{"method":"eth_chainId"}`
+	for _, body := range []string{one, "[" + one + "," + one + "]"} {
+		rec := httptest.NewRecorder()
+		(&server{rpcDB: &memoryDB{}}).rpc(rec, request(client, body))
+		if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -203,7 +221,7 @@ func TestForwardFails(t *testing.T) {
 		t.Helper()
 		want := "internal error"
 		if name == "down" {
-			want = "the bundler does not answer now, try again shortly"
+			want = "the bundler does not respond, try again shortly"
 		}
 		if a := ask(t, s, client, send); a.code() != -32603 || a.Error.Message != want {
 			t.Errorf("%s: got %+v", name, a.Error)
@@ -515,7 +533,12 @@ func TestOperationInPool(t *testing.T) {
 		if a := ask(t, s, client, byHash("eth_getUserOperationByHash")); a.Error != nil || string(a.Result) != want {
 			t.Errorf("%s: got %s, %+v", name, a.Result, a.Error)
 		}
-		if a := ask(t, s, client, byHash("eth_getUserOperationReceipt")); a.Error != nil || string(a.Result) != "null" {
+		a := ask(t, s, client, byHash("eth_getUserOperationReceipt"))
+		if name == store.Failed || name == store.Dropped {
+			if a.code() != -32001 || !strings.HasSuffix(a.Error.Message, ": AA23 reverted") {
+				t.Errorf("%s: receipt %s, %+v", name, a.Result, a.Error)
+			}
+		} else if a.Error != nil || string(a.Result) != "null" {
 			t.Errorf("%s: receipt %s, %+v", name, a.Result, a.Error)
 		}
 	}
@@ -532,6 +555,10 @@ func TestOperationInPool(t *testing.T) {
 		db.pool = []store.PoolOp{{Hash: opHash, State: state, Reason: "AA23 reverted", UserOp: json.RawMessage(`{"nonce":"0x1"}`)}}
 		check(state, want)
 	}
+
+	// Another bundle may have included it a moment ago.
+	db.pool[0].State, db.pool[0].Updated = store.Dropped, time.Now()
+	check("just dropped", "null")
 
 	// Sent again after a bundle that reverted.
 	db.pool[0].State = store.Sent
@@ -565,7 +592,7 @@ func TestApprove(t *testing.T) {
 		}
 		return `"result":{}`
 	})
-	ask7677 := func(from, sender, factory string) *rpcError {
+	ask7677 := func(from, sender, factory string) *aa.Rejection {
 		clear(s.bundler.spent)
 		return ask(t, s, from, fmt.Sprintf(
 			`{"id":1,"method":"pm_getPaymasterData","params":[{"sender":%q,"factory":%s},"0xe","0x1",{}]}`, sender, factory)).Error
@@ -638,10 +665,10 @@ func TestAPIBundler(t *testing.T) {
 		return rec.Code, rec.Body.String()
 	}
 	code, body := get("")
-	if code != 200 || !strings.Contains(body, `"verificationGas":12000000`) || !strings.Contains(body, `"maxFeePerGas":"9"`) || strings.Contains(body, "sponsorship") {
+	if code != 200 || !strings.Contains(body, `"verificationGas":12000000`) || !strings.Contains(body, `"pendingPerSender":4`) || !strings.Contains(body, `"maxFeePerGas":"9"`) || !strings.Contains(body, `"medianSecondsToBlock":21`) || strings.Contains(body, "sponsorship") {
 		t.Errorf("%d %s", code, body)
 	}
-	for _, query := range []string{"?sender=", "?sender=0x1", "?sender=" + entryPoint + "&factory=/../status"} {
+	for _, query := range []string{"?sender=", "?sender=0x1", "?factory=" + entryPoint, "?sender=" + entryPoint + "&factory=/../status"} {
 		if code, _ := get(query); code != 400 {
 			t.Errorf("%s: %d", query, code)
 		}
@@ -653,6 +680,12 @@ func TestAPIBundler(t *testing.T) {
 	address := strings.ToLower(entryPoint)
 	if want := []string{"/status", "/sponsorship/" + address + "?factory=" + address}; !slices.Equal(paths, want) {
 		t.Errorf("asked for %v", paths)
+	}
+
+	// 9 and 2 wei are the least it takes.
+	price := ask(t, s, client, `{"id":1,"method":"pimlico_getUserOperationGasPrice","params":[]}`)
+	if got, want := string(price.Result), `{"fast":{"maxFeePerGas":"0xe","maxPriorityFeePerGas":"0x3"},"slow":{"maxFeePerGas":"0xa","maxPriorityFeePerGas":"0x3"},"standard":{"maxFeePerGas":"0xc","maxPriorityFeePerGas":"0x3"}}`; got != want {
+		t.Errorf("got %s", got)
 	}
 
 	// The methods of ERC-7677 are named only where they do something.
@@ -694,14 +727,18 @@ func TestPending(t *testing.T) {
 	for _, c := range []struct {
 		state, reason, want, page string
 	}{
-		{store.Pending, "", "", "Waiting"},
+		{store.Pending, "", "", `href="/address/0xfeed"`},
 		{store.Sent, "", "", "Sent"},
 		{store.Included, "", "", "Sent"},
 		{store.Failed, "AA23 reverted: <b>", `"reason":"AA23 reverted: \u003cb\u003e",`, "validation reverted</b>"},
-		{store.Dropped, "expires too soon", `"reason":"expires too soon",`, "Not included within its valid time"},
+		{store.Dropped, "expires too soon", `"reason":"expires too soon",`, "Not included within its validity period"},
+		{store.Dropped, sender + " is banned", `"reason":"` + sender + ` is banned",`, "Rejected by the bundler</b>"},
+		{store.Dropped, "the node rejected its transaction", `"reason":"the node rejected its transaction",`, "Rejected by the bundler</b>"},
+		{store.Failed, "AA23 reverted: not its transaction", `"reason":"AA23 reverted: not its transaction",`, "validation reverted</b>"},
+		{store.Failed, "AA23 reverted: it is banned", `"reason":"AA23 reverted: it is banned",`, "validation reverted</b>"},
 	} {
 		db.pool[0].State, db.pool[0].Reason = c.state, c.reason
-		want := `{"operations":[],"pool":{` + c.want + `"received":"2026-12-23T10:00:00Z","sender":"` + sender +
+		want := `{"operations":[],"pool":{"paymaster":"0xfeed",` + c.want + `"received":"2026-12-23T10:00:00Z","sender":"` + sender +
 			`","state":"` + c.state + `","updated":"2026-12-23T10:01:00Z"}}` + "\n"
 		if rec := get("/api/v1/operations/0x"); rec.Code != 200 || rec.Body.String() != want {
 			t.Errorf("%s: %d %s", c.state, rec.Code, rec.Body)
@@ -711,7 +748,7 @@ func TestPending(t *testing.T) {
 		if rec.Code != 200 || !strings.Contains(body, sender) || !strings.Contains(body, c.page) {
 			t.Errorf("%s: page %d", c.state, rec.Code)
 		}
-		for _, field := range []string{"secret", "987654321", "424242424", "0xfeed", "&lt;b&gt;"} {
+		for _, field := range []string{"secret", "987654321", "424242424", "&lt;b&gt;"} {
 			if strings.Contains(body, field) {
 				t.Errorf("%s: the page shows %s", c.state, field)
 			}
@@ -739,6 +776,25 @@ func TestPending(t *testing.T) {
 		db.indexed = []store.Op{c.op}
 		if o, err := s.pending(context.Background(), opHash); err != nil || (o == nil) != c.gone {
 			t.Errorf("%s: got %+v, %v", c.name, o, err)
+		}
+	}
+}
+
+// The reason of a receipt is what the call reverted with, byte for byte, and
+// comes from the EntryPoint's own log about this operation.
+func TestReceiptReason(t *testing.T) {
+	const topic = "0x1c4fada7374c0a9ee8841fc38afe82932dc0f8e69012e927f061a8bae611a201"
+	entry := func(address, hash, revert string) string {
+		return fmt.Sprintf(`{"address":%q,"topics":[%q,%q],"data":"0x%064x%064x%064x%s"}`, address, topic, hash, 0, 64, len(revert)/2, revert)
+	}
+	db := &memoryDB{indexed: []store.Op{{Hash: opHash, Standard: true, Outcome: aa.Failed, Reason: "custom error 0x4c9c8ce3", TxHash: "0xc", EntryPoint: bundle.EntryPoint, Nonce: "1", GasCost: "1", LogEnd: 3}}}
+	db.receipt = `{"logs":[` + entry("0xbad", opHash, "01") + "," + entry(bundle.EntryPoint, "0x02", "02") + "," + entry(bundle.EntryPoint, opHash, "4c9c8ce3ff") + "]}"
+	for end, want := range map[int]any{3: "0x4c9c8ce3ff", 2: nil} {
+		db.indexed[0].LogEnd = end
+		var got map[string]any
+		json.Unmarshal(ask(t, &server{rpcDB: db}, client, byHash("eth_getUserOperationReceipt")).Result, &got)
+		if got["userOpHash"] != opHash || got["reason"] != want {
+			t.Errorf("%d logs: got %v", end, got["reason"])
 		}
 	}
 }

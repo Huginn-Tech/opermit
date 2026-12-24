@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/account"
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
 
@@ -52,7 +53,7 @@ func TestContract(t *testing.T) {
 	signer := func(verifier, ecdsa string) string {
 		return "0x" + word(verifier[2:]) + word(alice[2:]) + word("1234") + word(ecdsa)
 	}
-	entry, sign := selector("entryPoint()"), selector("signer()")
+	entry, sign := aa.Selector("entryPoint()"), aa.Selector("signer()")
 	for _, c := range []struct {
 		name    string
 		size    int // of the signature of the last operation, 0 without one
@@ -61,25 +62,25 @@ func TestContract(t *testing.T) {
 		bytes   int // of the signature tried
 	}{
 		{"nothing answers", 0, nil, Contract{}, 65},
-		{"without entryPoint()", 2912, map[string]string{"validate": "0x" + word("1")}, Contract{"", "", true, SignatureRefused, 2912}, 2912},
+		{"without entryPoint()", 2912, map[string]string{"validate": "0x" + word("1")}, Contract{"", "", true, SignatureRejected, 2912}, 2912},
 		{"other EntryPoint", 2420, map[string]string{entry: is(bob)}, Contract{EntryPoint: bob}, 0},
 		{"not an address", 0, map[string]string{entry: "0x" + strings.Repeat("ff", 32)}, Contract{}, 65},
 		{"a paymaster or a factory", 0, map[string]string{entry: is(EntryPoint)}, Contract{EntryPoint: EntryPoint}, 65},
 		{"neither operation nor key", 0, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("1")},
-			Contract{EntryPoint, "", true, SignatureRefused, 0}, 65},
+			Contract{EntryPoint, "", true, SignatureRejected, 0}, 65},
 		{"another form of signature", 0, map[string]string{entry: is(EntryPoint), "validate": "!0xfce698f7"}, Contract{EntryPoint: EntryPoint, Validates: true}, 65},
 		{"refuses a stranger in words", 0, map[string]string{entry: is(EntryPoint), "0x19822f7c": "!0xfce698f7"}, Contract{EntryPoint: EntryPoint, Validates: true}, 65},
 		{"refuses", 2508, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("1")},
-			Contract{EntryPoint, "", true, SignatureRefused, 2508}, 2508},
+			Contract{EntryPoint, "", true, SignatureRejected, 2508}, 2508},
 		{"refuses for a time", 65, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("6700000000"+strings.Repeat("0", 39)+"1")},
-			Contract{EntryPoint, "", true, SignatureRefused, 65}, 65},
+			Contract{EntryPoint, "", true, SignatureRejected, 65}, 65},
 		{"reverts", 65, map[string]string{entry: is(EntryPoint), "validate": "!0xfce698f7"}, Contract{EntryPoint, "", true, SignatureReverted, 65}, 65},
 		{"accepts", 65, map[string]string{entry: is(EntryPoint), "validate": "0x" + word("0")},
 			Contract{EntryPoint, "", true, SignatureAccepted, 65}, 65},
 		{"our account without operations", 0, map[string]string{entry: is(EntryPoint), sign: signer(account.Verifier, "0"), "validate": "0x" + word("1")},
-			Contract{EntryPoint, alice, true, SignatureRefused, 2420}, 2420},
+			Contract{EntryPoint, alice, true, SignatureRejected, 2420}, 2420},
 		{"with an ECDSA key", 0, map[string]string{entry: is(EntryPoint), sign: signer(account.Verifier, bob[2:]), "validate": "0x" + word("1")},
-			Contract{EntryPoint, alice, true, SignatureRefused, 2485}, 2485},
+			Contract{EntryPoint, alice, true, SignatureRejected, 2485}, 2485},
 		{"another verifier", 0, map[string]string{entry: is(EntryPoint), sign: signer(bob, "0")}, Contract{EntryPoint: EntryPoint}, 65},
 	} {
 		node, validated := contractNode(t, c.answers)

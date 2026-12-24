@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"fmt"
 	"html/template"
 	"math"
@@ -176,37 +177,8 @@ func shares(counts []int) []string {
 	return out
 }
 
-// trendDay is what a trend shows for one UTC day.
-type trendDay struct {
-	Day   time.Time
-	Value float64
-}
-
-// drawTrend is a row of n small columns, one per day, today last. All rows that
-// are compared share top. say writes a value for the tooltip.
-func drawTrend(now time.Time, days []trendDay, n int, top float64, say func(float64) string) template.HTML {
-	first := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, 1-n)
-	values := make([]float64, n)
-	for _, d := range days {
-		if i := slotOf(d.Day, first, 24*time.Hour); i >= 0 && i < n {
-			values[i] += d.Value
-		}
-	}
-	tips := make([]string, n)
-	most := 0
-	for i, v := range values {
-		if v > values[most] {
-			most = i
-		}
-		tips[i] = day(first.AddDate(0, 0, i)) + "\n" + say(v)
-	}
-	label := fmt.Sprintf("Last %d days", n)
-	if values[most] > 0 {
-		label += ", most on " + day(first.AddDate(0, 0, most)) + ", " + say(values[most])
-	}
-	return drawColumns(values, tips, top, label)
-}
-
+// drawColumns is a row of small columns, one per day, today last. top is the
+// value with the full height.
 func drawColumns(values []float64, tips []string, top float64, label string) template.HTML {
 	const height = 27
 	var b strings.Builder
@@ -279,9 +251,9 @@ func (s gasScale) Head() template.HTML {
 	return template.HTML(b.String())
 }
 
-// Lane is one row on the scale: a line from the lowest to the highest value
-// and a dot at the median, or only the lines of the scale when nothing was
-// measured.
+// Lane is one row on the scale: a thin line through all of it, a thicker one
+// from the lowest to the highest value and a dot at the median. Without a
+// measurement there are only the lines of the scale.
 func (s gasScale) Lane(low, median, high int64) template.HTML {
 	var b strings.Builder
 	says := "Not measured"
@@ -296,7 +268,7 @@ func (s gasScale) Lane(low, median, high int64) template.HTML {
 		fmt.Fprintf(&b, `<rect class="tick" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(v))
 	}
 	if median > 0 {
-		fmt.Fprintf(&b, `<line class="lead" x2="%s%%" y1="50%%" y2="50%%"/>`, s.at(median))
+		b.WriteString(`<line class="lead" x2="100%" y1="50%" y2="50%"/>`)
 		if low > 0 && low < high {
 			fmt.Fprintf(&b, `<line class="range" x1="%s%%" x2="%s%%" y1="50%%" y2="50%%"/>`, s.at(low), s.at(high))
 		}
@@ -311,11 +283,23 @@ const maxDots = 1000
 
 // activityOp is one operation in the activity chart.
 type activityOp struct {
-	ID        string // short, its own
-	Time      time.Time
-	Gas       int64 // validation gas, 0 when not measured
-	Outcome   string
-	Link, Tip string
+	Time    time.Time
+	Gas     int64 // validation gas, 0 when not measured
+	Outcome string
+	Link    string
+	Tip     string // short: site.js writes it out, see said there
+}
+
+func activityMark(o store.Op) activityOp {
+	hash := cmp.Or(o.Hash, o.TxHash)
+	tip := fmt.Sprintf("%s%s %s %d %d", hash[2:6], hash[len(hash)-4:], o.Time.UTC().Format("15:04:05"), o.SignatureBytes, o.ValidationGas)
+	if o.Outcome != aa.Success {
+		tip += " " + word(o.Outcome)
+	}
+	if why := o.Why(); why != nil && why.Label != "" {
+		tip += ", " + why.Label
+	}
+	return activityOp{o.Time, o.ValidationGas, o.Outcome, path(o), tip}
 }
 
 func (m activityOp) failed() bool { return m.Outcome == aa.Failed || m.Outcome == aa.Reverted }
@@ -337,6 +321,7 @@ type activity struct {
 	Now           time.Time
 	Days          int
 	Width, Height int  // the least width the chart is laid out for
+	Phone         int  // the same where only the last seven days have room, 0 when all have
 	Card          bool // in a third of the page
 	Marks         []activityOp
 	Counts        []store.Outcomes
@@ -347,7 +332,7 @@ type activity struct {
 type activityChart struct {
 	Many      bool // columns, not dots
 	Note, Tip string
-	Key, SVG  template.HTML
+	Key, HTML template.HTML
 }
 
 // slot is one day or hour of the chart.
@@ -414,7 +399,7 @@ func (a activity) slots() []slot {
 // layout is the measures that all days of a chart share, in pixels.
 type layout struct {
 	column float64 // width of a day when the chart is at its narrowest
-	pitch  float64 // from dot to dot, 0 when the days are columns
+	pitch  int     // from dot to dot, 0 when the days are columns
 	across int     // dots side by side
 	top    float64 // kept free for the numbers
 	above  bool    // the failures stand above the total, not beside it
@@ -423,12 +408,13 @@ type layout struct {
 
 func (l layout) tight() bool { return l.column < 44 }
 
-// width of what stands on a day: the dots side by side, or the column.
-func (l layout) width() float64 {
-	if l.pitch == 0 {
-		return min(30, l.column-14)
+// class hands the measures to the stylesheet, which places the dots.
+func (l layout) class(pitch, across, above string) string {
+	out := fmt.Sprintf(" %s%d %s%d", pitch, l.pitch, across, l.across)
+	if l.above {
+		out += " " + above
 	}
-	return float64(l.across) * l.pitch
+	return out
 }
 
 // write is a number over a day.
@@ -459,8 +445,8 @@ func textWidth(s string) float64 {
 
 // layout finds the largest dots with which the busiest day fits, in the
 // narrowest stack that does.
-func (a activity) layout(slots []slot) layout {
-	l := layout{column: float64(a.Width) / float64(len(slots)), top: 16}
+func (a activity) layout(slots []slot, width int) layout {
+	l := layout{column: float64(width) / float64(len(slots)), top: 16}
 	most, total, dots := 0, 0, 0
 	for _, s := range slots {
 		most, total, dots = max(most, s.Ops), total+s.Ops, dots+len(s.marks)
@@ -474,16 +460,19 @@ func (a activity) layout(slots []slot) layout {
 	if dots < total {
 		return l
 	}
-	pitches, margin, least := []float64{10.5, 9, 7.5, 6}, 10.0, 2
+	pitches, margin, least := []int{10, 9, 8, 7, 6}, 10.0, 2
 	if a.Days == 0 {
 		least = 1
-	} else if l.tight() {
-		pitches, margin = append(pitches, 5), 4
+	} else if l.column < 50 {
+		pitches = append(pitches, 5)
+	}
+	if a.Days > 0 && l.tight() {
+		margin = 4
 	}
 	for _, pitch := range pitches {
-		widest := max(1, int((l.column-margin)/pitch))
+		widest := max(1, int(l.column-margin)/pitch)
 		for n := min(least, widest); n <= widest; n++ {
-			if math.Ceil(float64(most)/float64(n))*pitch <= float64(a.Height)-l.top {
+			if (most+n-1)/n*pitch <= a.Height-int(l.top) {
 				l.pitch, l.across = pitch, n
 				return l
 			}
@@ -496,34 +485,54 @@ func (a activity) layout(slots []slot) layout {
 // there are too many for that. No dot ever stands for several operations.
 func (a activity) Draw() activityChart {
 	slots := a.slots()
-	l := a.layout(slots)
-	most, total, bad := 1, 0, 0
+	l, many := a.layout(slots, a.Width), false
+	class, by, few := "dots", "day", slots
+	switch {
+	case a.Days == 0:
+		class, by = "dots wide mid", "hour"
+	case !a.Card:
+		class = "dots wide"
+	}
+	class += l.class("p", "x", "up")
+	if a.Phone > 0 {
+		few = slots[len(slots)-7:]
+		phone := a.layout(few, a.Phone)
+		class += " few" + phone.class("q", "y", "vp")
+		many = phone.pitch == 0
+		l.top = max(l.top, phone.top)
+	}
+	if many = many || l.pitch == 0; many {
+		class += " many"
+	}
+	most := 1
 	for _, s := range slots {
-		most, total, bad = max(most, s.Ops), total+s.Ops, bad+s.Bad()
-	}
-	period := plural(a.Days, "day")
-	if a.Days == 0 {
-		period = "24 hours"
-	}
-	class := "dots wide"
-	if a.Card {
-		class = "dots"
+		most = max(most, s.Ops)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="%s" data-tips><svg height="%d" role="group" aria-label="%s in %s, %s failed or reverted">`,
-		class, a.Height+22, plural(total, "operation"), period, num(bad))
-	for i, s := range slots {
-		at := (float64(i) + 0.5) / float64(len(slots)) * 100
-		fmt.Fprintf(&b, `<svg x="%s%%">`, px(at)) // from here on 0 is the middle of the day
-		a.day(&b, l, s, len(slots), i, most)
-		if l.pitch > 0 {
-			drawDots(&b, l, s.marks, float64(a.Height))
-		}
-		b.WriteString("</svg>")
+	fmt.Fprintf(&b, `<div class="%s" data-tips role="group" aria-label="Operations by %s">`, class, by)
+	if a.Phone > 0 {
+		fmt.Fprintf(&b, `<p class="vh long">%s</p><p class="vh brief">%s</p>`, inAll(slots, a.Days), inAll(few, len(few)))
+	} else {
+		fmt.Fprintf(&b, `<p class="vh">%s</p>`, inAll(slots, a.Days))
 	}
-	fmt.Fprintf(&b, `<line x2="100%%" y1="%s" y2="%[1]s"/></svg></div>`, px(float64(a.Height)+1.5))
+	b.WriteString(`<div class="plot">`)
+	for i, s := range slots {
+		fmt.Fprintf(&b, `<div class="day" data-day="%s">`, s.Time.Format("2 Jan 2006"))
+		if last := i == len(slots)-1; s.Ops > 0 || last && a.Days > 0 {
+			a.numbers(&b, l, s, last)
+		}
+		switch {
+		case s.Ops == 0:
+		case many:
+			drawColumn(&b, s.Outcomes, max(2, float64(s.Ops)/float64(most)*(float64(a.Height)-l.top-2)))
+		default:
+			drawDots(&b, s.marks)
+		}
+		b.WriteString(a.dateText(l, s.Time, i, len(slots)) + "</div>")
+	}
+	b.WriteString("</div></div>")
 
-	c := activityChart{Many: l.pitch == 0, SVG: template.HTML(b.String()), Key: activityKey(l.pitch == 0, a.Card, slots)}
+	c := activityChart{Many: many, HTML: template.HTML(b.String()), Key: activityKey(many, a.Card, slots)}
 	c.Note, c.Tip = "One dot per operation", "The highest validation gas at the bottom, failures on top."
 	switch {
 	case c.Many && a.Days == 0:
@@ -540,31 +549,22 @@ func (a activity) Draw() activityChart {
 	return c
 }
 
-// day writes what belongs to a day as a whole: its numbers, its date, its
-// column, and the ground that opens its list.
-func (a activity) day(b *strings.Builder, l layout, s slot, n, i, most int) {
-	last, height, share := i == n-1, float64(a.Height), 100/float64(n)
-	width := l.width()
-	name := a.dateText(l, s.Time, i, last)
-	if s.Ops == 0 && !(last && a.Days > 0) {
-		b.WriteString(name)
-		return
+// inAll says what the chart shows together.
+func inAll(slots []slot, days int) string {
+	total, bad := 0, 0
+	for _, s := range slots {
+		total, bad = total+s.Ops, bad+s.Bad()
 	}
-	open, end := a.dayTag(l, s, last)
-	fmt.Fprintf(b, `%s<rect class="hit" x="%s%%" y="-6" width="%s%%" height="%s" rx="4"/>`, open, px(-share*0.485), px(share*0.97), px(height+30))
-	if s.Ops > 0 {
-		stack := math.Ceil(float64(s.Ops)/float64(max(1, l.across))) * l.pitch
-		if l.pitch == 0 {
-			stack = max(2, float64(s.Ops)/float64(most)*(height-l.top-2))
-			drawColumn(b, s.Outcomes, stack, width, height)
-		}
-		a.numbers(b, l, s.Outcomes, height-stack-6)
+	period := plural(days, "day")
+	if days == 0 {
+		period = "24 hours"
 	}
-	b.WriteString(name + end)
+	return fmt.Sprintf("%s in %s, %s failed or reverted", plural(total, "operation"), period, num(bad))
 }
 
-// dayTag is the element around a day: a link to its list where there is one.
-// It has a tooltip only where that says more than what is seen.
+// dayTag is the element with the numbers of a day, whose ground is the whole
+// day: a link to its list where there is one. It has a tooltip only where that
+// says more than what is seen.
 func (a activity) dayTag(l layout, s slot, last bool) (open, end string) {
 	name := day(s.Time)
 	if a.Days == 0 {
@@ -586,7 +586,7 @@ func (a activity) dayTag(l layout, s slot, last bool) (open, end string) {
 		says += "\n" + strings.Join(split, ", ")
 	}
 	if a.Days == 0 || a.List == "" || s.Ops == 0 {
-		return `<g class="h" role="img" tabindex="0"` + told(says) + ">", "</g>"
+		return `<span class="n" role="img" tabindex="0"` + told(says) + ">", "</span>"
 	}
 	label := told(says)
 	if !last && !l.tight() && s.Bad() == 0 {
@@ -596,99 +596,72 @@ func (a activity) dayTag(l layout, s slot, last bool) (open, end string) {
 }
 
 // dateText names a day under the line. Of the hours every third has a name.
-func (a activity) dateText(l layout, t time.Time, i int, last bool) string {
-	x, middle, text := 1-l.width()/2, "", strconv.Itoa(t.Day())
+func (a activity) dateText(l layout, t time.Time, i, n int) string {
+	text, month := strconv.Itoa(t.Day()), t.Format(" Jan")
 	switch {
+	case a.Days == 0 && (t.Hour()%3 != 0 || i == n-1):
+		text = ""
+	case a.Days == 0 && t.Hour() == 0:
+		text = day(t)
 	case a.Days == 0:
-		x, middle, text = 0, " m", t.Format("15:04")
-		if t.Hour() == 0 {
-			text = day(t)
-		}
-		if t.Hour()%3 != 0 || last {
-			return ""
-		}
+		text = t.Format("15:04")
 	case l.tight():
-	case last:
+	case i == n-1:
 		text = "Today"
 	case i == 0 || t.Day() == 1:
-		text += t.Format("<tspan> Jan</tspan>")
+		text += "<small>" + month + "</small>"
+	case a.Phone > 0 && i == n-7: // the first one there
+		text += `<small class="brief">` + month + "</small>"
 	}
-	return fmt.Sprintf(`<text class="d%s" aria-hidden="true" x="%s" y="%d">%s</text>`, middle, px(x), a.Height+18, text)
+	return `<span class="d" aria-hidden="true">` + text + "</span>"
 }
 
 // numbers writes the total over a day and, behind a small red ring, how many
 // of them failed or were reverted.
-func (a activity) numbers(b *strings.Builder, l layout, c store.Outcomes, y float64) {
-	total, bad := l.write(c.Ops), l.write(c.Bad())
-	wide, red := textWidth(total), 0.0
-	if c.Bad() > 0 {
-		red = 9 + textWidth(bad)
+func (a activity) numbers(b *strings.Builder, l layout, s slot, last bool) {
+	open, end := a.dayTag(l, s, last)
+	b.WriteString(open)
+	if s.Ops > 0 {
+		b.WriteString("<b>" + l.write(s.Ops) + "</b>")
 	}
-	long := wide
-	if l.above {
-		long = max(wide, red)
-	} else if red > 0 {
-		long += 5 + red
+	if s.Bad() > 0 {
+		b.WriteString("<i>" + l.write(s.Bad()) + "</i>")
 	}
-	left := max(1-l.column/2, min(1-l.width()/2, l.column/2-2-long))
-	x, xRed, yRed := left, left+wide+5, y
-	if a.Days == 0 { // one narrow stack: all text is centred on it
-		x = -long / 2
-		xRed = x + wide + 5
-	}
-	if l.above {
-		yRed, xRed = y-14, x
-		if a.Days == 0 {
-			x, xRed = -wide/2, -red/2
-		}
-	}
-	fmt.Fprintf(b, `<text x="%s" y="%s">%s</text>`, px(x), px(y), total)
-	if red > 0 {
-		fmt.Fprintf(b, `<circle class="o" cx="%s" cy="%s" r="2.7"/><text class="no" x="%s" y="%s">%s</text>`,
-			px(xRed+3), px(yRed-4.2), px(xRed+9), px(yRed), bad)
-	}
+	b.WriteString(end)
 }
 
 // drawColumn is a day without dots. The failed part stands on top at its true
 // height, or not at all under 2 px: the number over the column still says it.
-func drawColumn(b *strings.Builder, c store.Outcomes, stack, width, height float64) {
+func drawColumn(b *strings.Builder, c store.Outcomes, stack float64) {
 	bad, rest := stack*float64(c.Bad())/float64(c.Ops), stack
 	if bad < 2 {
 		bad = 0
 	} else {
 		rest -= bad + 1.5
 	}
-	if rest > 0 && c.Bad() < c.Ops {
-		fmt.Fprintf(b, `<rect class="b" x="%s" y="%s" width="%s" height="%s" rx="1.5"/>`, px(-width/2), px(height-rest), px(width), px(rest))
-	}
+	b.WriteString(`<div class="stack">`)
 	if bad > 0 {
-		fmt.Fprintf(b, `<rect class="b no" x="%s" y="%s" width="%s" height="%s" rx="1"/>`,
-			px(0.75-width/2), px(height-stack+0.75), px(width-1.5), px(max(0.5, bad-1.5)))
+		b.WriteString(`<svg class="no" height="` + px(bad) + `"></svg>`)
 	}
+	if rest > 0 && c.Bad() < c.Ops {
+		b.WriteString(`<svg height="` + px(rest) + `"></svg>`)
+	}
+	b.WriteString("</div>")
 }
 
 // drawDots writes the operations of a day. They are for the pointer: with the
-// keyboard, and for a screen reader, the day opens the list of them.
-func drawDots(b *strings.Builder, l layout, marks []activityOp, height float64) {
-	if len(marks) == 0 {
-		return
-	}
-	b.WriteString(`<g aria-hidden="true">`)
-	for i, m := range marks {
-		x := (float64(i%l.across) + 0.5 - float64(l.across)/2) * l.pitch
-		y := height - (float64(i/l.across)+0.5)*l.pitch
-		class, r := gasTone(m.Gas), l.pitch*0.39
+// keyboard, and for a screen reader, the day opens the list of them. There are
+// hundreds, so each has only what the stylesheet and the script cannot know.
+func drawDots(b *strings.Builder, marks []activityOp) {
+	b.WriteString(`<div class="stack" aria-hidden="true">`)
+	for _, m := range marks {
+		class := gasTone(m.Gas)
 		if m.failed() {
-			class, r = "bad "+class, r-0.6
+			class += " bad"
 		}
-		fmt.Fprintf(b, `<a href="%s" class="%s" data-id="%s" tabindex="-1" data-tip="%s"><circle cx="%s" cy="%s" r="%s"/>`,
-			escaped(m.Link), class, escaped(m.ID), escaped(m.Tip), px(x), px(y), px(r))
-		if m.failed() && m.Gas > 0 && l.pitch >= 7.5 {
-			fmt.Fprintf(b, `<circle class="c" cx="%s" cy="%s" r="%s"/>`, px(x), px(y), px(l.pitch*0.18))
-		}
-		b.WriteString("</a>")
+		fmt.Fprintf(b, `<a href="%s" class="%s" tabindex="-1" data-tip="%s"></a>`, escaped(m.Link), class, escaped(m.Tip))
 	}
-	b.WriteString("</g>")
+	b.WriteString("</div>")
 }
 
 // activityKey says what the marks of the activity chart are. In a card of a

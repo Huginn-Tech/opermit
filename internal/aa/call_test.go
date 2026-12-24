@@ -39,6 +39,14 @@ func TestDecodeCall(t *testing.T) {
 	dirty := "0x" + strings.Repeat("0", 22) + "01" + bob[2:]
 	huge := "0x" + strings.Repeat("0", 56) + "ffffffff"
 	most := "0x" + strings.Repeat("f", 64)
+	approval := approve + strings.Repeat("0", 56)
+	batchOf := func(first, second string) []byte {
+		words := []any{32, 2, 64, 224, bob, 0, 96, 32, first, alice, 0, 96, len(second) / 64 * 32}
+		if second != "" {
+			words = append(words, second)
+		}
+		return calldata(executeCalls, words...)
+	}
 	own := func(selector string) *Call { return &Call{Kind: "own", Selector: selector} }
 
 	for name, c := range map[string]struct {
@@ -78,7 +86,10 @@ func TestDecodeCall(t *testing.T) {
 		"count over data": {calldata(executeBatch, 96, 96, 96, 4, 1, 1, 1), own(executeBatch)},
 
 		"calls": {calldata(executeCalls, 32, 2, 64, 192, bob, 3, 96, 0, alice, 4, 96, 32, transfer),
-			&Call{Kind: "batch", To: []string{bob, alice}, Value: "7", Count: 2}},
+			&Call{Kind: "batch", To: []string{bob, alice}, Value: "7", Selector: "0xa9059cbb", Count: 2, Main: alice}},
+		"approval last":         {batchOf(transfer, approval), &Call{Kind: "batch", To: []string{bob, alice}, Value: "0", Selector: "0xa9059cbb", Count: 2, Main: bob}},
+		"approvals":             {batchOf(approval, approval), &Call{Kind: "batch", To: []string{bob, alice}, Value: "0", Count: 2}},
+		"a value sent at last":  {batchOf(transfer, ""), &Call{Kind: "batch", To: []string{bob, alice}, Value: "0", Count: 2}},
 		"one call":              {calldata(executeCalls, 32, 1, 32, bob, 3, 96, 32, transfer), &Call{Kind: "call", To: []string{bob}, Value: "3", Selector: "0xa9059cbb"}},
 		"one call that sends":   {calldata(executeCalls, 32, 1, 32, bob, 3, 96, 0), &Call{Kind: "send", To: []string{bob}, Value: "3"}},
 		"no calls":              {calldata(executeCalls, 32, 0), &Call{Kind: "batch", Value: "0"}},

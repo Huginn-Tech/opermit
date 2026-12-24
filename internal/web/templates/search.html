@@ -1,6 +1,6 @@
 {{define "main"}}<section class="sheet">
-{{if .Data}}  <header class="sec"><h2>{{plural (len .Data) "match" "matches"}}</h2></header>
-  <div class="tw"><table>
+{{if .Data}}  <header class="sec"><h2>Matches</h2></header>
+  <div class="tw"><table class="found" aria-label="Matches">
   <thead><tr><th>Kind</th><th>Match</th><th class="e">Note</th></tr></thead>
   <tbody>{{range .Data}}<tr data-go><td>{{.Kind}}</td><td><a class="lk{{if .Code}} mono{{end}}" href="{{.Href}}">{{.Text}}</a></td><td class="e">{{.Note}}</td></tr>
   {{end}}</tbody></table></div>

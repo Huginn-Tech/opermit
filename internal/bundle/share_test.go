@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -83,13 +84,21 @@ func TestShare(t *testing.T) {
 	checkBundled(t, b, alice)
 }
 
-// The limits of a shared bundle are below those of a single operation.
 func TestShareLimits(t *testing.T) {
-	b, _, _ := newSharing(t)
-	add(t, b, testOp(t, alice, 0, 2e8)) // 6.6M gas each
-	add(t, b, testOp(t, bob, 0, 2e8))
+	// Two new ML-DSA-44 accounts fit into a transaction, with the limits and the
+	// size they have on the chain. A third does not.
+	b, n, _ := newSharing(t)
+	for _, sender := range []string{alice, bob, carol} {
+		op := smallOp(t, sender, 0, 2e8)
+		op.VerificationGasLimit, op.CallGasLimit = big.NewInt(7_346_687), big.NewInt(4_366)
+		op.CallData, op.PreVerificationGas = bytes.Repeat([]byte{1}, 20_000), big.NewInt(500_000)
+		add(t, b, op)
+	}
 	round(t, b)
-	checkBundled(t, b, alice)
+	checkBundled(t, b, alice, bob)
+	if gas := n.broadcasts(1).Gas; gas < 16_000_000 || gas > MaxTransactionGas {
+		t.Errorf("a transaction of %d gas", gas)
+	}
 
 	b, _, _ = newSharing(t)
 	for _, sender := range []string{alice, bob, carol, ourFactory} {
@@ -119,7 +128,7 @@ func TestShareNoRoom(t *testing.T) {
 	var large []string
 	for i := range maxChecks {
 		op := smallOp(t, fmt.Sprintf("0xb0b%037x", i), 0, 3e8)
-		op.VerificationGasLimit = big.NewInt(11_000_000)
+		op.VerificationGasLimit, op.CallGasLimit = big.NewInt(11_000_000), big.NewInt(4_000_000)
 		large = append(large, add(t, b, op))
 	}
 	add(t, b, smallOp(t, carol, 0, 2e8))
@@ -412,7 +421,7 @@ func TestSentWithinABlock(t *testing.T) {
 			t.Errorf("%s is %s", h, s)
 		}
 	}
-	if len(n.got) != 4 { // by their gas eight fit into one
+	if len(n.got) != 3 { // 1, 10 and 9
 		t.Errorf("%d bundles", len(n.got))
 	}
 }

@@ -26,6 +26,7 @@ union all select role, a from (values
 	('paymaster', (select min(paymaster) from ops where paymaster >= $1 and paymaster < $1 || 'g')),
 	('bundler', (select min(bundler) from bundles where bundler >= $1 and bundler < $1 || 'g')),
 	('factory', (select min(factory) from ops where factory >= $1 and factory < $1 || 'g')),
+	('verifier', (select min(verifier) from ops where verifier >= $1 and verifier < $1 || 'g')),
 	('account', (select min(sender) from ops where sender >= $1 and sender < $1 || 'g'))) r (role, a)
 where a is not null`, prefix)
 	if err != nil {

@@ -23,7 +23,7 @@ import (
 
 // Answers of an account to a signature that does not match.
 const (
-	SignatureRefused  = "refused" // validateUserOp returned 1, as the standard wants it
+	SignatureRejected = "rejected" // validateUserOp returned 1, as the standard wants it
 	SignatureReverted = "reverted"
 	SignatureAccepted = "accepted"
 )
@@ -102,14 +102,14 @@ func readContract(ctx context.Context, node *eth.Client, address string, last []
 		return eth.Bytes(s), false, nil
 	}
 	c := &Contract{}
-	out, reverted, err := view("", address, selector("entryPoint()"))
+	out, reverted, err := view("", address, aa.Selector("entryPoint()"))
 	if err != nil {
 		return nil, err
 	}
 	if !reverted && len(out) == 32 && !bytes.ContainsFunc(out[:12], func(r rune) bool { return r != 0 }) {
 		c.EntryPoint = eth.Hex(out[12:])
 	}
-	if out, reverted, err = view("", address, selector("signer()")); err != nil {
+	if out, reverted, err = view("", address, aa.Selector("signer()")); err != nil {
 		return nil, err
 	}
 	if !reverted && len(out) == 4*32 && eth.Hex(out[12:32]) == account.Verifier { // see account.Signer
@@ -148,7 +148,7 @@ func readContract(ctx context.Context, node *eth.Client, address string, last []
 	case reverted || len(out) < 32:
 		c.Mismatch = SignatureReverted
 	case new(big.Int).SetBytes(out[12:32]).Cmp(big.NewInt(1)) == 0: // the aggregator field of the validation data
-		c.Mismatch = SignatureRefused
+		c.Mismatch = SignatureRejected
 	default:
 		c.Mismatch = SignatureAccepted
 	}

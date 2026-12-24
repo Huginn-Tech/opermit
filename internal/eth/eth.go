@@ -173,26 +173,31 @@ type Call struct {
 }
 
 // Tracer is the configuration every trace is asked with. The node's own
-// callTracer keeps the whole input of every call, so a transaction that
-// repeats one large call makes the node hold gigabytes. This tracer has the
-// same shape and keeps what Cupel reads: 10,000 calls no more than 50 deep and
-// as many that the top call makes itself, so that what the first operations of
-// a bundle do cannot hide the validation of a later one. It keeps the first 68
-// bytes of an input (all of it for the calls the top call makes), 4,096 bytes of
-// an output, and one megabyte of inputs and outputs in all. The top call's own
-// input is left out. The node stops a trace at the timeout, and cannot return
-// one nested much deeper.
+// callTracer keeps the whole input of every call, so a transaction that repeats
+// one large call makes the node hold gigabytes. This tracer has the same shape
+// and keeps what Cupel reads: 10,000 calls no more than 50 deep and as many
+// that the top call makes itself, so that what the first operations of a bundle
+// do cannot hide the validation of a later one. It keeps the first 68 bytes of
+// an input (all of it for the calls the top call makes, and up to the end of
+// the message for those that ask a verifier), 4,096 bytes of an output, and one
+// megabyte of inputs and outputs in all. The top call's own input is left out.
+// The node stops a trace at the timeout, and cannot return one nested much
+// deeper.
 var Tracer = map[string]string{"tracer": tracer, "timeout": "2s"}
 
 const tracer = `{
 root: {calls: [], size: 0}, open: null, own: 0, inner: 0, left: 1 << 20,
+message: {
+	'0x5ade6633': 164, // verify(address,bytes,bytes)
+	'0x2f0853a3': 1540 // verify(uint8,bytes,bytes,bytes) with a key of ML-DSA-44
+},
 enter: function(f) {
 	if (!this.open) this.open = [this.root];
 	var up = this.open[this.open.length - 1], c = null;
 	if (up && this.open.length <= 50 && (this.open.length > 1 ? this.inner++ : this.own++) < 10000) {
 		var i = f.getInput();
 		this.root.size += i.length;
-		i = this.open.length > 1 && i.length > 68 ? i.slice(0, 68) : this.keep(i, i.length);
+		i = this.keep(i, this.open.length > 1 ? this.message[toHex(i.slice(0, 4))] || 68 : i.length);
 		c = {type: f.getType(), from: toHex(f.getFrom()), to: toHex(f.getTo()), input: toHex(i), calls: []};
 		var v = f.getValue();
 		if (v && v.toString() !== '0') c.value = '0x' + v.toString(16);

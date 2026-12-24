@@ -12,6 +12,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	pathpkg "path"
@@ -33,6 +34,7 @@ type server struct {
 	bundler *bundler   // nil without one
 	pages   map[string]*template.Template
 	cache   cache
+	tokens  cache         // what tokens say of themselves, by address
 	held    atomic.Int32  // requests waiting in live
 	closing chan struct{} // closed when the server stops
 }
@@ -83,10 +85,30 @@ func (s *server) handler() http.Handler {
 	s.routes(mux)
 	s.api(mux)
 	mux.HandleFunc("GET /static/", s.static)
-	mux.HandleFunc("GET /sdk/mldsa44.mjs", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeContent(w, r, "mldsa44.mjs", time.Time{}, bytes.NewReader(sdk.Module))
+	mime.AddExtensionType(".mts", "text/plain; charset=utf-8") // some systems take it for a 3D model
+	for _, name := range []string{"mldsa44.mjs", "mldsa44.d.mts", "fees.mjs"} {
+		mux.HandleFunc("GET /sdk/"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sdk.Files, name) })
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rpc" && !strings.HasPrefix(r.URL.Path, "/api/") {
+			s.notFound(w, r)
+			return
+		}
+		// This route takes every request, so the mux never answers 405 itself.
+		// It still knows which methods a path has.
+		var allow []string
+		for _, method := range []string{"GET", "HEAD", "OPTIONS", "POST"} {
+			if _, route := mux.Handler(&http.Request{Method: method, URL: r.URL, Host: r.Host}); route != "/" {
+				allow = append(allow, method)
+			}
+		}
+		if allow == nil {
+			s.apiError(w, http.StatusNotFound, "not found")
+			return
+		}
+		w.Header().Set("Allow", strings.Join(allow, ", "))
+		s.apiError(w, http.StatusMethodNotAllowed, "method not allowed")
 	})
-	mux.HandleFunc("/", s.notFound)
 	return headers(mux)
 }
 
@@ -143,7 +165,10 @@ var style = join(sheets)
 func join(names []string) []byte {
 	var b bytes.Buffer
 	for _, name := range names {
-		css, _ := files.ReadFile("static/css/" + name + ".css") // a sheet may not exist
+		css, err := files.ReadFile("static/css/" + name + ".css")
+		if err != nil {
+			panic(err)
+		}
 		b.Write(css)
 	}
 	return b.Bytes()
@@ -226,6 +251,10 @@ type page struct {
 	Bare    bool   // the search opens from the bar only
 	Data    any
 
+	// Description is what a search result and the preview of a link say.
+	// Without one it is that of the site.
+	Description string
+
 	// Status is the one the figures in Data were loaded with: the script
 	// compares it with the latest. Render loads it when a page has no figures.
 	Status store.Status
@@ -276,28 +305,31 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 }
 
 func (s *server) fail(w http.ResponseWriter, err error) {
-	slog.Error("web", "err", err)
+	if !errors.Is(err, context.Canceled) { // the visitor left
+		slog.Error("web", "err", err)
+	}
 	http.Error(w, "Temporarily unavailable. Try again shortly.", http.StatusServiceUnavailable)
 }
 
 // missing answers that something ("Operation") does not exist. value is what
-// was asked for, or empty.
+// was asked for, or empty. It is shown only when it is a number or hex: any
+// other text of a link would read as if we had written it.
 func (s *server) missing(w http.ResponseWriter, r *http.Request, what, value, text string) {
+	if !isHex.MatchString(value) {
+		value = ""
+	}
 	s.render(w, r, http.StatusNotFound, "missing", page{
-		Title: what + " not found · Cupel", Heading: what, Data: map[string]string{
-			"Value": value, "Title": what + " not found", "Text": text, "Href": "/operations", "Back": "All user operations"},
+		Title: what + " not found · Cupel", Heading: what + " not found", Data: map[string]string{
+			"Value": value, "Title": strings.TrimSuffix(text, "."), "Text": "", "Href": "/operations", "Back": "All user operations"},
 	})
 }
 
 func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/api/") {
-		s.apiError(w, http.StatusNotFound, "not found")
-		return
-	}
 	s.missing(w, r, "Page", "", "No page at this address.")
 }
 
 var (
+	isHex     = regexp.MustCompile(`^(0[xX])?[0-9a-fA-F]{1,80}$`)
 	isHash    = regexp.MustCompile(`^0x[0-9a-f]{64}$`)
 	isAddress = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
 	isCursor  = regexp.MustCompile(`^[0-9]{1,12}\.0x[0-9a-f]{64}\.[0-9]{1,6}$`)

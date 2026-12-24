@@ -3,11 +3,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/signal"
@@ -24,22 +26,20 @@ const usage = `cupel-account creates and uses ML-DSA-44 smart accounts on QMS Te
   new [--ecdsa] [--recovery recovery.json] key.json     make a key and its account
   send [--wait] [--json] key.json [to amount [data]]    make a call; the first creates the account
   show [--json] key.json                                read the account from the chain
-  doctor [key.json]                                     say what is missing and what to do next
+  doctor [key.json [to amount [data]]]                  check whether that send would succeed, without sending
   rotate [--recovery recovery.json] key.json new.json   replace the account's key
   recover account recovery.json new.json                replace a lost key, with a delay of two days
   check account public-key                              compare a public key with the account's
-  deploy-key key.json                                   publish the key from the wallet WALLET_KEY
+  deploy-key key.json                                   publish the key; the wallet WALLET_KEY pays
   placeholder [--ecdsa]                                 print a signature to estimate gas with
 
-amount is in QMS and data in hex. public-key is hex or a file that holds it.
-With --ecdsa an ECDSA key has to sign next to the ML-DSA-44 key.
+amount is in QMS and data in hex. public-key is hex, a file with it, or a key file.
+With --ecdsa an ECDSA key must sign as well as the ML-DSA-44 key.
 RPC_URL and BUNDLER_URL replace the public endpoints.
 `
 
 const (
-	chain = 19480 // QMS Testnet
-	page  = "https://cupel.huginn.tech/op/"
-
+	chain    = 19480           // QMS Testnet
 	waitTime = 5 * time.Minute // for one operation
 )
 
@@ -56,8 +56,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	err := run(ctx, os.Args[1:])
-	if errors.Is(err, errUsage) {
-		fmt.Fprint(os.Stderr, usage)
+	if wrong := misuse(""); errors.As(err, &wrong) {
+		fmt.Fprintf(os.Stderr, "%s\n\n%s", wrong, usage)
 		os.Exit(2)
 	}
 	if err != nil {
@@ -66,23 +66,29 @@ func main() {
 	}
 }
 
-var errUsage = errors.New("usage")
+// misuse is what is wrong with the arguments. The usage follows it.
+type misuse string
+
+func (m misuse) Error() string { return string(m) }
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errUsage
+		return misuse("expected a command")
 	}
 	t := &tool{Client: account.NewClient(
 		env("RPC_URL", "https://rpc.testnet.qms.finance"), env("BUNDLER_URL", "https://cupel.huginn.tech/rpc"))}
 	name, rest := args[0], args[1:]
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
-	flags.Usage = func() {} // main prints it
+	flags.SetOutput(io.Discard) // main prints the usage
 	least, most := 1, 1
 	action := map[string]func(context.Context, []string) error{
 		"new": t.create, "send": t.send, "show": t.show, "doctor": t.doctor, "rotate": t.rotate,
 		"recover": t.recover, "check": t.check, "deploy-key": t.deployKey, "placeholder": t.placeholder,
 	}[name]
 	switch name {
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return nil
 	case "new":
 		flags.BoolVar(&t.both, "ecdsa", false, "")
 		flags.StringVar(&t.recovery, "recovery", "", "")
@@ -93,7 +99,7 @@ func run(ctx context.Context, args []string) error {
 	case "show":
 		flags.BoolVar(&t.json, "json", false, "")
 	case "doctor":
-		least = 0
+		least, most = 0, 4
 	case "rotate":
 		least, most = 2, 2
 		flags.StringVar(&t.recovery, "recovery", "", "")
@@ -105,18 +111,28 @@ func run(ctx context.Context, args []string) error {
 		least, most = 0, 0
 		flags.BoolVar(&t.both, "ecdsa", false, "")
 	}
+	if action == nil {
+		return misuse("unknown command " + name)
+	}
 	// Flags may stand anywhere, also behind the names.
 	var names []string
 	for len(rest) > 0 {
-		if flags.Parse(rest) != nil {
-			return errUsage // the flag package has said why
+		switch err := flags.Parse(rest); {
+		case errors.Is(err, flag.ErrHelp):
+			fmt.Print(usage)
+			return nil
+		case err != nil:
+			return misuse(err.Error())
 		}
 		if rest = flags.Args(); len(rest) > 0 {
 			names, rest = append(names, rest[0]), rest[1:]
 		}
 	}
-	if action == nil || len(names) < least || len(names) > most {
-		return errUsage
+	switch {
+	case len(names) < least:
+		return misuse("too few arguments for " + name)
+	case len(names) > most:
+		return misuse("too many arguments for " + name)
 	}
 	return action(ctx, names)
 }
@@ -176,34 +192,51 @@ func (t *tool) recoveryHash(both bool) (none [32]byte, err error) {
 	}
 	s, err := a.Key.Signer(a.Factory)
 	if err == nil && both && s.ECDSA == "" {
-		return none, fmt.Errorf("%s has no ECDSA key, and the account asks for one in a recovery too: make it with new --ecdsa", t.recovery)
+		return none, fmt.Errorf("%s has no ECDSA key, which the recovery of this account needs too: create it with new --ecdsa", t.recovery)
 	}
 	return s.Hash(), err
 }
 
+// parseHex returns nil for anything but whole bytes in hex.
+func parseHex(s string) []byte {
+	if b := eth.Bytes(s); len(b)*2 == len(strings.TrimPrefix(s, "0x")) {
+		return b
+	}
+	return nil
+}
+
+// parseCall reads what stands behind a key file: an address, an amount and
+// data, or nothing.
+func parseCall(args []string) (calls []account.Call, err error) {
+	switch len(args) {
+	case 0:
+		return nil, nil
+	case 1:
+		return nil, misuse("expected an amount after the address")
+	}
+	var c account.Call
+	if c.To, err = account.ParseAddress(args[0]); err != nil {
+		return nil, err
+	}
+	if c.Value, err = account.ParseAmount(args[1]); err != nil {
+		return nil, err
+	}
+	if len(args) == 3 {
+		if c.Data = parseHex(args[2]); len(c.Data) == 0 {
+			return nil, fmt.Errorf("%q is not data in hex", args[2])
+		}
+	}
+	return []account.Call{c}, nil
+}
+
 func (t *tool) send(ctx context.Context, names []string) error {
-	if len(names) == 2 { // an address without an amount
-		return errUsage
+	calls, err := parseCall(names[1:])
+	if err != nil {
+		return err
 	}
 	a, err := load(names[0])
 	if err != nil {
 		return err
-	}
-	var calls []account.Call
-	if names = names[1:]; len(names) > 0 {
-		var c account.Call
-		if c.To, err = account.ParseAddress(names[0]); err != nil {
-			return err
-		}
-		if c.Value, err = account.ParseAmount(names[1]); err != nil {
-			return err
-		}
-		if len(names) == 3 {
-			if c.Data = eth.Bytes(names[2]); len(c.Data) == 0 || len(c.Data)*2 != len(strings.TrimPrefix(names[2], "0x")) {
-				return fmt.Errorf("%q is not data in hex", names[2])
-			}
-		}
-		calls = append(calls, c)
 	}
 	op, err := t.deliver(ctx, a, calls...)
 	if err != nil {
@@ -213,9 +246,16 @@ func (t *tool) send(ctx context.Context, names []string) error {
 	if op.Sponsored {
 		payer = "the paymaster"
 	}
-	out := map[string]any{"account": account.Checksum(a.Address), "userOpHash": op.Hash, "sponsored": op.Sponsored, "url": page + op.Hash}
+	out := map[string]any{"account": account.Checksum(a.Address), "userOpHash": op.Hash, "sponsored": op.Sponsored}
+	page := t.Page(op.Hash)
+	if page != "" {
+		out["url"] = page
+	}
 	if !t.json {
-		fmt.Printf("Account    %s\nOperation  %s\nGas        paid by %s\nPage       %s\n", account.Checksum(a.Address), op.Hash, payer, page+op.Hash)
+		fmt.Printf("Account    %s\nOperation  %s\nGas        paid by %s\n", account.Checksum(a.Address), op.Hash, payer)
+		if page != "" {
+			fmt.Printf("Page       %s\n", page)
+		}
 	}
 	if t.wait {
 		var r *account.Receipt
@@ -256,13 +296,14 @@ func (t *tool) included(ctx context.Context, op *account.Operation) (*account.Re
 	ctx, cancel := context.WithTimeout(ctx, waitTime)
 	defer cancel()
 	r, err := t.Wait(ctx, op)
+	at := cmp.Or(t.Page(op.Hash), op.Hash)
 	switch {
 	case errors.Is(err, account.ErrDropped):
 		return nil, fmt.Errorf("%w. Run the command again", err)
 	case r == nil:
-		return nil, fmt.Errorf("the operation was accepted, but no receipt came (%v). See %s before you send again", err, page+op.Hash)
+		return nil, fmt.Errorf("the operation was accepted, but no receipt came (%v). Look up %s before you send again", err, at)
 	case !r.Success:
-		return r, fmt.Errorf("the operation was included, but its call failed: %s. See %s", r.Reason, page+op.Hash)
+		return r, fmt.Errorf("the operation was included, but its call failed: %s. See %s", r.Reason, at)
 	}
 	return r, err
 }
@@ -327,7 +368,11 @@ func (t *tool) doctor(ctx context.Context, names []string) error {
 	name := "key.json"
 	var a *account.Account
 	var err error
-	if len(names) == 1 {
+	var calls []account.Call
+	if len(names) > 0 {
+		if calls, err = parseCall(names[1:]); err != nil {
+			return err
+		}
 		name = names[0]
 		a, err = load(name)
 	} else {
@@ -344,21 +389,21 @@ func (t *tool) doctor(ctx context.Context, names []string) error {
 		return err
 	}
 	yes := map[bool]string{true: "yes", false: "no"}
-	fmt.Printf("Endpoints  both answer, on chain %d\n", a.Chain)
+	fmt.Printf("Endpoints  both respond, on chain %d\n", a.Chain)
 	fmt.Printf("Factory    %s, deployed: %s\n", account.Checksum(a.Factory), yes[s.HasFactory])
-	if len(names) == 1 {
+	if len(names) > 0 {
 		fmt.Printf("Account    %s, created: %s\n", account.Checksum(a.Address), yes[s.Exists])
 		fmt.Printf("Balance    %s QMS\n", account.Amount(s.Balance))
 	}
-	op, err := t.Prepare(ctx, a)
+	op, err := t.Prepare(ctx, a, calls...)
 	var unfunded *account.Unfunded
 	switch {
 	case errors.As(err, &unfunded):
-		fmt.Println("Gas        paid by the account")
-		if len(names) == 1 {
+		if len(names) > 0 {
 			fmt.Printf("Next       send at least %s QMS to %s\n", account.Amount(unfunded.Missing), account.Checksum(a.Address))
 			return nil
 		}
+		fmt.Println("Gas        paid by the account")
 	case err != nil:
 		return err
 	case op.Sponsored:
@@ -366,7 +411,7 @@ func (t *tool) doctor(ctx context.Context, names []string) error {
 	default:
 		fmt.Println("Gas        paid by the account")
 	}
-	next := "send --wait " + name
+	next := strings.Join(append([]string{"send --wait"}, names...), " ")
 	if len(names) == 0 {
 		next = "new " + name
 	}
@@ -442,7 +487,7 @@ func (t *tool) rotate(ctx context.Context, names []string) error {
 	} else if s.Signs {
 		return fmt.Errorf("%s holds the key the account has now: choose another name", names[1])
 	}
-	fmt.Printf("%s signs for %s now. The key in %s does not any more\n", names[1], account.Checksum(a.Address), names[0])
+	fmt.Printf("%s signs for %s now. The key in %s no longer does\n", names[1], account.Checksum(a.Address), names[0])
 	return nil
 }
 
@@ -468,7 +513,7 @@ func (t *tool) recover(ctx context.Context, names []string) error {
 		return fmt.Errorf("there is no account at %s", account.Checksum(address))
 	}
 	if s.Recovery != signer.Hash() {
-		return fmt.Errorf("%s does not name the key in %s for its recovery", account.Checksum(address), names[1])
+		return fmt.Errorf("the key in %s is not the recovery key of %s", names[1], account.Checksum(address))
 	}
 	next, s, err := t.successor(ctx, names[2], lost, s)
 	if err != nil {
@@ -540,11 +585,17 @@ func (t *tool) check(ctx context.Context, names []string) error {
 	if err != nil {
 		return err
 	}
-	text := names[1]
-	if b, err := os.ReadFile(text); err == nil {
-		text = strings.TrimSpace(string(b))
+	key := parseHex(names[1])
+	if b, err := os.ReadFile(names[1]); err == nil {
+		key = parseHex(strings.TrimSpace(string(b)))
+		if a, err := account.Load(names[1]); err == nil {
+			key = a.Key.Public()
+		}
 	}
-	signer, err := t.Check(ctx, address, eth.Bytes(text))
+	if len(key) == 0 {
+		return fmt.Errorf("%s is neither a public key in hex nor a file that holds one", names[1])
+	}
+	signer, err := t.Check(ctx, address, key)
 	if err != nil {
 		return err
 	}
@@ -588,8 +639,11 @@ func refusal(err error) string {
 	return ""
 }
 
+const callFails = -32521 // of an estimate
+
 // explain adds what to do to the refusals a user can do something about.
 func explain(err error) string {
+	var e *eth.Error
 	why := refusal(err)
 	has := func(s string) bool { return strings.Contains(why, s) }
 	switch {
@@ -597,6 +651,8 @@ func explain(err error) string {
 		return "the price of gas is rising: " + why + ". Run the command again in a minute"
 	case has("replacement underpriced"), has("already being included"), has("AA25"):
 		return "an earlier operation of this account is not settled yet. Run the command again in a minute"
+	case errors.As(err, &e) && e.Code == callFails:
+		return "the call would fail: " + why
 	case has("operation is larger than"):
 		return why + ". Publish the key first with deploy-key, or use another BUNDLER_URL"
 	}

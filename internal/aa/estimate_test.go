@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"strings"
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -72,6 +73,18 @@ func TestReadUsageRejects(t *testing.T) {
 	var r *Rejection
 	if !errors.As(err, &r) || r.Code != -32521 || r.Message != "no" || !u.Passed || eth.Hex(u.Execute) != eth.Hex(op.CallData) {
 		t.Errorf("reverted call: got %+v, %v", u, err)
+	}
+
+	// What the tracer may have cut is not passed on as what the call reverted with.
+	for _, c := range []struct {
+		bytes int
+		size  uint64
+		whole bool
+	}{{4095, 1 << 20, true}, {4096, 1 << 20, false}, {68, 1<<20 + 1, false}} {
+		call.Output, fx.Trace.Size = "0x"+strings.Repeat("ab", c.bytes), c.size
+		if _, err := ReadUsage(op, &fx.Trace); !errors.As(err, &r) || r.Code != -32521 || (r.Data["revertData"] == call.Output) != c.whole || (r.Data == nil) == c.whole {
+			t.Errorf("%d bytes in a trace of %d: got %v", c.bytes, c.size, err)
+		}
 	}
 }
 

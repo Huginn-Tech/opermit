@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
 
@@ -45,12 +46,7 @@ func (b *Bundler) account(w http.ResponseWriter, r *http.Request) {
 	reply(w, a, err)
 }
 
-func selector(signature string) string { return eth.Hex(eth.Keccak([]byte(signature))[:4]) }
-
-var (
-	getDepositInfo = selector("getDepositInfo(address)")
-	getNonce       = selector("getNonce(address,uint192)")
-)
+var getNonce = aa.Selector("getNonce(address,uint192)")
 
 // nonceQuery is the input of the call that asks the EntryPoint for the next
 // nonce with the key of this one.
@@ -59,7 +55,6 @@ func nonceQuery(address string, nonce *big.Int) string {
 }
 
 func readAccount(ctx context.Context, node *eth.Client, address string) (*Account, error) {
-	word := strings.Repeat("0", 24) + address[2:]
 	view := func(input string) eth.Request {
 		return eth.Request{Method: "eth_call", Params: []any{map[string]string{"to": EntryPoint, "input": input}, "latest"}}
 	}
@@ -67,7 +62,7 @@ func readAccount(ctx context.Context, node *eth.Client, address string) (*Accoun
 		{Method: "eth_blockNumber"},
 		{Method: "eth_getBalance", Params: []any{address, "latest"}},
 		{Method: "eth_getCode", Params: []any{address, "latest"}},
-		view(getDepositInfo + word),
+		view(aa.StakeQuery(address)),
 		view(nonceQuery(address, new(big.Int))),
 	})
 	if err != nil {

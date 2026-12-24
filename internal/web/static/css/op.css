@@ -25,6 +25,8 @@
 .verdict .six .states .back > span { font-weight: 600; color: var(--ink); }
 .verdict .six .fig { flex-wrap: wrap; }
 .verdict .six .fig.word { line-height: 28px; }
+.verdict .six .fig .mono { font-size: 15px; font-weight: 500; line-height: 1; }
+.verdict .fig .tail { display: none; } /* no room here: its tooltip has the address */
 .verdict .six h2:has(em) { display: flex; justify-content: space-between; gap: 8px; width: auto; white-space: nowrap; }
 .verdict .six em { font-style: normal; font-weight: 400; }
 
@@ -53,6 +55,12 @@
 .attempts th:nth-child(5) { width: 170px; }
 .attempts th:nth-child(6) { width: 190px; }
 .attempts { --min: 860px; }
+
+.transfers .token { width: 28%; }
+.transfers th.amount { width: 19%; }
+.transfers .amount { padding-right: 48px; }
+/* a long name is cut, never the address behind it */
+.transfers b { display: inline-block; max-width: calc(100% - 100px); margin-right: 6px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; vertical-align: bottom; }
 
 
 /* ---------- overview: one line for each fact ---------- */
@@ -126,9 +134,10 @@
 
 /* ---------- narrower windows ---------- */
 
-/* the first figure has a note beside its label and needs the wider place */
+/* room for the note of the first label, the longest name and the longest fee */
 @media (min-width: 1241px) and (max-width: 1360px) {
-  .verdict .six .figs { grid-template-columns: minmax(0, 1.24fr) minmax(0, 1fr) minmax(0, 1.16fr); }
+  .verdict .six .figs { grid-template-columns: minmax(0, 1.065fr) minmax(0, 1fr) minmax(0, 1.015fr); }
+  .verdict .six :is(h2, .fig) { gap: 6px; }
 }
 @media (max-width: 1380px) {
   .over .facts dd { column-gap: 7px; }
@@ -148,14 +157,28 @@
 }
 /* just before the parts go under each other the time needs the room of the padding */
 @media (min-width: 1101px) and (max-width: 1145px) { .over.parts.t3 > :last-child { padding-left: 12px; } }
-@media (max-width: 1100px) {
-  .over .facts > div, .over .facts:last-child > div { grid-template-columns: 144px minmax(0, 1fr); gap: 14px; }
-  .drawn .name { width: 144px; }
-  .over.parts.t3 > * { padding-inline: var(--pad); }
+@media (min-width: 768px) and (max-width: 1100px) {
+  .over:not(:has(.drawn)) .facts > div { grid-template-columns: 140px minmax(0, 1fr); } /* the last list stands under both */
+  .drawn .name { width: 114px; }
+}
+@media (max-width: 1000px) {
+  .transfers th.amount { width: 24%; }
+  .transfers .amount { padding-right: 28px; }
 }
 /* a phone */
 @media (max-width: 767px) {
+  /* two lines: token and amount, then from and to */
+  .transfers, .transfers tbody { display: block; min-width: 0; }
+  .transfers thead { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
+  .transfers tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; padding-block: 10px; border-bottom: 1px solid var(--line); }
+  .transfers tr:last-child { border-bottom: 0; }
+  .transfers tr td:nth-child(n) { width: auto; height: auto; padding: 0; border: 0; }
+  .transfers td:nth-child(n + 3) { color: var(--ink2); font-size: 13px; }
+  .transfers td:nth-child(3)::before { content: "From "; color: var(--ink3); }
+  .transfers td:nth-child(4)::before { content: "To "; color: var(--ink3); }
   .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }
+  .gas.uncharged .share { display: none; } /* no head says what it is a share of */
+  .gas tr:last-child { border-bottom: 0; }
   .over .facts dd { white-space: normal; }
   .verdict .six .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .verdict .six .figs > div:nth-child(1) { grid-column: 1 / -1; }
@@ -165,3 +188,4 @@
   .drawn .name { width: 122px; }
   .drawn .who { flex-basis: 100%; margin-left: 0; }
 }
+@media (max-width: 380px) { .verdict .fig .adr { font-size: 13px; } }

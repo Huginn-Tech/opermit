@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -67,6 +68,45 @@ func TestCacheError(t *testing.T) {
 	if loads != 1 {
 		t.Errorf("%d loads", loads)
 	}
+}
+
+// A client that has to wait must not have the others wait: neither those who ask
+// with it nor those who ask next.
+func TestCacheRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var c cache
+		ask := func(err error) (int, error) {
+			return cached(t.Context(), &c, "a", func(context.Context) (int, error) {
+				time.Sleep(time.Millisecond)
+				return 1, err
+			})
+		}
+		go func() {
+			if _, err := ask(errSpent); err == nil {
+				t.Error("answered over the limit")
+			}
+		}()
+		synctest.Wait()
+		if v, err := ask(nil); v != 1 || err != nil {
+			t.Errorf("with it: %d, %v", v, err)
+		}
+		c.entries = nil
+		ask(errSpent)
+		if v, err := ask(nil); v != 1 || err != nil {
+			t.Errorf("after it: %d, %v", v, err)
+		}
+
+		// One who finds the bundler busy waited in line for all of them.
+		c.entries = nil
+		from := time.Now()
+		for range 3 {
+			go ask(&aa.Rejection{Code: limitExceeded})
+		}
+		synctest.Wait()
+		if _, err := ask(nil); err == nil || time.Since(from) != time.Millisecond {
+			t.Errorf("busy: %v after %v", err, time.Since(from))
+		}
+	})
 }
 
 // A client that hangs up must not leave its error to the others.
@@ -151,11 +191,14 @@ func TestKeptLast(t *testing.T) {
 		synctest.Wait()
 		want("loaded", 2, 0)
 
+		time.Sleep(10 * time.Minute) // without a visitor
+		want("too old", 2, takes)
+
 		status.Ops, value, takes, fails = 3, 3, 0, errors.New("down")
 		for range 5 {
 			want("down", 2, 0)
 		}
-		if loads != 3 {
+		if loads != 4 {
 			t.Errorf("%d loads in the second after a failure", loads)
 		}
 		time.Sleep(24 * time.Hour)
@@ -163,6 +206,16 @@ func TestKeptLast(t *testing.T) {
 		time.Sleep(2 * failTime)
 		fails = nil
 		want("up again", 3, 0)
+
+		time.Sleep(10 * time.Hour)
+		takes, fails = loadTime, errors.New("no answer")
+		want("silent", 3, loadTime)
+		time.Sleep(2 * failTime)
+		want("still silent", 3, patience)
+		synctest.Wait()
+		time.Sleep(90 * time.Second)
+		status.Ops, value, takes, fails = 4, 4, 2*patience, nil
+		want("too old, after a failure", 4, takes)
 
 		// what has to be true now is not served late
 		cached(t.Context(), &c, "node", load)

@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,6 +79,7 @@ func (s *server) simulate(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "simulate", page{
 		Title: "Simulate · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Simulate", Bare: true, Data: p, Status: status,
+		Description: "Simulate an ERC-4337 user operation on QMS Testnet: outcome, reason, gas by phase and highest fee.",
 	})
 }
 
@@ -146,8 +148,8 @@ func (p simulatePage) State() string {
 // Current reports whether the text is that of a template.
 func (p simulatePage) Current(t sample) bool { return p.Text == t.Text }
 
-// simulation has the bundler simulate an operation on the state after a block, or on
-// the latest one when it is 0.
+// simulation has the bundler simulate an operation on the state after a block,
+// or on the latest one when it is 0.
 func (s *server) simulation(ctx context.Context, c *caller, op json.RawMessage, block int64) (*bundle.Simulation, error) {
 	at := "latest"
 	if block > 0 {
@@ -172,19 +174,17 @@ func (s *server) answerText(p *simulatePage, ask func(json.RawMessage) (*bundle.
 	if err == nil {
 		answer, err = ask(op)
 	}
-	var refused rpcError
+	var refused *aa.Rejection
 	var wrong textError
 	switch {
 	case errors.As(err, &wrong):
 		p.Problem, p.Line = wrong.message, wrong.line
 	case errors.As(err, &refused):
-		if refused.Message == "" {
-			refused.Message = "no reason given"
-		}
-		p.Problem, p.Line = strings.ToUpper(refused.Message[:1])+refused.Message[1:], lineOf(p.Text, refused.Data["field"])
+		why := cmp.Or(refused.Message, "no reason given")
+		p.Problem, p.Line = strings.ToUpper(why[:1])+why[1:], lineOf(p.Text, refused.Data["field"])
 	case err != nil:
 		slog.Error("simulate", "err", err)
-		p.Problem = "No answer. Try again shortly."
+		p.Problem = "No response. Try again shortly."
 	default:
 		p.Line = lineOf(p.Text, answer.Field)
 		if !p.Latest {
@@ -199,8 +199,6 @@ func (s *server) answerText(p *simulatePage, ask func(json.RawMessage) (*bundle.
 		p.Problem += ", line " + num(p.Line)
 	}
 }
-
-// ---------- the text ----------
 
 // opFields are the fields of an operation in the format of the RPC.
 var opFields = []string{
@@ -311,8 +309,6 @@ func operationText(o store.Op) string {
 	return b.String() + "\n}"
 }
 
-// ---------- operations of the index ----------
-
 // simulatable returns an operation that the bundler could have been sent, or
 // nil.
 func (s *server) simulatable(ctx context.Context, hash string) (*store.Op, error) {
@@ -350,16 +346,14 @@ func (s *server) samples(ctx context.Context) ([]sample, error) {
 	return all, err
 }
 
-// ---------- the answer ----------
-
 // Badge is the outcome in the colours of an operation in the index.
 func (a simulated) Badge() template.HTML {
 	outcome, words := aa.Success, "Accepted"
 	switch a.Outcome {
-	case bundle.Refused:
-		outcome, words = aa.Failed, "Refused"
+	case bundle.Rejected:
+		outcome, words = aa.Failed, "Rejected"
 	case bundle.Reverts:
-		outcome, words = aa.Failed, "Call reverts"
+		outcome, words = aa.Failed, "Reverts"
 	}
 	return draw("badge", map[string]any{"Outcome": outcome, "Sign": sign(outcome), "Word": words})
 }
@@ -367,7 +361,7 @@ func (a simulated) Badge() template.HTML {
 // Size is what the operation takes of bundle.MaxOpSize.
 func (a simulated) Size() int { return operationBytes(a.Op.Fields) }
 
-func (a simulated) MaxSize() int { return bundle.MaxOpSize }
+func (p simulatePage) MaxSize() int { return bundle.MaxOpSize }
 
 // Time is that of the block.
 func (a simulated) Time() string {
@@ -399,15 +393,15 @@ func (a simulated) code() string { return aa.ReasonOf(aa.Reverted, a.Reason).Cod
 func (a simulated) Meaning() string {
 	switch {
 	case a.Outcome == bundle.Reverts:
-		return "The operation would be included and the fee charged, without its call."
-	case a.Step == "rules":
+		return "The operation would be included and charged, but its call would have no effect."
+	case a.Step == bundle.StepRules:
 		return "Validation passes, but it depends on something that can change before the bundle is included."
-	case a.Step != "validation":
+	case a.Step != bundle.StepValidation:
 		return ""
 	case a.code() == "AA24" && a.Stopped != nil && a.Stopped.Error == aa.OutOfGas:
-		return "The verifier ran out of gas and the account took that for a wrong signature."
+		return "The verifier ran out of gas and the account treated that as a wrong signature."
 	case a.code() == "AA26" && a.Stopped != nil && aa.IsVerifier(a.Stopped.To):
-		return "The verifier used up the gas limit of the validation."
+		return "The verifier used up the validation gas limit."
 	case a.code() == "AA24":
 		return "The account did not accept the signature over the operation hash above."
 	}
@@ -419,7 +413,7 @@ func (a simulated) Meaning() string {
 func (a simulated) Within() string {
 	code := a.code()
 	switch {
-	case a.Stopped.To == a.Op.Sender || a.Step == "rules":
+	case a.Stopped.To == a.Op.Sender || a.Step == bundle.StepRules:
 		return ""
 	case a.Outcome == bundle.Reverts:
 		return a.Op.AccountFunction()
@@ -455,7 +449,7 @@ func (a simulated) States() template.HTML {
 		Sign             template.HTML
 	}
 	all := []state{{Name: "Fields and fees", Word: "Accepted"}, {Name: "Validation", Word: "Passed"}, {Name: "ERC-7562 rules", Word: "Passed"}, {Name: "Execution", Word: "Succeeded"}}
-	end := slices.Index([]string{"fields", "validation", "rules", "execution"}, a.Step)
+	end := slices.Index([]string{bundle.StepFields, bundle.StepValidation, bundle.StepRules, bundle.StepExecution}, a.Step)
 	for i := range all {
 		s := &all[i]
 		switch s.Tone = "ok"; {
@@ -464,7 +458,7 @@ func (a simulated) States() template.HTML {
 		case i == end && a.Outcome == bundle.Reverts:
 			s.Tone, s.Word = "bad", "Reverted"
 		case i == end:
-			s.Tone, s.Word = "bad", "Refused"
+			s.Tone, s.Word = "bad", "Rejected"
 		}
 		s.Sign = sign(s.Tone)
 	}
@@ -493,6 +487,12 @@ func (a simulated) Use() string {
 		all = append(all, c.Field, c.Value)
 	}
 	return strings.Join(all, " ")
+}
+
+// Approved reports whether the paymaster wants an approval of its signer over
+// the fields, which a change ends.
+func (a simulated) Approved() bool {
+	return aa.Name(a.Op.Paymaster, "paymaster") == "SponsorPaymaster"
 }
 
 func decimal(hex string) string {
@@ -532,10 +532,12 @@ func (a simulated) GasRows() []simulatedGas {
 		rows = append(rows, simulatedGas{gasRow: gasRow{Name: name, Used: int64(used), Of: total, page: &a.Op, Limit: a.Op.limit(field)}, Low: low})
 		return &rows[len(rows)-1]
 	}
-	if g.Creation > 0 {
+	limit := "verificationGasLimit"
+	if g.Creation > 0 { // the limit is for both
 		add("Account creation", g.Creation, "")
+		limit = ""
 	}
-	validation := add("Account validation", g.Account, "verificationGasLimit")
+	validation := add("Account validation", g.Account, limit)
 	validation.Tone = gasTone(int64(g.Account))
 	if len(a.ValidationCalls) > 0 {
 		validation.Class = "open"
@@ -543,7 +545,7 @@ func (a simulated) GasRows() []simulatedGas {
 	for _, call := range callRows(a.ValidationCalls, validation.Tone) {
 		call.Of, call.page = total, &a.Op
 		row := simulatedGas{gasRow: call}
-		if s := a.Stopped; s != nil && a.Step == "validation" && s.To == call.Call.To && s.Selector == call.Call.Selector {
+		if s := a.Stopped; s != nil && a.Step == bundle.StepValidation && s.To == call.Call.To && s.Selector == call.Call.Selector {
 			row.Bad = a.Said()
 		}
 		rows = append(rows, row)

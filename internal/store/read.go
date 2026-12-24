@@ -162,15 +162,15 @@ type RecentBlock struct {
 	Gas    int64     `db:"gas"`    // highest validation gas
 }
 
-// Blocks returns the latest blocks, newest first.
-func (db *DB) Blocks(ctx context.Context, limit int) ([]RecentBlock, error) {
+// Blocks returns the latest blocks up to head, newest first.
+func (db *DB) Blocks(ctx context.Context, head int64, limit int) ([]RecentBlock, error) {
 	rows, err := db.site.Query(ctx, `
 select b.number, b.hash, b.time, count(o.tx_hash)::int ops,
        count(*) filter (where o.outcome in ('failed', 'reverted'))::int failed,
        coalesce(max(o.validation_gas), 0) gas
-from (select * from blocks order by number desc limit $1) b
+from (select * from blocks where number <= $1 order by number desc limit $2) b
 left join bundles u on u.block_number = b.number left join ops o using (tx_hash)
-group by 1, 2, 3 order by 1 desc`, limit)
+group by 1, 2, 3 order by 1 desc`, head, limit)
 	if err != nil {
 		return nil, err
 	}

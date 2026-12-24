@@ -127,6 +127,7 @@
 }
 .fig.word { font-size: 16px; letter-spacing: 0; } /* 22 px are for numbers */
 .fig :is(small, .unit) { font-size: 13px; font-weight: 400; line-height: 1; letter-spacing: 0; color: var(--ink3); }
+.fig .coin { display: inherit; flex-wrap: inherit; align-items: inherit; gap: inherit; } /* laid out as the figure itself */
 .sub { font-size: 13px; color: var(--ink3); white-space: nowrap; }
 .states + .figs { padding-top: 14px; }
 /* the whole cell opens what its number opens */
@@ -200,6 +201,7 @@ tbody tr:last-child td { border-bottom-color: transparent; }
 :is(th, td).g { padding-left: 14px; } /* a gap after a column of numbers */
 :is(th, td):last-child { padding-right: 0; }
 td.strong { font-weight: 500; }
+td .coin .unit { font-size: 12px; }
 td .lk { padding-block: 10px; }
 /* a ring around a link would be cut by its cell */
 td :is(a, button):focus-visible { margin-inline: -4px; padding-inline: 4px; border-radius: 4px; outline-offset: -2px; }
@@ -228,25 +230,32 @@ tr.current, tr[data-go]:hover {
 /* The table of operations: the same widths on every page. Call takes the rest.
    Only the function of a call and the reason of a failure are ever shortened
    (.cut). What a narrower window hides (.opt) stays for a screen reader. */
-.ops :is(th, td):not(:last-child) { padding-right: 11px; }
+.ops :is(th, td):not(:last-child) { padding-right: 10px; }
 .ops .o-block { padding-right: 16px; }
-.o-op, .o-tx { width: 97px; }
-.o-block { width: 71px; }
-.o-account { width: 121px; }
-.o-status { width: 168px; }
-.o-sig { width: 225.5px; }
-.o-vgas { width: 92px; }
-.o-fee { width: 107.5px; }
-.o-payer { width: 154px; }
+.o-op, .o-tx { width: 96px; }
+.o-block { width: 70px; }
+.o-account { width: 120px; }
+.o-status { width: 167px; }
+.o-sig { width: 224px; }
+.o-vgas { width: 91px; }
+.o-fee { width: 104px; }
+.o-payer { width: 173px; }
 .ops .o-payer { padding-left: 5px; }
 .o-age { width: 59px; }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .call { display: flex; align-items: baseline; gap: 4px; }
-/* Before a function is shortened, the end of its target's name goes as a
-   whole: it breaks into a second line that is not shown. */
-.call .to { flex: 0 1000 auto; height: 1lh; clip-path: inset(0 -6px); color: var(--ink3); }
+/* The function says most, so an address behind it is shortened first, down to a
+   few letters. The end of a name that others share goes as a whole: it breaks into
+   a second line that is not shown. */
+.call .to { flex: none; height: 1lh; overflow: hidden; text-overflow: ellipsis; color: var(--ink3); }
+.call .to:has(.adr) { flex-shrink: 1e5; min-width: 56px; }
 .call .tail { white-space: normal; }
 .call .to a { padding-block: 0; }
+.call .to a:focus-visible { outline: 0; }
+.call .to:has(:focus-visible) { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 2px; } /* whole, also when the name is cut */
+/* "+2 calls" behind the main call of a batch: first the word goes */
+.call .rest { display: grid; grid-template-columns: max-content minmax(0, max-content); flex: 0 1e9 auto; color: var(--ink3); }
+.call .rest span { height: 1lh; overflow: hidden; white-space: pre-wrap; }
 .call .cut:has(.unit) { height: 1lh; white-space: normal; } /* a unit goes as a whole too */
 .call .unit { display: inline-block; white-space: pre; }
 .tail { color: var(--ink3); word-spacing: -3.5px; }
@@ -556,12 +565,12 @@ tr.current, tr[data-go]:hover {
    words Send and "on" and the marks of accounts. */
 @media (max-width: 1430px) {
   .ops .o-block:has(+ .o-call) { display: none; }
-  .ops .opt:not(.unit, .call .tail) { position: absolute; clip-path: inset(50%); }
+  .ops .opt:not(.unit, .call .tail, .o-payer .tail) { position: absolute; clip-path: inset(50%); }
   .to:has(> .opt) { margin-left: 3px; }
   .ops .glyph { display: none; }
-  .o-account { width: 97px; }
-  .o-sig { width: 187px; }
-  .o-payer { width: 142px; }
+  .o-account { width: 96px; }
+  .o-sig { width: 160px; }
+  .o-payer { width: 172px; }
   .ops .o-payer { padding-left: 4px; }
 }
 /* an address keeps its "on": two pieces of code side by side read as one */
@@ -569,38 +578,52 @@ tr.current, tr[data-go]:hover {
   .ops .to > .opt:has(+ a > .mono:first-child) { position: static; clip-path: none; }
   .ops .to:has(> .opt + a > .mono:first-child) { margin-left: 0; }
 }
-/* the fee payer has just come in: a long reason gives way to the call */
-@media (min-width: 1280px) and (max-width: 1315px) {
-  .o-status { width: 132px; }
-}
 @media (max-width: 1279px) {
   .o-payer { display: none; }
+  .o-sig { width: 187px; }
   .ops .o-fee:has(+ .o-payer:last-child) { padding-right: 0; }
 }
 /* From here a table that does not fit scrolls inside its card. --min is the
    least width of its columns. */
 @media (max-width: 1240px) {
-  .tw { position: relative; overflow-x: auto; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); }
+  .tw { position: relative; overflow: auto hidden; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); }
   table { min-width: var(--min, 0); }
 }
 @media (max-width: 1100px) {
   .o-fee { display: none; }
+  .ops .o-vgas:has(+ .o-fee + .o-payer:last-child) { padding-right: 0; }
   .sec.id { flex-wrap: wrap; height: auto; min-height: 56px; padding-block: 10px; }
   /* never so wide that its copy button would stand alone on the next line */
   .sec.id :is(.hash, .addr) { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 72px); white-space: normal; overflow-wrap: anywhere; }
   .sec.id .hash { font-size: 13px; }
   .sec.id .badge ~ .hash { max-width: calc(100% - 138px); }
-  .split:is(.sheet, .l2, .t3), .sheet.parts, .sheet.parts.t3 { grid-template-columns: minmax(0, 1fr); }
-  .parts > * + * { border-left: 0; border-top: 1px solid var(--line); }
-  .sheet.parts > * { padding-inline: var(--pad); }
+  .split:is(.sheet, .l2, .t3) { grid-template-columns: minmax(0, 1fr); }
 }
+/* a tablet: thirds stand in twos, and what is left over takes the whole width */
 @media (min-width: 768px) and (max-width: 1100px) {
+  .sheet.parts.t3, .split.who.t3 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .parts.t3 > :nth-child(n) { padding-inline: var(--pad); }
+  .parts.t3 > .drawn, .parts.t3 > .facts + .facts + .facts, .who.t3 > :last-child { grid-column: 1 / -1; }
+  .parts > .drawn + .facts { border-left: 0; }
+  .parts > .drawn ~ .facts { border-top: 1px solid var(--line); }
+  .parts.t3 > .facts + .facts + .facts {
+    display: grid;
+    grid-template-columns: subgrid;
+    column-gap: calc(2 * var(--pad));
+    border: 0;
+    border-top: 1px solid var(--line);
+  }
+  .parts.t3 > .facts + .facts + .facts > :nth-last-child(2) { border-bottom-color: transparent; }
   .figs, .figs:has(> .wide) { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .figs > div { grid-column: span 2; }
   .figs > div:is(:last-child:nth-child(3n + 2), :nth-last-child(2):nth-child(3n + 1)) { grid-column: span 3; }
 }
+/* no room for both: the function goes first, longer so in a table with blocks */
+@media (min-width: 768px) and (max-width: 860px) {
+  .call .to:nth-child(n) { flex-shrink: 1e5; min-width: 0; }
+}
 @media (min-width: 768px) and (max-width: 1160px) {
-  .call .to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* the call before its target */
+  .ops:has(.o-block + .o-account) .call .to { flex-shrink: 1e5; min-width: 0; }
 }
 @media (max-width: 1000px) {
   .ops .by { position: absolute; clip-path: inset(50%); }
@@ -611,12 +634,17 @@ tr.current, tr[data-go]:hover {
   .o-sig { display: none; }
 }
 @media (min-width: 768px) and (max-width: 900px) {
+  .o-tx { display: none; }
+  .ops:has(.o-block + .o-account) .o-status { width: 132px; }
   #operation .gas { --min: 0; }
   #operation .gas .phase { width: 330px; }
   #operation .gas .in { grid-template-columns: 154px auto; }
 }
 /* a phone: labels stand above what the account called, a phase takes two lines */
 @media (max-width: 767px) {
+  .sheet.parts, .sheet.parts.t3 { grid-template-columns: minmax(0, 1fr); }
+  .sheet.parts > :nth-child(n) { padding-inline: var(--pad); border-left: 0; }
+  .parts > .sec ~ * + * { border-top: 1px solid var(--line); }
   .verdict .facts > div { position: relative; grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: 8px; }
   .verdict .facts dd > .note { position: absolute; top: 8px; right: 0; }
   .several dt, .several .lines p { line-height: 22px; min-height: 0; }
@@ -625,15 +653,18 @@ tr.current, tr[data-go]:hover {
   .gas thead { position: absolute; width: 1px; overflow: hidden; clip-path: inset(50%); }
   .gas thead tr { display: block; }
   .gas tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding-block: 10px; border-bottom: 1px solid var(--line); }
-  .gas tr:is(.sum, .open, .inner:not(.end)) { border-bottom: 0; }
+  .gas tr:is(.sum, .open, .inner:not(.end), :last-child) { border-bottom: 0; }
   .gas tr td:nth-child(n) { width: auto; height: auto; padding: 0; border: 0; }
-  .gas td:is(.limit, .of:empty), .gas .inner .share, .gas .sum .share { display: none; }
+  .gas tr td:nth-child(n):empty, .gas .inner .share, .gas .sum .share { display: none; }
   .gas .share { order: 1; grid-column: 1 / -1; }
-  .gas .of { order: 2; grid-column: 1 / -1; }
-  .gas .of .mid::after { content: " of limit"; }
+  .gas td:is(.limit, .of) { order: 2; font-size: 13px; color: var(--ink2); }
+  .gas td.limit { text-align: left; }
+  .gas td.limit::before { content: "Limit "; color: var(--ink3); }
   .gas .med .track { margin-top: 0; }
-  .gas .inner { padding-block: 5px; }
-  .gas .inner.end { padding-bottom: 12px; }
+  .gas .inner { padding-block: 0; }
+  .gas .inner td:nth-child(n) { height: auto; padding-block: 5px; } /* so that the line at the left is one */
+  .gas .inner.end { padding-bottom: 7px; }
+  .gas .inner.end td:first-child::before { bottom: 9px; }
   .gas .in { display: flex; flex-wrap: wrap; gap: 0 8px; padding-left: 16px; }
   .gas .usual { white-space: normal; }
 }

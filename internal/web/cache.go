@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -18,6 +19,7 @@ const (
 	failTime = 1 * time.Second        // for an error
 	loadTime = 10 * time.Second       // to get either
 	patience = 300 * time.Millisecond // of a visitor, when there is an earlier result
+	tooOld   = 2 * time.Minute        // past its end such a result shows only when no newer one can be had
 
 	maxKept  = 256      // results in a cache
 	maxBytes = 32 << 20 // of the results under names that visitors choose
@@ -56,6 +58,7 @@ type entry struct {
 	loaded  bool      // there is a value
 	err     error     // of the last load
 	until   time.Time // when value, or err, has expired
+	ended   time.Time // when value has
 	lasting bool      // an expired value is better than none
 	used    time.Time
 	bytes   int
@@ -110,6 +113,7 @@ func result[T any](ctx context.Context, c *cache, name, tag string, keep time.Du
 	inside := ctx.Value(inLoad{}) != nil
 	var late <-chan time.Time
 	for {
+		mine := false // the load runs with what this request may spend
 		c.mu.Lock()
 		e := c.entries[key]
 		if e == nil {
@@ -122,9 +126,12 @@ func result[T any](ctx context.Context, c *cache, name, tag string, keep time.Du
 		e.used = time.Now()
 		earlier, _ := e.value.(T)
 		useful := e.loaded && lasting && !inside
+		recent := e.used.Before(e.ended.Add(tooOld)) ||
+			e.err != nil && e.used.Before(e.until.Add(loadTime)) // the next load may well fail too
 		err, l := e.err, e.loading
 		fresh := e.used.Before(e.until) && (err != nil || e.tag == tag)
 		if l == nil && !fresh {
+			mine = true
 			l = &loading{done: make(chan struct{}), tag: tag}
 			e.loading = l
 			c.trim()
@@ -137,13 +144,13 @@ func result[T any](ctx context.Context, c *cache, name, tag string, keep time.Du
 			return earlier, nil
 		case fresh:
 			return none, err
-		case useful && late == nil:
+		case useful && recent && late == nil:
 			late = time.After(patience)
 		}
 		select {
 		case <-l.done:
-			if l.tag != tag {
-				continue // it was for the operation before
+			if l.tag != tag || !mine && refused(l.err) {
+				continue // it was for the operation before, or for a client that has to wait
 			}
 			if l.err != nil && useful {
 				return earlier, nil
@@ -183,8 +190,12 @@ func fill[T any](ctx context.Context, c *cache, e *entry, l *loading, keep time.
 	defer c.mu.Unlock()
 	if err == nil {
 		e.tag, e.value, e.loaded, e.bytes, e.until = l.tag, value, true, bytes, time.Now().Add(keep)
+		e.ended = e.until
 	} else {
-		e.until = time.Now().Add(failTime)
+		e.until = time.Now()
+		if !refused(err) {
+			e.until = e.until.Add(failTime)
+		}
 		if e.loaded && e.lasting { // no page says so
 			slog.Error("web", "err", err)
 		}
@@ -194,6 +205,9 @@ func fill[T any](ctx context.Context, c *cache, e *entry, l *loading, keep time.
 	c.trim()
 	close(l.done)
 }
+
+// refused reports an error that belongs to the client whose request ran the load.
+func refused(err error) bool { return errors.Is(err, errCalls) || errors.Is(err, errSpent) }
 
 // guarded turns a panic into an error: a load runs outside of the request,
 // where a panic would end the process.

@@ -2,7 +2,7 @@
 <header class="sec tabs">{{template "tabs" .Tabs}}</header>
 <div class="held"><button type="button" class="new" data-new hidden></button></div>
 <div id="rows" data-live="{{.Live}}">
-<div class="tw"><table class="blocks-list">
+<div class="tw"><table class="blocks-list" aria-label="Blocks">
 <thead><tr><th class="c-block">Block</th><th class="c-op">User operations</th><th class="c-status">Status</th><th class="c-tx">Bundle transaction</th><th class="c-bundler">Bundler</th><th class="c-vgas e">Validation gas</th><th class="c-used e"><span data-tip="Gas used by the included user operations of the block">Gas used</span></th><th class="c-age e">Age</th></tr></thead>
 <tbody>
 {{$finalized := .Finalized}}{{range .Rows}}<tr data-go data-id="{{.Number}}">

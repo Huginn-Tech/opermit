@@ -1,6 +1,7 @@
 package web
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,12 +16,12 @@ func TestValues(t *testing.T) {
 		{"plural", plural(1, "factory", "factories") + plural(2, "factory", "factories") + plural(0, "block"), "1 factory2 factories0 blocks"},
 		{"short", short("0x1af8aaaaaaaaaaaaaaaaaaaa725a"), "0x1af8…725a"},
 		{"pct", pct(1, 3) + pct(1, 0), "33.3%–"},
-		{"qmsText", qmsText("1234560000000000"), "0.001235"},
-		{"qmsText, large", qmsText("1234560000000000000000"), "1,235"},
-		{"qms", string(qms("1200000000000000")), `<span><span class="zeros">0.00</span>12</span>`},
-		{"amount", string(amount("1200000000000000")), `<span><span class="zeros">0.00</span>1200</span>`},
-		{"qms, tiny", string(qms("9")), `<span data-tip="9 wei">&lt;0.00000001</span>`},
-		{"qms, none", string(qms("0")), `<span>0</span>`},
+		{"coinText", coinText("1234560000000000"), "0.001235 QMS"},
+		{"coinText, large", coinText("1234560000000000000000"), "1,235 QMS"},
+		{"coinText, small", coinText("56322144") + ", " + coinText("99999999999999") + ", " + coinText("100000000000000"), "0.05632 gwei, 100,000 gwei, 0.0001 QMS"},
+		{"coinText, none", coinText("0") + ", " + coinText(""), "0 QMS, 0 QMS"},
+		{"coin", string(coin("1200000000000000")), `<span class="coin"><span><span class="zeros">0.00</span>12</span> <span class="unit">QMS</span></span>`},
+		{"coinCell", string(coinCell("10843272")), `<span class="coin" data-tip="10,843,272 wei"><span><span class="zeros">0.0</span>108</span> <span class="unit">gwei</span></span>`},
 		{"gwei", gwei("1500000000") + ", " + gwei("25000000000") + ", " + gwei("1000000"), "1.5 gwei, 25 gwei, 0.001 gwei"},
 		{"gwei, tiny", gwei("999999") + ", " + gwei("8") + ", " + gwei("0") + ", " + gwei(""), "999,999 wei, 8 wei, 0 wei, –"},
 		{"seconds", ago(time.Now().Add(-42 * time.Second)), "42s"},
@@ -53,6 +54,22 @@ func TestOperationIsEscaped(t *testing.T) {
 		table := string(opTable{Ops: []store.Op{o}, Columns: "op tx block account call status sig vgas fee payer age"}.Draw())
 		if strings.Contains(table, "<script") || strings.Contains(table, `""`) {
 			t.Error(table)
+		}
+	}
+}
+
+// A batch has the name of its main call, unless its function is not known.
+func TestBatch(t *testing.T) {
+	account, router := "0x"+strings.Repeat("ab", 20), "0xb425a4454917be86c8799daa4101afa53a5fd237"
+	for want, c := range map[string]struct{ main, selector, here string }{
+		"swapExactTokensForTokens on UniswapV2Router02 +2 calls": {router, "0x38ed1739", ""},
+		"swapExactTokensForTokens +2 calls":                      {router, "0x38ed1739", router},
+		"replaceKeys on itself +2 calls":                         {account, "0xb67c23c3", ""},
+		"3 calls on 2 addresses":                                 {router, "0x12345678", ""},
+	} {
+		o := store.Op{Sender: account, Call: &aa.Call{Kind: "batch", To: []string{router, account}, Count: 3, Main: c.main, Selector: c.selector}}
+		if got := regexp.MustCompile("<[^>]*>").ReplaceAllString(string(call(o, c.here)), ""); got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
 	}
 }

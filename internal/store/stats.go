@@ -34,6 +34,12 @@ var (
 	shared = charged + ` and coalesce(o.validation_gas, 0) <= o.gas_used`
 )
 
+// fee is what an operation was charged, as its EntryPoint reports it. A contract
+// can report any amount, so the sums count at most the gas of a transaction at
+// the price of the bundle, or at 10 gwei: some bundles are sent for next to
+// nothing and their operations pay more.
+var fee = `least(o.gas_cost, ` + strconv.Itoa(TxGas) + ` * greatest(b.gas_price, 10000000000))`
+
 // atMost caps a column at TxGas. One that is null stays null, which least would
 // turn into the cap.
 func atMost(column string) string {
@@ -41,9 +47,13 @@ func atMost(column string) string {
 	return `case when ` + column + ` > ` + most + ` then ` + most + ` else ` + column + ` end`
 }
 
-// median is the median validation gas of the included operations of a group.
-// One that was not measured is null, which percentile_cont leaves out.
-var median = `coalesce(round((percentile_cont(0.5) within group (order by ` + validationGas + `) filter (where ` + included + `))::numeric), 0)::bigint`
+// medianOf is the median of an amount of gas over the included operations of a
+// group. One that was not measured is null, which percentile_cont leaves out.
+func medianOf(gas string) string {
+	return `coalesce(round((percentile_cont(0.5) within group (order by ` + gas + `) filter (where ` + included + `))::numeric), 0)::bigint`
+}
+
+var median = medianOf(validationGas)
 
 // Days is how many days the figures look back, today included.
 const Days = 14
@@ -62,10 +72,9 @@ func (db *DB) dayIndex(day time.Time) (int, bool) {
 
 // DayFigures is one UTC day of the index.
 type DayFigures struct {
-	Date                             time.Time
-	Ops, Sponsored, Failed, Reverted int
-	ValidationGas, GasUsed           float64 // of the operations charged, see sumGas
-	Accounts                         int     `db:"-"` // that sent their first operation
+	Date                        time.Time
+	Ops, Sponsored, PostQuantum int
+	Accounts                    int `db:"-"` // that sent their first operation
 }
 
 // Overview has the figures of the whole index.
@@ -73,6 +82,8 @@ type Overview struct {
 	Ops, OpsToday           int // today is the last 24 hours
 	Accounts, AccountsToday int
 	Blocks                  int // that hold operations
+
+	PostQuantum int // operations with an accepted signature of a known scheme
 
 	// Operations by fee payer.
 	ByAccount, ByPaymaster, NotCharged, Unknown int
@@ -96,10 +107,10 @@ select count(*), count(*) filter (where b.block_time > $1),
        count(distinct o.sender), count(distinct o.sender) filter (where b.block_time > $1),
        count(distinct b.block_number),
        count(*) filter (where `+byAccount+`), count(*) filter (where `+byPaymaster+`),
-       count(*) filter (where `+notCharged+`), count(*) filter (where `+unknown+`),`+sumGas+`
+       count(*) filter (where `+notCharged+`), count(*) filter (where `+unknown+`), count(o.scheme),`+sumGas+`
 from ops o join bundles b using (tx_hash)`, db.now().Add(-24*time.Hour)).Scan(
 		&v.Ops, &v.OpsToday, &v.Accounts, &v.AccountsToday, &v.Blocks,
-		&v.ByAccount, &v.ByPaymaster, &v.NotCharged, &v.Unknown, &v.ValidationGas, &v.GasUsed)
+		&v.ByAccount, &v.ByPaymaster, &v.NotCharged, &v.Unknown, &v.PostQuantum, &v.ValidationGas, &v.GasUsed)
 	if err != nil {
 		return v, err
 	}
@@ -108,8 +119,7 @@ from ops o join bundles b using (tx_hash)`, db.now().Add(-24*time.Hour)).Scan(
 	}
 	rows, err := db.site.Query(ctx, `
 select (b.block_time at time zone 'utc')::date, count(*)::int,
-       count(*) filter (where `+byPaymaster+`)::int,
-       count(*) filter (where o.outcome = 'failed')::int, count(*) filter (where o.outcome = 'reverted')::int,`+sumGas+`
+       count(*) filter (where `+byPaymaster+`)::int, count(o.scheme)::int
 from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1`, db.firstDay())
 	if err != nil {
 		return v, err
@@ -151,9 +161,12 @@ type Cost struct {
 	Gas               float64 // sum of the validation gas
 	Share             float64 // of the sum over all sizes, percent
 	Precompiles       []Precompile
+	Latest            Op
 
-	// The latest operation, and those with the lowest and highest gas.
-	Latest, Lowest, Highest Op
+	// Medians of the gas used inside the verifier contract, with all that it
+	// calls, and outside of it. 0 when some of the group called none, unless
+	// it was the accounts' own code.
+	InVerifier, InAccount int64
 }
 
 // Precompile is one that a validation called, with the lowest and highest
@@ -182,32 +195,36 @@ with g as (
 	select grouping(o.verifier) = 1 whole, o.signature_bytes bytes, o.verifier,
 	       case when count(o.scheme) = count(*) and min(o.scheme) = max(o.scheme) then min(o.scheme) end scheme,
 	       count(*) ops, count(distinct o.sender) accounts, `+median+` median,
+	       count(v.gas) = count(*) checked, `+medianOf(`v.gas`)+` inside, `+medianOf(validationGas+` - v.gas`)+` outside,
 	       coalesce(sum(`+validationGas+`), 0)::float8 gas, max(b.block_number) latest,
-	       min(array[o.validation_gas, b.block_number]) filter (where o.validation_gas is not null) low,
-	       max(array[o.validation_gas, b.block_number]) filter (where o.validation_gas is not null) high
-	from ops o join bundles b using (tx_hash) `+where+`
+	       coalesce(min(o.validation_gas), 0) low, coalesce(max(o.validation_gas), 0) high
+	from ops o join bundles b using (tx_hash), lateral (
+		select case when s.gas > `+validationGas+` then `+validationGas+` else s.gas end gas
+		from (select sum((c->>'gas')::bigint) gas from jsonb_array_elements(o.validation_calls) c where c->>'to' = o.verifier) s
+	) v `+where+`
 	group by grouping sets ((o.signature_bytes), (o.signature_bytes, o.verifier))
 ), sized as (
 	select *, max(ops) over (partition by bytes) used, sum(gas) filter (where whole) over () total from g
 ), ranked as (
 	select *, dense_rank() over (order by used desc, bytes) place from sized
 )
-select bytes, whole, coalesce(verifier, ''), coalesce(scheme, ''), ops::int, accounts::int, median, gas,
-       coalesce(100 * gas / nullif(total, 0), 0)::float8, coalesce(low[1], 0), coalesce(high[1], 0),
-       array_remove(array[latest, low[2], high[2]], null)
+select bytes, whole, coalesce(verifier, ''), coalesce(scheme, ''), ops::int, accounts::int, median,
+       case when checked then inside else 0 end, case when checked then outside else 0 end,
+       gas, coalesce(100 * gas / nullif(total, 0), 0)::float8, low, high, latest
 from ranked where place <= 100 order by place, whole desc`, args...)
 	if err != nil {
 		return nil, err
 	}
 	var sizes []Size
-	at := map[int]int{}    // place of a size in sizes
-	var blocks, in []int64 // that hold the operations to load
+	at := map[int]int{} // place of a size in sizes
+	var blocks []int64  // that hold the latest operations
+	var block int64
 	var bytes int
 	var whole bool
 	var c Cost
-	_, err = pgx.ForEachRow(rows, []any{&bytes, &whole, &c.Verifier, &c.Scheme, &c.Ops, &c.Accounts, &c.Median, &c.Gas,
-		&c.Share, &c.Low, &c.High, &in}, func() error {
-		blocks = append(blocks, in...)
+	_, err = pgx.ForEachRow(rows, []any{&bytes, &whole, &c.Verifier, &c.Scheme, &c.Ops, &c.Accounts, &c.Median,
+		&c.InVerifier, &c.InAccount, &c.Gas, &c.Share, &c.Low, &c.High, &block}, func() error {
+		blocks = append(blocks, block)
 		if whole {
 			at[bytes] = len(sizes)
 			sizes = append(sizes, Size{Bytes: bytes, Cost: c})
@@ -236,7 +253,11 @@ from ranked where place <= 100 order by place, whole desc`, args...)
 		return nil, err
 	}
 	for _, o := range ops {
-		each(o.SignatureBytes, o.Verifier, func(c *Cost) { c.note(o) })
+		each(o.SignatureBytes, o.Verifier, func(c *Cost) { // the newest comes first
+			if c.Latest.TxHash == "" {
+				c.Latest, c.OwnCode = o, o.OwnCode()
+			}
+		})
 	}
 
 	// What the validations called: the precompiles, and whether any other code
@@ -268,6 +289,10 @@ group by 1, 2, 3 order by 1, 2, 3`, args...)
 			s.Verifier = s.Parts[0].Verifier
 		}
 		slices.SortFunc(s.Parts, dearest)
+		s.settle()
+		for j := range s.Parts {
+			s.Parts[j].settle()
+		}
 	}
 	slices.SortFunc(sizes, func(x, y Size) int { return cmp.Or(dearest(x.Cost, y.Cost), x.Bytes-y.Bytes) })
 	// Sizes of one verifier that cost the same within 1% stand by their
@@ -286,16 +311,10 @@ func dearest(x, y Cost) int {
 	return cmp.Or(cmp.Compare(y.Median, x.Median), y.Ops-x.Ops, cmp.Compare(x.Verifier, y.Verifier))
 }
 
-// note keeps an operation if it is one of the three. They come newest first.
-func (c *Cost) note(o Op) {
-	if c.Latest.TxHash == "" {
-		c.Latest, c.OwnCode = o, o.OwnCode()
-	}
-	if o.ValidationGas == c.Low && c.Lowest.TxHash == "" {
-		c.Lowest = o
-	}
-	if o.ValidationGas == c.High && c.Highest.TxHash == "" {
-		c.Highest = o
+// settle counts all gas as the account's when its own code checked the signature.
+func (c *Cost) settle() {
+	if c.OwnCode {
+		c.InAccount = c.Median
 	}
 }
 
@@ -385,7 +404,7 @@ func (db *DB) Rank(ctx context.Context, role string) ([]Party, error) {
 select `+column+`, count(*)::int ops, count(distinct o.sender)::int,
        count(distinct o.sender) filter (where o.factory is not null and `+included+`)::int,
        (array_agg(distinct b.entry_point))[1:8], count(distinct b.bundler)::int,
-       coalesce(sum(o.gas_cost) filter (where `+paid+`)::text, ''),
+       coalesce(sum(`+fee+`) filter (where `+paid+`)::text, ''),
        `+median+`, min(b.version), min(b.block_time), max(b.block_time) latest,
        (array_agg(distinct o.signature_bytes) filter (where `+included+`))[1:8]
 from ops o join bundles b using (tx_hash) `+where+`
@@ -449,11 +468,12 @@ type Failure struct {
 	Raw      string   // empty when there was none
 	Outcomes []string // failed, reverted or both
 	Ops      int
-	Hashes   int // different operations
 	Accounts int
 	Last     time.Time
-	Days     [Days]int // operations a day, oldest first
 }
+
+// Key is the message as the value of a Filter.
+func (f Failure) Key() string { return cmp.Or(f.Raw, None) }
 
 // Why explains the message.
 func (f Failure) Why() *aa.Reason {
@@ -469,32 +489,15 @@ func (f Failure) Why() *aa.Reason {
 // Reasons returns the messages, most frequent first. Anybody can add one, so
 // the list ends at 1,000.
 func (db *DB) Reasons(ctx context.Context) ([]Failure, error) {
-	const failures = `where o.outcome in ('failed', 'reverted')`
 	rows, err := db.site.Query(ctx, `
 select coalesce(o.reason, ''), array_agg(distinct o.outcome), count(*)::int ops,
-       count(distinct coalesce(o.hash, o.tx_hash || o.op_index))::int,
        count(distinct o.sender)::int, max(b.block_time) latest
-from ops o join bundles b using (tx_hash) `+failures+`
+from ops o join bundles b using (tx_hash) where o.outcome in ('failed', 'reverted')
 group by 1 order by ops desc, latest desc, 1 limit 1000`)
 	if err != nil {
 		return nil, err
 	}
-	at := map[string]int{}
-	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Failure, error) {
-		var f Failure
-		err := row.Scan(&f.Raw, &f.Outcomes, &f.Ops, &f.Hashes, &f.Accounts, &f.Last)
-		at[f.Raw] = len(at)
-		return f, err
-	})
-	if err != nil {
-		return nil, err
-	}
-	err = db.perDay(ctx, "coalesce(o.reason, '')", failures, func(reason string, day, n int) {
-		if i, ok := at[reason]; ok {
-			list[i].Days[day] = n
-		}
-	})
-	return list, err
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Failure])
 }
 
 // Outcomes counts the operations of one hour or of one day, in UTC.

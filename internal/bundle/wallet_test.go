@@ -61,6 +61,7 @@ type walletNode struct {
 	tip      uint64            // to pay, a tenth less than the node suggests
 	base     uint64            // the block's base fee
 	balance  string            // of the wallet
+	empty    string            // an address without code
 
 	trace       json.RawMessage     // of any operation that is simulated
 	rules       string              // answer to its trace for ERC-7562, a result or error member
@@ -189,6 +190,11 @@ func (n *walletNode) answer(r request) string {
 		return fmt.Sprintf(`"result":"0x%064x%064x%064x%064x%064x"`, n.deposit, min(n.stake, 1), n.stake, 86400, 0)
 	case "eth_getBalance":
 		return fmt.Sprintf(`"result":%q`, n.balance)
+	case "eth_getCode":
+		if param(0) == n.empty {
+			return `"result":"0x"`
+		}
+		return `"result":"0x00"`
 	case "eth_getBlockByNumber":
 		return fmt.Sprintf(`"result":{"number":"0x%x","baseFeePerGas":"0x%x"}`, n.block, n.base)
 	case "eth_maxPriorityFeePerGas":
@@ -277,7 +283,8 @@ func checkOutcome(t *testing.T, w *Wallet, want *Outcome) {
 	}
 }
 
-// broadcasts checks how many transactions reached the node and returns the last attempt.
+// broadcasts checks how many transactions reached the node and returns the last
+// attempt.
 func (n *walletNode) broadcasts(want int) store.SentTx {
 	n.t.Helper()
 	last := n.db.txs[len(n.db.txs)-1]

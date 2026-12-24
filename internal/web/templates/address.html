@@ -1,12 +1,12 @@
 {{define "main"}}{{with .Data}}{{if not .Ops}}<div id="page" data-live="ops">
-<section class="sheet">{{template "address head" $}}{{empty "No user operations"}}</section>
+<section class="sheet">{{template "address head" $}}{{if eq .Role "verifier"}}{{empty "No signatures checked"}}{{else}}{{empty "No user operations"}}{{end}}</section>
 </div>{{else}}<div id="page">
 <section class="sheet">
   {{- template "address head" $}}
   <div class="figs" id="totals" data-live="ops">
     <div><h2>User operations</h2><p class="fig">{{template "address count" .}}</p></div>
     {{- if .Account}}
-    <div><h2{{with .State}} data-tip="At block {{num .Block}}"{{end}}>Balance</h2><p class="fig">{{with .State}}{{qms .Balance.String}}<small>QMS</small>{{else}}{{dash}}{{end}}</p></div>
+    <div><h2{{with .State}} data-tip="At block {{num .Block}}"{{end}}>Balance</h2><p class="fig">{{with .State}}{{coin .Balance.String}}{{else}}{{dash}}{{end}}</p></div>
     {{- else if eq .Role "factory"}}
     <div><h2>Accounts created</h2><p class="fig">{{num .Figures.Included}}</p></div>
     {{- else}}
@@ -14,7 +14,7 @@
     {{- end}}
     {{- $fees := .Figures}}
     {{- if eq .Role "paymaster"}}
-    <div><h2>Fees paid</h2><p class="fig">{{qms $fees.Sponsored}}<small>QMS</small></p></div>
+    <div><h2>Fees paid</h2><p class="fig">{{coin $fees.Sponsored}}</p></div>
     {{- else if gt (.Counts.Of "included") 1}}
     <div><h2 data-tip="Validation gas of the included operations, median">Median validation gas</h2><p class="fig">{{template "address gas" $fees.ValidationGas}}</p></div>
     {{- else}}
@@ -25,10 +25,10 @@
       {{- else if eq (len .Sizes) 1}}<h2>Signature size</h2><p class="fig">{{num .Smallest}}<small>bytes</small></p>
       {{- else}}<h2>Signature sizes</h2><p class="fig">{{num (len .Sizes)}}<small>{{num .Smallest}} to {{num .Largest}} bytes</small></p>{{end}}</div>
     {{- else if or $fees.FeeOps (not $fees.SponsoredOps)}}
-    <div><h2{{if $fees.SponsoredOps}} data-tip="Sponsored fees {{qmsText $fees.Sponsored}} QMS, {{plural $fees.SponsoredOps "operation"}}"{{end}}>Fees paid</h2><p class="fig">
-      {{- if $fees.FeeOps}}{{qms $fees.Fees}}<small>QMS</small>{{else}}{{dash}}{{end}}</p></div>
+    <div><h2{{if $fees.SponsoredOps}} data-tip="Sponsored fees {{coinText $fees.Sponsored}}, {{plural $fees.SponsoredOps "operation"}}"{{end}}>Fees paid</h2><p class="fig">
+      {{- if $fees.FeeOps}}{{coin $fees.Fees}}{{else}}{{dash}}{{end}}</p></div>
     {{- else}}
-    <div><h2>Sponsored fees</h2><p class="fig">{{qms $fees.Sponsored}}<small>QMS</small></p></div>
+    <div><h2>Sponsored fees</h2><p class="fig">{{coin $fees.Sponsored}}</p></div>
     {{- end}}
     {{- with index .Ops 0}}
     <div><h2>Last operation</h2><p class="fig">{{day .Time}}<small>{{age .Time " ago"}}</small></p></div>
@@ -45,7 +45,7 @@
   {{- end}}
   {{- if .Activity}}
   <div><header class="sec"><h2>Activity</h2><p data-tip="{{.Activity.Tip}}">{{.Activity.Note}}</p></header>
-    <div class="act">{{.Activity.Key}}{{.Activity.SVG}}</div>
+    <div class="act">{{.Activity.Key}}{{.Activity.HTML}}</div>
     {{- if .Account}}<dl class="facts">{{template "address fact" .Function}}</dl>{{end}}</div>
   {{- else if not .Account}}{{template "address accounts" .}}{{end}}
 </section>
@@ -87,8 +87,8 @@
   <div class="pic{{if .Long}} long{{if gt (len .Shown) 1}} two{{end}}{{end}}"><canvas class="sign" data-sig="{{.Bytes}}" data-id="{{.Drawn.TxHash}}-{{.Drawn.Index}}-signature" role="img" aria-label="Signature, {{plural .Drawn.SignatureBytes "byte"}}"></canvas></div>
   {{- if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
 
-{{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}">
-<thead><tr><th><span{{if not (or $wide .Hidden)}} data-tip="Size of the signature, and what checked it"{{end}}>Signature, bytes</span>
+{{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}" aria-label="Signature sizes">
+<thead><tr><th><span{{if not (or $wide .Hidden)}} data-tip="Size of the signature, and its scheme or what checked it"{{end}}>Signature, bytes</span>
   {{- if .Hidden}} <a class="of" href="{{.List}}" data-tip="{{.HiddenSizes}}">+{{num (len .Hidden)}}</a>{{end}}</th>
   {{- if $wide}}<th><span data-tip="What checked the signature">Verifier</span></th><th>Precompiles</th>{{end}}
   <th class="e"><span data-tip="Validation gas, median of the included operations">{{if .Single}}Validation gas{{else}}Median gas{{end}}</span></th>
@@ -102,9 +102,9 @@
 
 {{define "address accounts"}}{{$p := .}}{{$functions := .Functions}}{{$who := index .Figures.Common "account"}}{{$hidden := .Unlisted}}<div>
   <header class="sec"><h2>{{if $functions}}Accounts and calls{{else}}Accounts{{end}}</h2></header>
-  <div class="tw"><table class="few"><thead><tr><th>Account{{if $hidden}} <span class="of" data-tip="{{plural $hidden "more account"}}">+{{num $hidden}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+  <div class="tw"><table class="few" aria-label="Accounts"><thead><tr><th>Account{{if $hidden}} <span class="of" data-tip="{{plural $hidden "more account"}}">+{{num $hidden}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
   <tbody>{{range .Accounts}}<tr data-go data-id="{{.Value}}"><td>{{address .Value "account"}}</td><td class="e"><a class="lk" href="{{$p.Where "sender" .Value}}">{{num .Ops}}</a></td></tr>{{end}}</tbody></table></div>
   {{- if $functions}}
-  <div class="tw"><table class="few"><thead><tr><th>Function{{with .UnlistedFunctions}} <span class="of" data-tip="{{plural . "more function"}}">+{{num .}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
+  <div class="tw"><table class="few" aria-label="Functions"><thead><tr><th>Function{{with .UnlistedFunctions}} <span class="of" data-tip="{{plural . "more function"}}">+{{num .}}</span>{{end}}</th><th class="e">Operations</th></tr></thead>
   <tbody>{{range $functions}}<tr><td>{{$p.FunctionName .}}</td><td class="e">{{if $p.IsFunction .}}<a class="lk" href="{{$p.Where "call" .Value}}">{{num .Ops}}</a>{{else}}{{num .Ops}}{{end}}</td></tr>{{end}}</tbody></table></div>
   {{- end}}</div>{{end}}

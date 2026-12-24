@@ -125,10 +125,9 @@ func (w *Wallet) Input() []byte {
 
 // Send signs, stores and broadcasts a bundle at the network's price, or with
 // the tip of the ceiling if that is less. The price may later be raised up to
-// the ceiling, or to maxFee if that is less. After an
-// error nothing is outstanding, unless a reorg brought the previous transaction
-// back. Without one the bundle is outstanding, even if the node could not be
-// reached.
+// the ceiling, or to maxFee if that is less. After an error nothing is
+// outstanding, unless a reorg brought the previous transaction back. Without
+// one the bundle is outstanding, even if the node could not be reached.
 func (w *Wallet) Send(ctx context.Context, input string, gas uint64, ceiling eth.Fees) (string, error) {
 	if w.Outstanding() {
 		return "", errors.New("a transaction is still outstanding")

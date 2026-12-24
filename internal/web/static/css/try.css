@@ -5,9 +5,10 @@
 .try:is(.js *) > .need, .try:not(.js *) > :not(.need) { display: none; }
 .try .need p { max-width: 760px; }
 
-/* both buttons keep their width, whatever stands in them */
+/* the buttons keep their width, whatever stands in them */
 .try .mine .btn { width: 134px; padding: 0; }
 .try .mine .btn svg { color: var(--ok); }
+.try .mine .btn[aria-disabled="true"] { color: var(--ink3); }
 .try .mine .glyph.blank { fill: none; stroke: var(--rule); stroke-dasharray: 3 2.6; }
 
 /* the key: its number, scheme and hash, then its bytes; the next key is
@@ -32,25 +33,33 @@
 .try .costs h2 + i { position: absolute; top: 10px; right: var(--pad); font: 400 12px/16px var(--sans); color: var(--ink3); }
 .try .costs .fig.all { font-weight: 500; color: var(--ink3); }
 
+/* and as a length, on one scale: once, each time, per key */
+.try .costs > div { padding-bottom: 20px; }
+.try .costs > div > svg { position: absolute; left: var(--pad); bottom: 11px; width: calc(100% - 2 * var(--pad)); height: 4px; background: var(--line); fill: var(--s2); }
+
+/* the tokens of the account, under its QMS */
+.try #tokens { position: absolute; inset: auto var(--pad) 5px; display: flex; justify-content: space-between; font: 500 12px/16px var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* one operation: what it does or how it ended, and its steps */
 .try .both { margin-top: var(--gap); }
 .try .both .badge { min-width: 91px; height: 24px; justify-content: center; }
 .try .both .says {
   display: flex;
   align-items: center;
-  height: 42px;
+  height: 58px; /* three lines */
   margin-top: -14px;
   border-bottom: 1px solid var(--line);
   overflow: hidden;
   font-size: 13px;
   line-height: 18px;
+  text-wrap: balance;
   color: var(--ink3);
 }
 .try .both .says.bad { color: var(--bad); }
 .try .both .steps li {
   display: grid;
-  grid-template-columns: 16px 96px minmax(0, 1fr) auto;
-  gap: 0 12px;
+  grid-template-columns: 16px 82px minmax(0, 1fr) auto;
+  gap: 0 10px;
   align-items: center;
   height: 42px;
   white-space: nowrap;
@@ -60,53 +69,23 @@
 .try .both .steps span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .try .both .steps span.dim { font-size: 13px; }
 .try .both .steps em { font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink3); }
-.try .both .steps .by { margin-left: 12px; }
 .try .both .steps [data-state="bad"] > span { font-weight: 500; color: var(--bad); }
-.try .both .steps .drawn { display: block; height: 108px; }
-.try .both .steps .sign { height: 96px; }
+.try .both .steps .drawn { display: block; height: 100px; }
+.try .both .steps .sign { height: 88px; }
 
 /* at work: the hand of a waiting operation, smaller */
 .try .both .mark.run::before { left: 8px; width: 5px; height: 5px; border-radius: 0 5px 0 0; }
 
-.try .both > .tabs { display: none; }
 
 @media (max-width: 1380px) {
   .try .costs .fig.all small { display: none; }
 }
-@media (min-width: 768px) and (max-width: 1100px) {
-  .try .mine .sec.id { flex-wrap: nowrap; }
-  .try .mine .btn { width: 118px; }
-  .try .mine .held-key .note { white-space: normal; text-align: right; font-size: 12px; line-height: 16px; }
-  .try .both .steps li { grid-template-columns: 16px 84px minmax(0, 1fr) auto; gap: 0 10px; }
-  .try .both .steps .by { display: none; }
-  .try .both .says { height: 52px; text-wrap: balance; }
+@media (min-width: 1200px) {
+  .try .both { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .try .both > .tabs { display: none; }
 }
-@media (min-width: 768px) and (max-width: 900px) {
-  .try .mine .sec .addr { font-size: 13px; letter-spacing: -.03em; }
-}
-
-/* A phone: the two operations are tabs in one place, so that the one at work
-   stands under the account, with all its steps before the drawing. */
-@media (max-width: 767px) {
-  .try .costs > div:not(.wide):nth-child(n):nth-child(n) { grid-column: auto; }
-  .try .costs .latest .fig { flex-wrap: nowrap; } /* an age of minutes stays on the line */
-  .try .costs .latest > :first-child { flex: none; }
-
-  .try .mine .sec.id { display: grid; grid-template-columns: 26px auto minmax(0, 1fr); gap: 0 10px; padding-block: 12px; }
-  .try .mine .glyph { grid-row: 1 / 3; align-self: center; }
-  .try .mine .sec h2 { grid-column: 2 / -1; line-height: 20px; }
-  .try .mine .sec h2.addr { grid-row: 1 / 3; grid-column: 2; width: 21ch; height: 40px; letter-spacing: 0; word-break: break-all; }
-  .try .mine #about { grid-row: 2; grid-column: 2 / -1; padding: 0; line-height: 20px; }
-  .try .mine .addr + #about { grid-row: 1 / 3; grid-column: 3; align-self: center; overflow: visible; }
-  .try .mine .acts { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 12px 0 0; }
-  .try .mine .btn { width: auto; height: 44px; font-size: 14px; }
-
-  .try .mine .held-key { flex-wrap: wrap; gap: 0 10px; height: auto; padding-top: 8px; }
-  .try .mine .held-key > :not(.note) { height: 28px; line-height: 28px; }
-  .try .mine .held-key .tag { height: 22px; line-height: 20px; }
-  .try .mine .held-key .note { flex: 0 0 100%; height: 36px; margin: 4px 0 8px; line-height: 18px; white-space: normal; text-wrap: balance; }
-  .try .mine #public { height: 64px; }
-
+/* Where the three do not fit they are tabs in one place, that at work in front. */
+@media (max-width: 1199px) {
   .try .both { display: block; padding: 0 var(--pad); border: 1px solid var(--edge); border-radius: var(--r); background: var(--sheet); }
   .try .both > .tabs {
     display: flex;
@@ -130,11 +109,46 @@
   .try .tabs button i { width: 16px; font-size: 0; }
   .try .both > section { padding: 0; border: 0; }
   .try .both > section:not(.on), .try .both > section > .sec { display: none; }
+}
+@media (min-width: 768px) and (max-width: 1100px) {
+  .try .mine .sec.id { flex-wrap: nowrap; }
+  .try .mine .btn { width: 118px; }
+}
+@media (min-width: 768px) and (max-width: 900px) {
+  .try .mine .sec .addr { width: 21ch; max-width: none; word-break: break-all; font-size: 14px; line-height: 16px; }
+  .try .mine #about { white-space: normal; line-height: 16px; }
+}
 
-  .try .both .says { height: 52px; text-wrap: balance; }
+/* A phone: the operation at work stands under the account, with all its steps
+   before the drawing. */
+@media (max-width: 767px) {
+  .try .costs > div:not(.wide):nth-child(n):nth-child(n) { grid-column: auto; }
+  .try .costs .latest .fig { flex-wrap: nowrap; } /* an age of minutes stays on the line */
+  .try .costs .latest > :first-child { flex: none; }
+
+  .try .mine .sec.id { display: grid; grid-template-columns: 26px auto minmax(0, 1fr); gap: 0 10px; padding-block: 12px; }
+  .try .mine .glyph { grid-row: 1 / 3; align-self: center; }
+  .try .mine .sec h2 { grid-column: 2 / -1; line-height: 20px; }
+  .try .mine .sec h2.addr { grid-row: 1 / 3; grid-column: 2; width: 21ch; max-width: none; height: 40px; letter-spacing: 0; word-break: break-all; }
+  .try .mine #about { grid-row: 2; grid-column: 2 / -1; padding: 0; line-height: 20px; }
+  .try .mine .addr + #about { grid-row: 1 / 3; grid-column: 3; align-self: center; overflow: visible; }
+  .try .mine .acts { grid-column: 1 / -1; display: grid; grid-template-columns: 122fr 110fr 92fr; gap: 6px; width: 100%; margin: 12px 0 0; }
+  .try .mine .sec.id .btn { gap: 6px; width: auto; height: 44px; font-size: 13px; }
+
+  .try .mine .held-key { flex-wrap: wrap; gap: 0 10px; height: auto; padding-top: 8px; }
+  .try .mine .held-key > :not(.note) { height: 28px; line-height: 28px; }
+  .try .mine .held-key .tag { height: 22px; line-height: 20px; }
+  .try .mine .held-key .note { flex: 0 0 100%; height: 36px; margin: 4px 0 8px; line-height: 18px; white-space: normal; text-wrap: balance; }
+  .try .mine #public { height: 64px; }
+
   .try .both .steps { display: flex; flex-direction: column; }
-  .try .both .steps li { grid-template-columns: 16px 82px minmax(0, 1fr) auto; gap: 0 10px; }
-  .try .both .steps .by { display: none; }
   .try .both .steps .drawn { order: 1; height: 130px; padding-top: 12px; border-top: 1px solid var(--line); }
   .try .both .steps .sign { height: 104px; }
+}
+@media (max-width: 350px) {
+  .try .mine .acts { grid-template-columns: 1fr 1fr; }
+  .try .mine #next { grid-column: 1 / -1; grid-row: 1; }
+  .try .costs h2 + i { display: none; }
+  .try #tokens { right: 6px; font-size: 11px; }
+  .try .tabs button { gap: 4px; padding: 0 0 0 5px; }
 }

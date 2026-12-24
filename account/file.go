@@ -1,6 +1,7 @@
 package account
 
 import (
+	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -24,13 +25,18 @@ type file struct {
 }
 
 // Save writes the account to a new file that only its owner can read. It never
-// replaces a file, which could hold the only copy of a key.
+// replaces a file, which could hold the only copy of a key. A key of KeyOf is not
+// there to be saved.
 func (a *Account) Save(name string) (err error) {
+	secret, ok := a.Key.mldsa.(*mldsa.PrivateKey)
+	if !ok {
+		return errors.New("the key is in its signer and cannot be saved")
+	}
 	f := file{ChainID: a.Chain, Account: Checksum(a.Address), Factory: Checksum(a.Factory), Epoch: a.Epoch}
 	if len(a.Create) > 0 {
 		f.FactoryData = eth.Hex(a.Create)
 	}
-	f.MLDSASeed = hex.EncodeToString(a.Key.mldsa.Bytes())
+	f.MLDSASeed = hex.EncodeToString(secret.Bytes())
 	if a.Key.ecdsa != nil {
 		f.ECDSAKey = hex.EncodeToString(a.Key.ecdsa.Serialize())
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -92,6 +93,38 @@ func TestAddressWord(t *testing.T) {
 	} {
 		if got := c.page.Word(); got != c.want {
 			t.Errorf("%s: %s, want %s", c.page.Role, got, c.want)
+		}
+	}
+}
+
+// An account that no operation created may still have come from a factory.
+func TestFactoryOfAccount(t *testing.T) {
+	for _, f := range (&addressPage{Role: "account"}).Overview() {
+		if f.Label == "Factory" && f.Value == "" {
+			t.Error("the page says that the account has no factory")
+		}
+	}
+}
+
+// The card of signatures names the scheme, as the rows below it do.
+func TestSchemeOfAddress(t *testing.T) {
+	const verifier = "0x40df7e23f0ff67f6819169c1e77e61bd4541e117"
+	for _, c := range []struct {
+		cost       store.Cost
+		cell, fact string
+	}{
+		{store.Cost{Verifier: verifier, Scheme: aa.MLDSA44}, ">ML-DSA-44</a>", ">ML-DSA-44</a>"},
+		{store.Cost{OwnCode: true, Scheme: aa.LMS}, ">LMS</a>", ">LMS</a>"},
+		{store.Cost{Verifier: verifier}, "0x40df…e117", "2,485 bytes</a>"},
+	} {
+		c.cost.Latest = store.Op{Verifier: c.cost.Verifier}
+		z := store.Size{Bytes: 2485, Cost: c.cost, Parts: []store.Cost{c.cost}}
+		p := &addressPage{Role: "paymaster", Sizes: []store.Size{z}}
+		if got := string(p.SizeCell(z)); !strings.Contains(got, c.cell) {
+			t.Errorf("cell: %s, want %s", got, c.cell)
+		}
+		if got := string(p.SizeFacts()[0].Value); !strings.Contains(got, c.fact) {
+			t.Errorf("fact: %s, want %s", got, c.fact)
 		}
 	}
 }

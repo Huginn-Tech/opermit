@@ -14,7 +14,7 @@ import (
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
-const refusedAnswer = `"result":{"outcome":"refused","step":"validation","code":-32507,"reason":"AA24 signature error","field":"verificationGasLimit",
+const refusedAnswer = `"result":{"outcome":"rejected","step":"validation","code":-32507,"reason":"AA24 signature error","field":"verificationGasLimit",
 	"changes":[{"field":"verificationGasLimit","value":"0x1645eb"}],"block":194959,"userOpHash":"0x2f8bef24d3e5338ba95e7ab7d62e8f9b2c02de0fdc5d8ce4e2e5fcbfb3bb8d11",
 	"scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
 	"gas":{"accountValidation":604200,"preVerification":92842},
@@ -64,7 +64,7 @@ func TestSimulatePage(t *testing.T) {
 	h, got := simulateServer(t, refusedAnswer)
 	page := visit(h, "/simulate?t=gas")
 	has(t, page, `<a href="/simulate?t=gas" aria-current="true">Low gas limit</a>`, `data-line="6"`, "&#34;verificationGasLimit&#34;: &#34;0x927c0&#34;",
-		"AA24 signature error", "The verifier ran out of gas and the account took that for a wrong signature.", "MLDSA44Verifier", "ML-DSA-44",
+		"</svg>Rejected</span>", "AA24 signature error", "The verifier ran out of gas and the account treated that as a wrong signature.", "MLDSA44Verifier", "ML-DSA-44",
 		`<span class="mono">validateUserOp</span>`, `<span class="bad">out of gas</span>`, "1,459,691", `value="verificationGasLimit 0x1645eb"`, "Not reached",
 		`<option value="200609" selected>Block 200,609`, "2,420</span></span>")
 	if strings.Contains(page, "style=") {
@@ -84,6 +84,25 @@ func TestSimulatePage(t *testing.T) {
 		t.Errorf("the bundler got %d calls", n)
 	}
 	has(t, visit(h, "/simulate?h=0x"+strings.Repeat("1", 64)), "No v0.7 operation with this hash", "Valid")
+
+	// The call itself succeeds when the postOp of its paymaster reverts.
+	h, _ = simulateServer(t, `"result":{"outcome":"reverts","step":"execution","reason":"custom error 0xad7954bc"}`)
+	has(t, visit(h, "/simulate?h="+sampled), "</svg>Reverts</span>", "but its call would have no effect.")
+}
+
+// One limit is for the creation and the validation of a new account. A change
+// ends the approval of a SponsorPaymaster, others may not have one.
+func TestSimulateNewAccount(t *testing.T) {
+	const sponsored = "a new approval from <span class=\"mono\">pm_getPaymasterData</span>, then a new signature."
+	h, _ := simulateServer(t, `"result":{"outcome":"rejected","step":"validation","reason":"AA26 over verificationGasLimit","field":"verificationGasLimit",
+		"changes":[{"field":"verificationGasLimit","value":"0x30d40"}],"block":194959,"gas":{"accountCreation":153322,"accountValidation":5476,"preVerification":50000}}`)
+	for paymaster, want := range map[string]bool{"0xFB18d10d985d634d2a539144eab7348ed030843e": true, "0x492263885c6134b307bb8469948e6cdcc5ac3e19": false} {
+		page := submit(h, url.Values{"op": {`{"sender":"0x12","verificationGasLimit":"0x274e8","paymaster":"` + paymaster + `","paymasterData":"0x12","signature":"0xab"}`}})
+		has(t, page, "Account creation", "5,476", "161,000</span>", "<b>200,000</b>")
+		if strings.Contains(page, `>3.4%<`) || strings.Contains(page, sponsored) != want || strings.Contains(page, "operation needs a new signature.") == want {
+			t.Error("wrong limit of the validation, or wrong words for the change, with paymaster", paymaster)
+		}
+	}
 }
 
 func TestSimulateForm(t *testing.T) {
@@ -118,11 +137,11 @@ func TestSimulateForm(t *testing.T) {
 	}
 
 	h, _ = simulateServer(t, `"error":{"code":-32602,"message":"invalid field nonce","data":{"field":"nonce"}}`)
-	has(t, submit(h, url.Values{"op": {"[{\n\"sender\":\"0x\",\n\"nonce\":\"5\"}, \"" + entryPoint + "\"]"}}), "Invalid field nonce, line 3", "No answer yet")
+	has(t, submit(h, url.Values{"op": {"[{\n\"sender\":\"0x\",\n\"nonce\":\"5\"}, \"" + entryPoint + "\"]"}}), "Invalid field nonce, line 3", "No result yet")
 	h, _ = simulateServer(t, `"error":{"code":-32000,"message":""}`)
 	has(t, visit(h, "/simulate"), "No reason given")
 	h, _ = simulateServer(t, `"unknown":1`)
-	has(t, visit(h, "/simulate"), "No answer. Try again shortly.")
+	has(t, visit(h, "/simulate"), "No response. Try again shortly.")
 }
 
 // A form is worked on before its client's budget is asked.
@@ -142,7 +161,7 @@ func TestChangeIsBounded(t *testing.T) {
 func TestSimulateNeedsBundler(t *testing.T) {
 	s := &server{rpcDB: &memoryDB{}}
 	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 1}, nil })
-	has(t, visit(s.handler(), "/simulate"), "No page at this address.")
+	has(t, visit(s.handler(), "/simulate"), "No page at this address")
 }
 
 // The simulation is copied on its block, where the nonce is free. Sending is

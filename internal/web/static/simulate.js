@@ -6,12 +6,13 @@
   const now = () => text.value + block.value;
   let current = get("#templates [aria-current]"), shown = now(), asked = 0;
 
-  // mark puts a ground under the line that the answer is about.
+  // mark puts a ground under the line that the answer is about, unless the
+  // text was changed while the answer was on its way.
   function mark() {
-    const line = text.dataset.line - 1, top = line * 20;
-    text.classList.toggle("hit", line >= 0);
+    const line = text.dataset.line - 1, top = line * 20, hit = line >= 0 && now() == shown;
+    text.classList.toggle("hit", hit);
     text.style.setProperty("--line", line);
-    if (line >= 0 && (top < text.scrollTop || top > text.scrollTop + text.clientHeight - 40)) text.scrollTop = top - 80;
+    if (hit && (top < text.scrollTop || top > text.scrollTop + text.clientHeight - 40)) text.scrollTop = top - 80;
   }
 
   // measure counts the bytes that the bundler's limit is about.
@@ -21,11 +22,11 @@
       op = JSON.parse(text.value);
       op = op.params ?? op;
       op = op[0] ?? op;
-    } catch { return; }
+    } catch { op = null; }
     const bytes = (name) => typeof op[name] == "string" ? Math.max(0, op[name].length - 2 >> 1) : 0;
     const names = ["factory", "factoryData", "callData", "paymaster", "paymasterData", "signature"];
     for (const el of all("#size [data-size]")) {
-      el.textContent = num(el.dataset.size ? bytes("signature") : names.reduce((sum, name) => sum + bytes(name), op.paymaster ? 32 : 0));
+      el.textContent = !op ? "–" : num(el.dataset.size ? bytes("signature") : names.reduce((sum, name) => sum + bytes(name), op.paymaster ? 32 : 0));
     }
   }
 
@@ -40,7 +41,8 @@
   }
 
   async function ask(use) {
-    const id = ++asked, body = new URLSearchParams(new FormData(form, use));
+    const id = ++asked, sent = now(), body = new URLSearchParams(new FormData(form, use));
+    let answered = false;
     run.ariaDisabled = "true";
     run.textContent = "Simulating";
     get("#answer").classList.add("old");
@@ -51,23 +53,21 @@
       if (!next) throw 0;
       if (use?.name) text.value = next.value;
       text.dataset.line = next.dataset.line;
-      const answered = page.querySelector("#answer .verdict");
-      for (const part of answered ? ["#answer", "#size", "#templates", "#problem"] : ["#problem"]) get(part)?.replaceWith(page.querySelector(part));
+      for (const part of ["#answer", "#templates", "#problem"]) get(part)?.replaceWith(page.querySelector(part));
       if (use?.name) run.focus({ preventScroll: true }); // its button is gone
-      if (answered) {
-        shown = now();
-        current = get("#templates [aria-current]");
-      }
+      answered = get("#answer .verdict");
+      shown = use?.name ? now() : sent;
+      current = get("#templates [aria-current]");
       edited();
       mark();
       say(page.querySelector("#problem")?.textContent || get("#answer .badge")?.textContent || "");
     } catch {
-      if (id == asked) say(get("#problem").textContent = "No answer. Try again shortly.");
+      if (id == asked) say(get("#problem").textContent = "No response. Try again shortly.");
     }
     if (id != asked) return;
     run.ariaDisabled = null;
     // The same answer again must show too that it was asked for.
-    run.textContent = "Done";
+    run.textContent = answered ? "Done" : "Simulate";
     setTimeout(() => { if (!run.ariaDisabled) run.textContent = "Simulate"; }, 1500);
   }
 

@@ -83,32 +83,6 @@ func TestGasScale(t *testing.T) {
 	wellFormed(t, s.Head()+s.Lane(5494, 27_548, 44_676))
 }
 
-func TestTrend(t *testing.T) {
-	now := time.Date(2026, 3, 2, 0, 30, 0, 0, time.UTC) // over the end of a month
-	say := func(v float64) string { return plural(int(v), "operation") }
-	east := time.FixedZone("", 3*3600)
-	got := string(drawTrend(now, []trendDay{
-		{time.Date(2026, 2, 28, 23, 59, 0, 0, time.UTC), 40},
-		{time.Date(2026, 3, 1, 1, 0, 0, 0, east), 40}, // 28 February in UTC
-		{time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), 500},
-		{now, 1},
-	}, 3, 80, say))
-	for _, want := range []string{
-		"height=\"27\" data-tip=\"28 Feb\n80 operations\"",
-		"class=\"none\" data-tip=\"1 Mar\n0 operations\"",
-		"height=\"2\" data-tip=\"2 Mar\n1 operation\"",
-		"Last 3 days, most on 28 Feb, 80 operations",
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("no %q in %s", want, got)
-		}
-	}
-	wellFormed(t, template.HTML(got))
-	if empty := string(drawTrend(now, nil, 14, 0, say)); strings.Count(empty, "<svg") != 14 || strings.Contains(empty, "height") {
-		t.Errorf("empty: %s", empty)
-	}
-}
-
 func TestBarAndDial(t *testing.T) {
 	if drawBar(0, 10, "") != "" || drawBar(5, 0, "") != "" {
 		t.Error("a bar for nothing")
@@ -135,12 +109,12 @@ func someOps(n int, at time.Time) []activityOp {
 func TestActivitySlots(t *testing.T) {
 	now := time.Date(2026, 3, 1, 10, 20, 0, 0, time.UTC)
 	marks := []activityOp{
-		{ID: "failed", Time: now.Add(-time.Minute), Gas: 2_000_000, Outcome: aa.Failed},
-		{ID: "cheap", Time: now.Add(-time.Hour), Gas: 1000, Outcome: aa.Success},
-		{ID: "dear", Time: now.Add(-2 * time.Hour), Gas: 2_000_000, Outcome: aa.Success},
-		{ID: "unknown", Time: now, Outcome: aa.Success},
-		{ID: "yesterday", Time: time.Date(2026, 2, 28, 23, 59, 59, 0, time.UTC), Outcome: aa.Reverted},
-		{ID: "old", Time: now.AddDate(0, 0, -30), Outcome: aa.Success},
+		{Link: "failed", Time: now.Add(-time.Minute), Gas: 2_000_000, Outcome: aa.Failed},
+		{Link: "cheap", Time: now.Add(-time.Hour), Gas: 1000, Outcome: aa.Success},
+		{Link: "dear", Time: now.Add(-2 * time.Hour), Gas: 2_000_000, Outcome: aa.Success},
+		{Link: "unknown", Time: now, Outcome: aa.Success},
+		{Link: "yesterday", Time: time.Date(2026, 2, 28, 23, 59, 59, 0, time.UTC), Outcome: aa.Reverted},
+		{Link: "old", Time: now.AddDate(0, 0, -30), Outcome: aa.Success},
 	}
 	slots := activity{Now: now, Days: 2, Marks: marks}.slots()
 	if len(slots) != 2 || slots[0].Reverted != 1 || slots[1].Ops != 4 || slots[1].Failed != 1 {
@@ -148,7 +122,7 @@ func TestActivitySlots(t *testing.T) {
 	}
 	var order []string
 	for _, m := range slots[1].marks {
-		order = append(order, m.ID)
+		order = append(order, m.Link)
 	}
 	if got := strings.Join(order, " "); got != "dear cheap unknown failed" {
 		t.Errorf("order %s", got)
@@ -161,6 +135,14 @@ func TestActivitySlots(t *testing.T) {
 	}
 }
 
+func TestActivityMark(t *testing.T) {
+	o := store.Op{Hash: "0xbc6f00000000d7fa", TxHash: "0x90e0", Index: 1, Outcome: aa.Reverted, SignatureBytes: 2508, ValidationGas: 131323}
+	o.Time = time.Date(2026, 12, 10, 16, 36, 25, 0, time.UTC)
+	if m := activityMark(o); m.Tip != "bc6fd7fa 16:36:25 2508 131323 Reverted, No reason given" || m.Link != "/tx/0x90e0/1" {
+		t.Errorf("%+v", m)
+	}
+}
+
 func TestActivityDraw(t *testing.T) {
 	now := time.Date(2026, 12, 22, 19, 41, 0, 0, time.UTC)
 	home := activity{Now: now, Days: 14, Width: 768, Height: 198, List: "/operations?day="}
@@ -168,39 +150,40 @@ func TestActivityDraw(t *testing.T) {
 	home.Marks = someOps(80, now)
 	home.Marks[0].Tip = `<script>"`
 	c := home.Draw()
-	wellFormed(t, c.SVG)
-	svg := string(c.SVG)
-	if c.Many || strings.Count(svg, "data-id") != 80 || strings.Contains(svg, "<script") {
+	wellFormed(t, c.HTML)
+	svg := string(c.HTML)
+	if c.Many || strings.Count(svg, "tabindex") != 80 || strings.Contains(svg, "<script") {
 		t.Errorf("80 operations: %v", c.Note)
 	}
 	if !strings.Contains(svg, "/operations?day=2026-12-22") || !strings.Contains(svg, "19h 41m of 24h, UTC") {
 		t.Error("today has no link or no hour")
 	}
 
-	phone := home
-	phone.Days, phone.Width = 7, 308
-	if c = phone.Draw(); c.Many || !strings.Contains(string(c.SVG), ">16<tspan> Dec</tspan>") || !strings.Contains(string(c.SVG), ">Today<") || c.Note != "One dot per operation" {
-		t.Errorf("a phone: %s", c.SVG)
+	home.Phone = 308
+	for _, want := range []string{" few q8 y4", ">9<small> Dec</small>", `>16<small class="brief"> Dec</small>`, ">Today<", "80 operations in 7 days"} {
+		if svg = string(home.Draw().HTML); !strings.Contains(svg, want) {
+			t.Errorf("a phone: no %s in %s", want, svg)
+		}
 	}
 
 	home.Marks = someOps(400, now)
-	if c = home.Draw(); !c.Many || strings.Contains(string(c.SVG), "data-id") {
+	if c = home.Draw(); !c.Many || strings.Contains(string(c.HTML), "tabindex") {
 		t.Error("400 operations on one day do not fit as dots")
 	}
 
 	home.Marks = someOps(maxDots+1, now)
 	home.Counts = []store.Outcomes{{Time: now, Ops: 100_000, Failed: 20, Reverted: 1}}
 	c = home.Draw()
-	wellFormed(t, c.SVG)
-	if svg = string(c.SVG); !c.Many || !strings.Contains(svg, ">100k<") && !strings.Contains(svg, ">100,000<") || len(svg) > 5000 {
+	wellFormed(t, c.HTML)
+	if svg = string(c.HTML); !c.Many || !strings.Contains(svg, ">100k<") && !strings.Contains(svg, ">100,000<") || len(svg) > 5000 {
 		t.Errorf("100,000 operations: %d bytes, %s", len(svg), svg)
 	}
 
 	for _, days := range []int{0, 14} {
 		c = activity{Now: now, Days: days, Width: 354, Height: 140}.Draw()
-		wellFormed(t, c.SVG)
-		if strings.Contains(string(c.SVG), "NaN") || !strings.Contains(string(c.SVG), "0 operations in") {
-			t.Errorf("empty: %s", c.SVG)
+		wellFormed(t, c.HTML)
+		if strings.Contains(string(c.HTML), "NaN") || !strings.Contains(string(c.HTML), "0 operations in") {
+			t.Errorf("empty: %s", c.HTML)
 		}
 	}
 }

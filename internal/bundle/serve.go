@@ -65,36 +65,36 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 func (b *Bundler) call(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	parse, sponsor, most := aa.ParseOp, false, 2
+	parse, least, most := aa.ParseOp, 2, 2 // parameters
+	expected := "expected a user operation and an EntryPoint"
 	switch method {
 	case "eth_sendUserOperation":
 	case "eth_estimateUserOperationGas":
-		parse = aa.ParseOpToEstimate
+		parse, most = aa.ParseOpToEstimate, 3
+		expected = "expected a user operation, an EntryPoint and optionally a state override set"
 	case "pm_getPaymasterStubData", "pm_getPaymasterData": // ERC-7677
 		if b.sponsor == nil {
 			return nil, noSponsor
 		}
-		sponsor, most = true, 4
+		least, most = 3, 4
+		expected = "expected a user operation, an EntryPoint, a chain ID and optionally a context"
 	case "cupel_simulateUserOperation":
 		return b.simulateCall(ctx, raw)
 	default:
 		return nil, &aa.Rejection{Code: -32601, Message: "method not available"}
 	}
 	var params []json.RawMessage
-	if json.Unmarshal(raw, &params) != nil || len(params) != most && !(sponsor && len(params) == 3) {
-		if sponsor {
-			return nil, refuse("expected a user operation, an entry point, a chain id and perhaps a context")
-		}
-		return nil, refuse("expected a user operation and an entry point")
+	if json.Unmarshal(raw, &params) != nil || len(params) < least || len(params) > most {
+		return nil, refuse("%s", expected)
 	}
 	var entryPoint string
 	if json.Unmarshal(params[1], &entryPoint) != nil || !strings.EqualFold(entryPoint, EntryPoint) {
-		return nil, refuse("the only supported entry point is %s", EntryPoint)
+		return nil, refuse("the only supported EntryPoint is %s", EntryPoint)
 	}
-	if sponsor {
+	if strings.HasPrefix(method, "pm_") {
 		var chain eth.Uint
 		if json.Unmarshal(params[2], &chain) != nil || uint64(chain) != b.wallet.chain {
-			return nil, refuse("the chain id must be %s", hexGas(b.wallet.chain))
+			return nil, refuse("the chain ID must be %s", hexGas(b.wallet.chain))
 		}
 		return b.sponsorData(ctx, params[0], method == "pm_getPaymasterData")
 	}
@@ -106,7 +106,13 @@ func (b *Bundler) call(ctx context.Context, method string, raw json.RawMessage) 
 		return b.Add(ctx, op)
 	}
 
-	gas, err := b.Estimate(ctx, op)
+	var changed overrides
+	if len(params) == 3 {
+		if changed, err = parseOverrides(params[2]); err != nil {
+			return nil, err
+		}
+	}
+	gas, err := b.Estimate(ctx, op, changed)
 	if err != nil {
 		return nil, err
 	}

@@ -12,10 +12,14 @@
   .look { margin-right: 0; }
   td.e > .lk, .copy { position: relative; }
   :is(.sort, td.e > .lk)::after { position: absolute; inset: -9px; content: ""; } /* room for a finger */
+  .sec:not(.tabs) > .lk::after { position: absolute; inset: -12px -10px; content: ""; }
   .copy::after { position: absolute; inset: -7px -5px -7px -2px; content: ""; }
   .seg > *, .sec .seg > *, .pick { height: 36px; }
   .demo { height: 34px; margin-right: 12px; padding: 0 9px; }
   .find kbd { display: none; }
+  /* smaller type makes an iPhone enlarge the page when the field gets the focus */
+  .find input, .dev .ask input, .simulate .edit textarea { font-size: 16px; }
+  .find input::placeholder { font-size: 14px; }
 
   .sec { flex-wrap: wrap; gap: 4px 10px; height: auto; min-height: 44px; padding-block: 8px; }
   .sec:has(> :is(.lk, .at)) > p:not(.at) { order: 1; flex-basis: 100%; } /* the note goes under the title, not the link */
@@ -38,8 +42,9 @@
   .figs > div:nth-child(n) { grid-column: auto; }
   .figs > div:is(.wide, :last-child:nth-child(odd)) { grid-column: span 2; }
   .fig { flex-wrap: wrap; row-gap: 0; }
-  .fig small { line-height: 18px; }
   .fig.word { font-size: 14px; }
+
+  .gas .inner.end td:nth-child(n) { height: auto; padding: 0; }
 
   .ops, .ops tbody { display: block; }
   .ops thead { position: absolute; clip-path: inset(50%); }
@@ -65,18 +70,31 @@
 @media (max-width: 415px) {
   .top .wrap { gap: 4px; }
   .top .end { gap: 0; }
-  .net { margin-right: 0; }
+  .demo { margin-right: 9px; }
 }
 
 @media (max-width: 499px) {
-  /* no room for the name of the network: a screen reader still has it */
-  .net b { position: absolute; clip-path: inset(50%); }
-  h1 { font-size: clamp(20px, 6.1vw, 24px); }
+  /* the name of the network has the room of the block number, which a screen
+     reader still has, and of the switch of the theme, which goes into the menu */
+  .net { margin-right: 6px; }
+  .net span { position: absolute; clip-path: inset(50%); }
+  .end .theme { display: none; }
+  .js .nav .theme { display: flex; }
+  h1 { font-size: clamp(19px, 6vw, 24px); }
 }
 
+/* the counts of four outcomes, with five digits each */
+@media (max-width: 429px) {
+  .filters .seg a { padding-inline: 3px; font-size: 12px; }
+}
+@media (max-width: 374px) {
+  .sheet .figs .fig:not(.word) { font-size: 18px; }
+}
 /* the narrowest phones: what may not break to a second line comes closer */
 @media (max-width: 359px) {
-  .filters .seg a { padding-inline: 3px; font-size: 12px; }
+  .sheet .figs > div { padding-inline: 10px; }
+  .who .facts > div { grid-template-columns: 88px minmax(0, 1fr); gap: 4px; }
+  .tabs > :is(h2, a) { padding-inline: 6px; font-size: 13px; }
   .title { gap: 8px; }
   .act .key { gap: 5px; font-size: 11px; letter-spacing: -.01em; }
   .act .key .od { margin-right: 3px; }

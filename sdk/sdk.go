@@ -1,7 +1,7 @@
-// Package sdk holds the JavaScript module of the account, for the site to serve.
+// Package sdk holds the JavaScript modules for viem, for the site to serve.
 package sdk
 
-import _ "embed"
+import "embed"
 
-//go:embed mldsa44.mjs
-var Module []byte
+//go:embed mldsa44.mjs mldsa44.d.mts fees.mjs
+var Files embed.FS

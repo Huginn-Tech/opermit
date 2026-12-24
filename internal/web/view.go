@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -30,7 +31,7 @@ func init() {
 	funcs = template.FuncMap{
 		"asset": asset, "menu": func() []menuItem { return menu }, "tabs": func() []menuItem { return devTabs }, "apiGroups": apiGroups, "source": func() string { return source },
 		"num": num, "plural": plural, "short": short, "utc": utc, "day": day, "ago": ago,
-		"qms": qms, "amount": amount, "coin": coin, "qmsText": qmsText, "gwei": gwei, "dash": func() template.HTML { return dash },
+		"coin": coin, "coinText": coinText, "gwei": gwei, "dash": func() template.HTML { return dash },
 		"icon": icon, "copy": copyButton, "address": address, "label": label, "glyph": glyph,
 		"path": path, "operation": operationLink, "transaction": transaction, "blockLink": block, "age": age,
 		"mark": drawMark, "stat": stat, "badge": badge, "finality": finality, "states": states,
@@ -46,8 +47,6 @@ func draw(name string, data any) template.HTML {
 	}
 	return template.HTML(b.String())
 }
-
-// ---------- values ----------
 
 // dash stands for a value that does not exist.
 const dash template.HTML = `<span class="dim">–</span>`
@@ -109,24 +108,6 @@ func pct(part, whole float64) string {
 	return strconv.FormatFloat(part/whole*100, 'f', 1, 64) + "%"
 }
 
-// digits writes an amount of wei in QMS with four significant digits. In a
-// column the zeros at the end stay, so that digits stand under each other.
-func digits(wei string, column bool) string {
-	n, ok := new(big.Float).SetString(wei)
-	if !ok || n.Sign() <= 0 {
-		return "0"
-	}
-	q, _ := n.Quo(n, big.NewFloat(1e18)).Float64()
-	if q >= 1000 {
-		return num(int64(math.Round(q)))
-	}
-	s := strconv.FormatFloat(q, 'f', 3-int(math.Floor(math.Log10(q))), 64)
-	if !column {
-		s = trimZeros(s)
-	}
-	return s
-}
-
 func trimZeros(s string) string {
 	if strings.Contains(s, ".") {
 		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
@@ -134,27 +115,44 @@ func trimZeros(s string) string {
 	return s
 }
 
-// qms is an amount without its unit, amount the same for a column, coin with
-// the unit, qmsText without markup.
-func qms(wei string) template.HTML    { return drawAmount(wei, false) }
-func amount(wei string) template.HTML { return drawAmount(wei, true) }
-func coin(wei string) template.HTML   { return qms(wei) + ` <span class="unit">QMS</span>` }
-func qmsText(wei string) string       { return digits(wei, false) }
+// amount writes wei in QMS with at most so many significant digits, and in gwei
+// below 0.0001 QMS, where the zeros would need more room than the digits.
+func amount(wei string, figures int) (number, unit string) {
+	n, ok := new(big.Float).SetString(wei)
+	if !ok || n.Sign() <= 0 {
+		return "0", "QMS"
+	}
+	f, _ := n.Float64()
+	f, unit = f/1e18, "QMS"
+	if f < 1e-4 {
+		f, unit = f*1e9, "gwei"
+	}
+	if f >= 1000 {
+		return num(int64(math.Round(f))), unit
+	}
+	return trimZeros(strconv.FormatFloat(f, 'f', figures-1-int(math.Floor(math.Log10(f))), 64)), unit
+}
+
+// coin is an amount with its unit, coinCell one in a column, coinText one
+// without markup. The tooltip has the wei of what is written in gwei.
+func coin(wei string) template.HTML     { return drawCoin(wei, 4, "") }
+func coinCell(wei string) template.HTML { return drawCoin(wei, 3, "") }
+func coinText(wei string) string {
+	number, unit := amount(wei, 4)
+	return number + " " + unit
+}
 
 var leadingZeros = regexp.MustCompile(`^0\.0*`)
 
-// drawAmount sets the zeros in front quiet: the size of an amount is seen where
-// the dark digits begin. Below 10 gwei a bound stands for digits without room.
-func drawAmount(wei string, column bool) template.HTML {
-	if n, ok := new(big.Int).SetString(wei, 10); ok && n.Sign() > 0 && n.Cmp(big.NewInt(1e10)) < 0 {
-		return template.HTML(`<span data-tip="` + num(n) + ` wei">&lt;0.00000001</span>`)
+// drawCoin sets the zeros in front quiet: the size of an amount is seen where
+// the dark digits begin.
+func drawCoin(wei string, figures int, tip string) template.HTML {
+	number, unit := amount(wei, figures)
+	if tip == "" && unit == "gwei" {
+		tip = num(wei) + " wei"
 	}
-	s := digits(wei, column)
-	zeros := leadingZeros.FindString(s)
-	if zeros != "" {
-		zeros = `<span class="zeros">` + zeros + `</span>`
-	}
-	return template.HTML(`<span>` + zeros + s[len(leadingZeros.FindString(s)):] + `</span>`)
+	zeros := leadingZeros.FindString(number)
+	return draw("coin", map[string]string{"Zeros": zeros, "Digits": number[len(zeros):], "Unit": unit, "Tip": tip})
 }
 
 // gwei writes a gas price with its unit, which is wei below 0.001 gwei.
@@ -179,8 +177,6 @@ func icon(name string) template.HTML {
 		"ok": {11, 9}, "back": {10, 10}, "prev": {6, 10}, "next": {6, 10}, "x": {9, 9}, "none": {9, 9}}[name]
 	return template.HTML(fmt.Sprintf(`<svg class="i" width="%d" height="%d" aria-hidden="true"><use href="#i-%s"/></svg>`, size[0], size[1], name))
 }
-
-// ---------- addresses and hashes ----------
 
 // copyButton copies value; what names it for a screen reader. A word stands in
 // the button when one thing can be copied in two forms.
@@ -274,8 +270,6 @@ func drawAge(t time.Time, block int64, tail ...string) template.HTML {
 	return draw("age", map[string]any{"Time": t.UTC(), "Block": block, "Tail": strings.Join(tail, "")})
 }
 
-// ---------- operations ----------
-
 // word is an outcome in the words of the pages.
 func word(outcome string) string {
 	switch outcome {
@@ -353,11 +347,14 @@ func status(o store.Op) template.HTML {
 type callPart struct {
 	Text     string // of a call without a function
 	Function string // or selector
+	Tip      string // the function and its selector
 	Amount   string // QMS sent
 	Exact    string // the amount, when it was rounded
 	Word     string // before the target: to or on
 	Quiet    bool   // the word can go in a narrow table
 	Target   template.HTML
+	More     int    // calls of a batch beside its main one
+	All      string // all of its calls, in words
 }
 
 // call says what an operation asked its account to do, and where. The address
@@ -377,10 +374,24 @@ func call(o store.Op, here string) template.HTML {
 			p.Amount, p.Text = "", "Empty call"
 		}
 	case "batch":
-		p.Text = plural(c.Count, "call")
+		if aa.Function(c.Selector) == "" {
+			p.Text = plural(c.Count, "call")
+			break
+		}
+		p.More, p.All = c.Count-1, plural(c.Count, "call")+" on "+plural(len(to), "address", "addresses")
+		to = []string{c.Main}
+		fallthrough
+	case "call":
+		if len(to) == 1 && (asked{To: to[0], Data: eth.Bytes(c.Selector)}).Message() != "" { // its first bytes are text
+			p.Text = "Message"
+			break
+		}
+		fallthrough
 	default:
 		if p.Function = aa.Function(c.Selector); p.Function == "" {
 			p.Function = c.Selector
+		} else {
+			p.Tip = p.Function + "\n" + c.Selector
 		}
 		if c.Kind == "own" {
 			to = []string{o.Sender}
@@ -393,9 +404,9 @@ func call(o store.Op, here string) template.HTML {
 	case to[0] == o.Sender:
 		p.Word, p.Target = "on", "itself"
 	default:
-		p.Word, p.Quiet, p.Target = "on", c.Kind != "send", address(to[0], "contract")
+		p.Word, p.Quiet, p.Target = "on", c.Kind != "send", drawAddress(to[0], "contract", aa.Name(to[0], "contract"))
 	}
-	if c.Kind == "send" {
+	if c.Kind == "send" || p.Text == "Message" {
 		p.Word = "to"
 	}
 	return draw("call", p)
@@ -403,14 +414,21 @@ func call(o store.Op, here string) template.HTML {
 
 // sent writes a value with at most six decimals, and in full when that left
 // something out.
-func sent(wei string) (amount, exact string) {
-	n, ok := new(big.Int).SetString(wei, 10)
+func sent(wei string) (amount, exact string) { return units(wei, 18) }
+
+// units does so for an amount in the smallest unit of a token.
+func units(value string, decimals int) (amount, exact string) {
+	n, ok := new(big.Int).SetString(value, 10)
 	if !ok || n.Sign() <= 0 {
 		return "0", ""
 	}
-	whole, rest := new(big.Int).QuoRem(n, big.NewInt(1e18), new(big.Int))
-	exact = trimZeros(num(whole) + fmt.Sprintf(".%018d", rest))
-	amount = trimZeros(num(whole) + fmt.Sprintf(".%018d", rest)[:7])
+	whole, rest := new(big.Int).QuoRem(n, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(decimals)), nil), new(big.Int))
+	part := fmt.Sprintf(".%0*d", decimals, rest)
+	if decimals == 0 {
+		part = ""
+	}
+	exact = trimZeros(num(whole) + part)
+	amount = trimZeros(num(whole) + part[:min(7, len(part))])
 	if amount == exact {
 		return amount, ""
 	}
@@ -514,8 +532,6 @@ func vgas(gas int64) template.HTML {
 	return `<span class="vgas">` + od(gasTone(gas)) + template.HTML(num(gas)) + `</span>`
 }
 
-// ---------- blocks of a page ----------
-
 // opTable is the one table of operations.
 type opTable struct {
 	ID      string // for the parts that stay current
@@ -540,7 +556,7 @@ var columns = []column{
 	{"status", "Status", "", false},
 	{"sig", "Signature, bytes", "Size of the signature, and its scheme or what checked it", false},
 	{"vgas", "Validation gas", "Gas of the account's validateUserOp call, the calls inside it included", true},
-	{"fee", "Fee, QMS", "", true},
+	{"fee", "Fee", "", true},
 	{"payer", "Fee payer", "", false},
 	{"age", "Age", "", true},
 }
@@ -580,7 +596,11 @@ func (t opTable) Cell(o store.Op, key string) template.HTML {
 		if o.GasUsed == 0 {
 			return dash
 		}
-		return draw("fee", o)
+		by := "Account"
+		if o.Paymaster != "" {
+			by = "Paymaster, " + label(o.Paymaster, "paymaster")
+		}
+		return drawCoin(o.GasCost, 3, num(o.GasCost)+" wei, "+num(o.GasUsed)+" gas\nFee payer: "+by)
 	case "payer":
 		return payer(o)
 	}

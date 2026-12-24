@@ -39,16 +39,16 @@ var reverts = map[string]struct{ label, meaning string }{
 	"AA15": {"Account not created", "No contract at the sender address after account creation."},
 	"AA20": {"No account contract", "No contract at the sender address."},
 	"AA21": {"No prefund", "The account did not provide the required prefund."},
-	"AA22": {"Outside its valid time", "The signature is outside its valid time."},
+	"AA22": {"Expired or not yet valid", "The signature has expired or is not valid yet."},
 	"AA23": {"Validation reverted", "The account's validation reverted."},
-	"AA24": {"Signature refused", "The account did not accept the signature."},
+	"AA24": {"Invalid signature", "The account did not accept the signature."},
 	"AA25": {"Invalid nonce", "The nonce was already used or is out of order."},
 	"AA26": {"Over the validation limit", "Validation used more gas than its limit."},
 	"AA30": {"No paymaster contract", "No contract at the paymaster address."},
 	"AA31": {"Paymaster deposit too low", "The paymaster's deposit is too low."},
-	"AA32": {"Paymaster approval not valid now", "The paymaster's approval is outside its valid time."},
+	"AA32": {"Paymaster approval not valid now", "The paymaster's approval has expired or is not valid yet."},
 	"AA33": {"Paymaster validation reverted", "The paymaster's validation reverted."},
-	"AA34": {"Paymaster signature refused", "The paymaster did not accept its signature."},
+	"AA34": {"Invalid paymaster signature", "The paymaster did not accept its signature."},
 	"AA36": {"Over the paymaster limit", "Paymaster validation used more gas than its limit."},
 	"AA40": {"Over the validation limit", "Validation used more gas than its limit."},
 	"AA50": {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
@@ -56,7 +56,7 @@ var reverts = map[string]struct{ label, meaning string }{
 	"AA95": {"Bundle out of gas", "The bundle transaction had too little gas."},
 
 	"EntryPoint: invalid nonce":                       {"Invalid nonce", "The nonce was already used or is out of order."},
-	"EntryPoint: account signature validation failed": {"Signature refused", "The account did not accept the signature."},
+	"EntryPoint: account signature validation failed": {"Invalid signature", "The account did not accept the signature."},
 	"EntryPoint: account validation failed":           {"Validation failed", "The account did not pass validation."},
 	"QuantumSafeAccount: only EntryPoint":             {"Wrong EntryPoint", "The account does not accept calls from this EntryPoint."},
 	"QuantumSafeAccount: failed to pay missing funds": {"Prefund unpaid", "The account did not pay the missing part of the prefund."},
@@ -66,7 +66,7 @@ var reverts = map[string]struct{ label, meaning string }{
 var failures = map[string]struct{ label, meaning string }{
 	"out of gas":         {"Out of gas", "The call ran out of gas."},
 	"execution reverted": {"Call reverted", "The call reverted."},
-	"custom error " + selector("PostOpReverted(bytes)"): {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
+	"custom error " + Selector("PostOpReverted(bytes)"): {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
 }
 
 // ReasonOf explains why an operation with this outcome failed, or returns nil

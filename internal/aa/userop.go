@@ -14,8 +14,8 @@ const (
 )
 
 var (
-	HandleOps07 = selector("handleOps(" + op07 + "[],address)")
-	HandleOps06 = selector("handleOps(" + op06 + "[],address)")
+	HandleOps07 = Selector("handleOps(" + op07 + "[],address)")
+	HandleOps06 = Selector("handleOps(" + op06 + "[],address)")
 )
 
 var ErrNotHandleOps = errors.New("not a handleOps call")

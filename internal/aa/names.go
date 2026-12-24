@@ -6,10 +6,12 @@ import (
 	"strings"
 )
 
-// The names of contracts, as in the source verified on the public explorer,
-// read on 22 December 2026. Four EntryPoints whose source calls them only
-// "EntryPoint" are left out. Verifiers have a table of their own, and
-// SponsorPaymaster and MLDSA44AccountFactory are the contracts in contracts/src.
+// The names of contracts, as in the source verified on the public explorer or in
+// the source and the addresses that their team has published, read on 22 and 23
+// December 2026. Four EntryPoints whose source calls them only "EntryPoint" are
+// left out, and the two tokens of the live demo go by their symbols. Verifiers
+// have a table of their own, and SponsorPaymaster and MLDSA44AccountFactory are
+// the contracts in contracts/src.
 var names = map[string]string{
 	"0x0000000071727de22e5e9d8baf0edac6f37da032": "EntryPoint v0.7",
 	"0x6fee8dae46233b883e43f452dccdfba9d5017f35": "QShieldEntryPoint",
@@ -17,13 +19,16 @@ var names = map[string]string{
 	"0x864c10f5151b6c1c2844a844c6de3e3282f7b82c": "VerifyingPaymaster",
 	"0x6a0dad332e9d847d6742550b3fb11903770eea5e": "BasicPaymaster",
 	"0x6960d44539cb600d780d2c08199ce13809f31610": "BasicPaymaster",
+	"0x027985143467e4b5b9a5f808e98dea80c14ea5d0": "BasicPaymaster",
 	"0xfb18d10d985d634d2a539144eab7348ed030843e": "SponsorPaymaster",
+	"0xd9591c3d386ee885a1589b69731f80e72f02a8ee": "SponsorPaymaster",
 	"0x05d9e21fb4a3b0e875735a2556c0ba29fd428ad7": "QShieldPaymaster",
 
 	"0x2ff1bfbaa9c6816bb3a8ecdc77a15ee9b95164bc": "MLDSA44AccountFactory",
 	SimpleFactory: "SimpleAccountFactory",
 	"0xc0e3f6e65979466694c74e10a09019a3279ded21": "PQAccountV2Factory",
 	"0xbb92204312007d08a1568ed67afb877034e9023a": "QuantumSafeAccountFactory",
+	"0x251e9521be6b4a42a8f424a0778e13f85fe9fb1e": "QuantumSafeAccountFactory",
 	"0x63b8db21f404188d47ec5a0157d4f2e67afc5a9d": "NexusAccountFactory",
 	"0x63bc2009bf6bc07fdc1aeeae04ffbf827104d374": "PQAccountFactory",
 
@@ -31,8 +36,8 @@ var names = map[string]string{
 	"0xb425a4454917be86c8799daa4101afa53a5fd237": "UniswapV2Router02",
 	"0xd46c4d6bfd8116dd3d34fe1085145de19f4f26db": "TestTokenFaucet",
 	"0xdd4d61df875cc613e1372c78827a5f4c2741bf11": "MintableERC20",
-	"0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c": "TestERC20",
-	"0x5c903c36e3fa2620c3ac55da38a9e794a5acab67": "TestERC20",
+	"0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c": "kUSDT",
+	"0x5c903c36e3fa2620c3ac55da38a9e794a5acab67": "kUSDC",
 	"0xe28b660d434d4279cf50871f7fba8963877a4937": "TokenLaunchFactory",
 	"0x1de24a07d0bd287d2d0eee1c646b9ddc2809ed78": "Vault",
 	"0x9aa510295ac664a3d5a3182a3efe959de2b12c34": "WQMS",
@@ -40,11 +45,11 @@ var names = map[string]string{
 }
 
 const (
-	// Cupel is the wallet of Cupel's bundler, cupel2 the one of a second
+	// Cupel is the wallet of Cupel's bundler, Cupel2 the one of a second
 	// instance. They have their names only as bundlers: as the target of a call
 	// they would read as a payment to the site.
 	Cupel  = "0x676708b02232eaeb663d0de7110b97840fa1c995"
-	cupel2 = "0x2ea82ae46b281111a50ff5334310d23ae85a069e"
+	Cupel2 = "0x2ea82ae46b281111a50ff5334310d23ae85a069e"
 
 	// SimpleFactory creates accounts that an ECDSA key signs for.
 	SimpleFactory = "0x91e60e0613810449d098b0b5ec8b51a0fe8c8985"
@@ -71,7 +76,7 @@ func Name(address, role string) string {
 	case role != "bundler":
 	case address == Cupel:
 		return "Cupel"
-	case address == cupel2:
+	case address == Cupel2:
 		return "Cupel 2"
 	}
 	return names[address]
@@ -105,8 +110,9 @@ func DataOnly(address string) bool {
 	return address == "0x642375fbac5fb029c1d730ece9c1bc2cc1225670" // helper of MLDSA44Verifier
 }
 
-// Functions maps a selector to the full signature of its function: those of
-// common token and account standards, and those in verified source on QMS.
+// Functions maps a selector to the full signature of its function: those of the
+// EntryPoint and of common token and account standards, and those in the source
+// of contracts on QMS.
 var Functions = map[string]string{}
 
 func init() {
@@ -125,7 +131,11 @@ func init() {
 		"executeBatch((address,uint256,bytes)[])",
 		"validateUserOp(" + op07 + ",bytes32,uint256)", "validateUserOp(" + op06 + ",bytes32,uint256)",
 		"validateUserOp(" + op07 + ",bytes32)",
-		"verify(address,bytes,bytes)", "validateSignature(address,bytes32,bytes)", "setValidator(address,bytes)",
+		"createAccount(address,uint256)", "incrementNonce(uint192)", "depositTo(address)", "withdrawTo(address,uint256)",
+		"addStake(uint32)", "unlockStake()", "withdrawStake(address)",
+		"verify(address,bytes,bytes)", "verify(uint8,bytes,bytes,bytes)", "validateSignature(address,bytes32,bytes)", "setValidator(address,bytes)",
+		"proposeValidatorSwitch(address,bytes)", "executeValidatorSwitch(address,bytes)", "cancelValidatorSwitch()",
+		"addSessionKey(address,uint48,uint48,uint256,uint256,address)",
 		"proposeKeyRotation(bytes16,bytes32)", "finalizeKeyRotation(bytes32)", "cancelKeyRotation()",
 		"setDailyLimit(uint128)", "mintLusd(uint256)", "depositNative()",
 		"launchToken((string,string,uint8,uint256,string,string,address,uint256,uint256,uint256,uint256,bool))",
@@ -136,7 +146,7 @@ func init() {
 		"deployKey(bytes)", "createAccount(address,bytes32,address,bytes32,uint256)",
 		"createAccountWithKey(bytes,address,bytes32,uint256)", "stake()", "withdraw(address,uint256)",
 	} {
-		Functions[selector(signature)] = signature
+		Functions[Selector(signature)] = signature
 	}
 }
 

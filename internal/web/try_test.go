@@ -20,8 +20,8 @@ func TestTry(t *testing.T) {
 	}
 	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return status, nil })
 	cached(context.Background(), &s.cache, "try 0 195127", func(context.Context) (tryPage, error) {
-		created := []store.Op{{GasUsed: 7_000_000, ValidationGas: 1_200_000}, {GasUsed: 9_000_000, ValidationGas: 1_300_000}, {GasUsed: 7_100_000, ValidationGas: 1_250_000}, {GasUsed: 7_160_001, ValidationGas: 1_260_000}, {}}
-		return newTryPage(created, nil, latest(blocks, status.Finalized)), nil
+		created := []store.Op{{GasUsed: 7_000_000}, {GasUsed: 9_000_000}, {GasUsed: 7_100_000}, {GasUsed: 7_160_001}, {}}
+		return newTryPage(created, []store.Op{{GasUsed: 1_371_000}}, nil, latest(blocks, status.Finalized)), nil
 	})
 	h := s.handler()
 	get := func(path string) *httptest.ResponseRecorder {
@@ -34,8 +34,8 @@ func TestTry(t *testing.T) {
 	page := res.Body.String()
 	for _, want := range []string{
 		`<h1>Live demo</h1>`, `data-kit="` + asset("mldsa44.js"), `src="` + asset("try.js"),
-		`<span data-tip="Median of 4 operations">5,875,001</span>`, `data-fig="check"><span data-tip="Median of 4 operations">1,255,000</span>`,
-		`data-fig="next"><span class="dim">–</span>`, `id="latest"`,
+		`<span data-tip="Median of 4 operations">7,130,001</span>`, `data-fig="call"><span data-tip="Median of 1 operation">1,371,000</span>`, `<rect width="1371000"`,
+		`data-fig="replace"><span class="dim">–</span>`, `id="latest"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %s in %s", want, page)

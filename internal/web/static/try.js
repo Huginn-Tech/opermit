@@ -1,5 +1,5 @@
 // The page /try: an ML-DSA-44 key made in the browser, the account it controls,
-// and two operations of that account. mldsa44.js makes keys and signatures,
+// and three operations of that account. mldsa44.js makes keys and signatures,
 // /rpc sponsors and sends, the REST API says where an operation stands.
 // The key stays in this page and in the file the visitor saves.
 // all, get, num, say, load, state and drawSignature are those of site.js.
@@ -7,17 +7,16 @@
 const at = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)"), phone = matchMedia("(max-width: 767px)");
-const verifier = "0xdc1ccdcebaff06356563a85489f329dda01be18c";
-const nothing = { create: "The account was not created.", replace: "The key was not replaced." };
+const nothing = { create: "The account was not created.", call: "The call was not made.", replace: "The key was not replaced." };
 
 // ---- What the page knows
 
 let address = "", exists = false;
+let called = false;   // the account has made a call
 let number = 1;       // of the key in use, counted from the first
 let file = null;      // the key file of that key, null without it
 let hash = "";        // of the same key, as the account stores it
-let busy = "";        // the operation at work: create or replace
-let retry = null;     // what "Try again" does
+let busy = "";        // the operation at work: create, call or replace
 let notice = "";      // stands in place of the line about the key
 let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
@@ -26,12 +25,15 @@ const saved = new Set(); // hashes of the keys that are in a file
 const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card, {
   el,
   text: el.querySelector(".says").textContent,
+  median: [...get(`[data-fig=${el.dataset.card}]`).childNodes],
+  gas: get(`[data-fig=${el.dataset.card}] + svg rect`).getAttribute("width"),
   steps: Object.fromEntries(all("[data-step]", el).map((li) => [li.dataset.step, { li, name: li.querySelector("b").textContent, hint: li.querySelector("span").textContent }])),
 }]));
 
 function clear(card) {
-  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0 });
+  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null });
   for (const step of Object.values(card.steps)) Object.assign(step, { state: "wait", value: "", time: "", since: 0 });
+  wipe(drawing(card));
 }
 
 // ---- What stands on it. show writes only what changed, each in its place.
@@ -84,18 +86,32 @@ function show() {
   at("key").classList.toggle("dim", !hash);
   const kept = exists && saved.has(hash);
   once(at("where"), notice || kept, () => notice || (kept
-    ? ["The key is only in this page and in the key file. ", link("/developers", "Use in code")]
+    ? ["The key is only in this page and in the key file. ", link("/developers#start", "Use in code")]
     : "The key is only in this page and in the key file you save."));
   at("where").classList.toggle("bad", wrong);
   once(at("file"), !file ? "" : saved.has(hash) ? "saved" : "save",
     () => !file ? "Open key file" : saved.has(hash) ? [sign("saved"), "Key file saved"] : "Save key file");
-  put(at("next"), retry && !busy ? "Try again" : exists && file || busy == "replace" ? "Replace key" : "Create account");
-  const unsaved = exists && !!file && !kept && !busy; // the next step is to save the key
-  at("file").classList.toggle("main", unsaved);
-  at("next").classList.toggle("main", !unsaved);
+  const ready = exists && !!file, { create, call, replace } = cards;
+  put(at("next"), (ready ? call : create).retry && !busy ? "Try again" : !ready ? "Create account" : called ? "Call again" : "Make a call");
+  // One button is filled, the next step: to save the key or open its file, to
+  // call, to replace the first key once it has signed a call, and to call with
+  // the new one.
+  const main = address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
+    : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
+  for (const id of ["file", "next", "replace"]) at(id).classList.toggle("main", id == main);
   at("next").setAttribute("aria-disabled", !!busy);
+  at("replace").setAttribute("aria-disabled", !!busy || !ready);
   at("file").setAttribute("aria-disabled", !file && !!busy);
+  if (!call.began && !call.op) label("call");
+  if (!replace.began && !replace.op) label("replace");
   Object.values(cards).forEach(showCard);
+}
+
+// label names the key an operation brings or uses, and the one that signs it.
+function label(kind, by = number) {
+  const { key, sign } = cards[kind].steps;
+  key.name = "Key " + (kind == "replace" ? by + 1 : by);
+  sign.hint = "2,420 bytes, by key " + by;
 }
 
 function showCard(card) {
@@ -129,7 +145,7 @@ function done(card, id, value, ms = Date.now() - card.steps[id].since) {
   show();
 }
 
-// On a phone one of the two operations is shown: that at work, or the chosen one.
+// Where there is room for one operation only, it is that at work or the chosen one.
 function open(kind) {
   for (const [k, card] of Object.entries(cards)) {
     card.el.classList.toggle("on", k == kind);
@@ -167,15 +183,18 @@ function refusal(error) {
   let code, text = "";
   for (let e = error; e; e = e.cause) if (e.code < -1000) [code, text] = [e.code, e.details || e.message];
   const no = (word, says, again = false) => ({ word, says, again }), most = text.match(/at most (\d+)/)?.[1];
-  if (!code) return no("No answer", "No answer from the network.", true);
+  if (!code) return no("No response", "No response from the network.", true);
   if (/too many requests/.test(text)) return { ...no("Too many requests", "Too many requests. Try again in a minute.", true), last: true };
   if (/busy/.test(text)) return no("Busy", "The bundler is busy.", true);
-  if (/used up/.test(text)) return no("Used up", "The sponsorship of the day is used up. More follows within 24 hours.");
-  if (/new accounts a day/.test(text)) return no(`Limit of ${most}`, `${most} accounts were created from this connection in a day. The next one can follow within 24 hours.`);
-  if (/operations a day|operations of the day/.test(text)) return no("Limit of the day", "All sponsored operations of the day are used. More follow within 24 hours.");
-  if (/above what is sponsored/.test(text)) return no("Fees too high", "The fees of the network are above what is sponsored.");
-  if (code == -32601) return no("Not available", "The bundler sponsors no operations at present.");
-  return no("Refused", `Refused: ${text}.`);
+  if (/does not respond/.test(text)) return no("No response", "The bundler does not respond.", true);
+  if (/paused/.test(text)) return no("Paused", "The bundler is paused.");
+  if (/used up/.test(text)) return no("Used up", "Today's sponsorship budget is used up. More is available within 24 hours.");
+  if (/new accounts a day/.test(text)) return no(`Limit of ${most}`, `Limit of ${most} new accounts a day per IP address reached. More are possible within 24 hours.`);
+  if (/operations a day/.test(text)) return no(`Limit of ${most}`, `Limit of ${most} sponsored operations a day per IP address reached. More are possible within 24 hours.`);
+  if (/operations for today/.test(text)) return no("Daily limit", `This account has used its ${text.match(/its (\d+)/)?.[1]} sponsored operations for today. More are possible within 24 hours.`);
+  if (/above what is sponsored/.test(text)) return no("Fees too high", "Network fees are above the sponsored limit.");
+  if (code == -32601) return no("Not available", "Sponsorship is not available right now.");
+  return no("Rejected", `Rejected: ${text}.`);
 }
 
 // ask repeats a request that found the bundler busy or got no answer. Sent
@@ -247,23 +266,82 @@ function use(id) {
 // look asks the chain for the account: signer() and epoch(), which each new key raises.
 async function look() {
   await start();
-  const read = (data) => chain.request({ method: "eth_call", params: [{ to: address, data }, "latest"] });
-  const [signer, epoch] = await Promise.all([read("0x238ac933"), read("0x900cf0cf")]);
+  const [signer, epoch] = await Promise.all([view(address, "0x238ac933"), view(address, "0x900cf0cf")]);
   exists = signer.length > 2;
   if (!exists) return;
   number = Number(epoch) + 1;
   use("0x" + signer.slice(130, 194));
-  const wei = await chain.request({ method: "eth_getBalance", params: [address, "latest"] });
-  put(get("[data-fig=balance]"), [(Number(wei) / 1e18).toLocaleString("en-US", { maximumSignificantDigits: 4 }), element("small", "QMS")]);
+  await funds();
 }
 
 async function name(value) {
-  address = value;
+  [address, called] = [value, false];
+  balance(0, [0n, 0n]);
+  cards.call.text = firstCall;
   history.replaceState(null, "", "#" + address);
+  show();
   const { body } = await load("/try?part=mark&q=" + address.toLowerCase());
   if (address != value) return;
   body.firstElementChild.id = "mark";
   at("mark").replaceWith(body.firstElementChild);
+}
+
+// ---- The call: the account claims kUSDC and swaps some for kUSDT. The next
+// call swaps back, the one after that swaps again.
+
+const kUSDC = "0x5c903c36e3fa2620c3ac55da38a9e794a5acab67", kUSDT = "0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c";
+const faucet = "0xd46c4d6bfd8116dd3d34fe1085145de19f4f26db"; // gives 25 of each token to an account every six hours
+const router = "0xb425a4454917be86c8799daa4101afa53a5fd237"; // UniswapV2Router02
+const unit = 10n ** 18n, lot = 10n * unit; // a call swaps one lot at most
+const identity = "0x0000000000000000000000000000000000000004", message = "Signed with an ML-DSA-44 key";
+const firstCall = cards.call.text;
+
+const encode = (selector, ...words) => selector + words.map((w) => BigInt(w).toString(16).padStart(64, "0")).join("");
+const view = (to, data) => chain.request({ method: "eth_call", params: [{ to, data }, "latest"] });
+const amount = (v) => (Number(v) / 1e18).toLocaleString("en-US", { notation: "compact", maximumSignificantDigits: 3 });
+
+function balance(wei, [usdc, usdt]) {
+  put(get("[data-fig=balance]"), [(Number(wei) / 1e18).toLocaleString("en-US", { maximumSignificantDigits: 4 }), element("small", "QMS")]);
+  put(at("tokens"), usdc || usdt ? [element("span", amount(usdc) + " kUSDC"), element("span", amount(usdt) + " kUSDT")] : "");
+}
+
+// funds shows what the account holds, and returns its tokens.
+async function funds() {
+  const of = address, balanceOf = encode("0x70a08231", of);
+  const [wei, ...tokens] = await Promise.all([
+    chain.request({ method: "eth_getBalance", params: [of, "latest"] }), view(kUSDC, balanceOf), view(kUSDT, balanceOf)]);
+  const held = tokens.map(BigInt);
+  if (address == of) balance(wei, held);
+  return held;
+}
+
+async function swap() {
+  const [usdc, usdt] = await funds(), back = usdt >= unit;
+  const path = back ? [kUSDT, kUSDC] : [kUSDC, kUSDT], sum = back && usdt < lot ? usdt : lot;
+  const out = await view(router, encode("0xd06ca61f", sum, 64, 2, ...path)); // getAmountsOut
+  const least = BigInt("0x" + out.slice(-64)) * 98n / 100n, until = Math.floor(Date.now() / 1000) + 86400; // the sponsorship ends long before
+  const calls = [
+    { to: path[0], data: encode("0x095ea7b3", router, sum) }, // approve
+    { to: router, data: encode("0x38ed1739", sum, least, 160, address, until, 2, ...path) }, // swapExactTokensForTokens
+  ];
+  if (!back && usdc < sum) calls.unshift({ to: faucet, data: encode("0x1e83409a", kUSDC) }); // claim
+  return calls;
+}
+
+// Where the faucet or the pool would refuse, the call carries a message.
+const note = () => [{ to: identity, data: "0x" + [...new TextEncoder().encode(message)].map((b) => b.toString(16)).join("") }];
+
+function reverted(error) {
+  for (let e = error; e; e = e.cause) if (e.code == 3 || e.code == -32521) return true; // of the chain, of the bundler
+  return false;
+}
+
+// deed says what a call does, from its data.
+function deed(data) {
+  const [, sum, from] = data.match(/38ed1739(\w{64})\w{344}(\w{40})/) || [];
+  if (!sum) return data.includes(note()[0].data.slice(2)) ? `Sends the message “${message}”.` : "A call from this account.";
+  const swaps = `${amount("0x" + sum)} ${"0x" + from == kUSDC ? "kUSDC for kUSDT" : "kUSDT for kUSDC"} on Uniswap V2.`;
+  return (data.includes(faucet.slice(2)) ? "Claims 25 kUSDC and swaps " : "Swaps ") + swaps;
 }
 
 // ---- An operation
@@ -271,21 +349,18 @@ async function name(value) {
 async function run(kind) {
   const card = cards[kind];
   clear(card);
-  wipe(drawing(card));
+  if (kind == "call") card.text = called ? "Swaps on Uniswap V2." : firstCall; // until its data says more
   card.began = Date.now();
-  if (kind == "replace") {
-    card.steps.key.name = "Key " + (number + 1);
-    card.steps.sign.hint = "2,420 bytes, by key " + number;
-  }
-  [busy, retry, notice, wrong] = [kind, null, "", false];
+  label(kind);
+  [busy, notice, wrong] = [kind, "", false];
   open(kind);
   if (phone.matches) get(".mine").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
   let id = "key";
   try {
     const m = await ask(card, id, start);
-    if (file && await ask(card, id, () => went(kind))) return await recall();
+    if (file && await ask(card, id, () => went(kind))) return await resume();
     let ms = performance.now();
-    const key = kind == "create" && file ? null : m.generate();
+    const key = kind == "call" || kind == "create" && file ? null : m.generate();
     card.next = key && kind == "create" ? m.keyFile({ key }) : file;
     const next = key ? hold(m, key, card.next) : hash;
     ms = performance.now() - ms;
@@ -302,8 +377,16 @@ async function run(kind) {
         ({ file: card.next, calls } = await m.replaceKey(chain, file, key));
         held.set(next, card.next);
       }
-      return bundler.prepareUserOperation({ account: await m.toAccount(chain, file), calls });
+      const account = await m.toAccount(chain, file), prepare = (calls) => bundler.prepareUserOperation({ account, calls });
+      if (kind != "call") return prepare(calls);
+      try {
+        return await prepare(await swap());
+      } catch (error) {
+        if (reverted(error)) return prepare(note());
+        throw error;
+      }
     });
+    if (kind == "call") card.text = deed(request.callData);
     done(card, id, link("/address/" + request.paymaster.toLowerCase(), "SponsorPaymaster"));
 
     id = "sign";
@@ -312,40 +395,51 @@ async function run(kind) {
     op.signature = await account.signUserOperation(request);
     ms = performance.now() - ms;
     card.sent = { ...op, entryPointAddress: account.entryPoint.address };
-    done(card, id, signed(kind), ms);
+    done(card, id, signed(number), ms);
     write(drawing(card), toBytes(op.signature.slice(2)));
     // The file of the next key comes before the operation that puts it in use.
     if (kind == "replace" && saved.has(hash)) save(next, number + 1);
   } catch (error) {
-    retry = () => run(kind);
+    card.retry = () => run(kind);
     return stop(kind, id, refusal(error));
   }
   await send(kind);
 }
 
-const signed = (kind) => kind == "create" ? "2,420 bytes" : ["2,420 bytes", quiet(`, by key ${number}`)];
+const signed = (by) => ["2,420 bytes", quiet(", by key " + by)];
 
-// went asks the chain whether an earlier operation did it: one whose reply was lost.
+// went asks the chain whether an earlier operation did it: one whose reply was
+// lost. A call leaves nothing behind but its nonce, which is used.
 async function went(kind) {
-  const known = hash;
+  const known = hash, { sent } = cards[kind];
   await look();
-  return known != hash || kind == "create" && exists;
+  if (known != hash || kind == "create" && exists) return true;
+  if (kind != "call" || !sent) return false;
+  const account = await (await kit).toAccount(chain, file);
+  return await account.getNonce({ key: sent.nonce >> 64n }) > sent.nonce;
+}
+
+// resume shows the account as the chain has it. Its key can be another one by
+// now: replaced in another tab, it is not in this page.
+async function resume(nonce) {
+  await recall(nonce);
+  if (!file) tell(`The key was replaced. Open the file of key ${number}.`);
 }
 
 async function send(kind, again = false) {
   const card = cards[kind];
-  [busy, retry, card.says, card.failed] = [kind, null, "", false];
+  [busy, card.retry, card.says, card.failed] = [kind, null, "", false];
   try {
-    if (again && await ask(card, "accept", () => went(kind))) return await recall();
+    if (again && await ask(card, "accept", () => went(kind))) return await resume(card.sent.nonce);
     card.hash = await ask(card, "accept", () => bundler.sendUserOperation(card.sent));
   } catch (error) {
     const no = refusal(error);
-    retry = no.again ? () => send(kind, true) : () => run(kind);
-    return stop(kind, "accept", no, no.word == "No answer" ? "The operation can still be included." : undefined);
+    card.retry = no.again ? () => send(kind, true) : () => run(kind);
+    return stop(kind, "accept", no, no.word == "No response" ? "The operation can still be included." : undefined);
   }
   card.badge = "pending";
   done(card, "accept", operationLink(card.hash));
-  begin(card, "include", quiet("Waiting for a block"));
+  begin(card, "include", quiet("In the pool"));
   say("Operation accepted");
   follow(kind);
 }
@@ -376,25 +470,30 @@ async function follow(kind) {
       if (op.outcome != "success") return refused(kind, op);
       included(kind, op);
     } else if (gone) {
+      // A second creation is dropped when an earlier one has made the account.
+      try { if (kind == "create" && await went(kind)) return await resume(); } catch {}
+      if (card.hash != id) return;
       const life = found.pool.reason?.match(/^not included within \d+ minutes/);
       card.badge = "dropped";
-      retry = () => run(kind);
+      card.retry = () => run(kind);
       return stop(kind, "include", { word: "Dropped", says: life ? "N" + life[0].slice(1) + "." : "Dropped before inclusion." });
     } else if (found.pool?.state == "sent" && !card.op) {
       card.steps.include.value = quiet("Sent in a bundle");
     }
     if (card.op && op?.finalized) {
       done(card, "final", "Two blocks later");
+      const [usdc, usdt] = kind == "call" && op.call?.to?.includes(router) ? await funds().catch(() => []) : [];
+      if (card.hash != id) return;
       if (!card.began) { // sent before this page was opened
         card.steps.final.time = "";
         return show();
       }
       card.says = `Finalized after ${time(Date.now() - card.began)}. ` +
-        (kind == "create" ? "The account exists. A paymaster paid the fee." : `Key ${number - 1} no longer signs for this account.`);
+        { create: "The account exists. A paymaster paid the fee.", call: `${usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT` : card.steps.key.name + " signed"}. Validation took ${num(op.validationGas)} gas.`, replace: `Key ${number - 1} no longer signs for this account.` }[kind];
       show();
       return say(card.says);
     }
-    if (op && !outdated) { // an outdated page no longer hears what is finalized
+    if (op) {
       const left = op.blockNumber - state.finalized > 1 ? 2 : 1; // the state of the page is some seconds old
       card.steps.final.value = quiet(left + (left > 1 ? " blocks" : " block") + " to go");
     }
@@ -403,82 +502,96 @@ async function follow(kind) {
 }
 
 const inBlock = (op) => ["Block ", link("/block/" + op.blockNumber, num(op.blockNumber))];
-const checked = (kind, by) => [kind == "create" ? "2,420 bytes" : "2,420 bytes, by key " + by, link("/address/" + verifier, "MLDSA44Verifier", "by")];
 
 function included(kind, op) {
   const card = cards[kind];
   card.badge = "success";
-  card.steps.sign.value = checked(kind, number);
   exists = true;
   if (kind == "replace") {
     number++;
     use([...held].find(([, of]) => of == card.next)[0]);
+    if (cards.call.retry) clear(cards.call); // signed by the key before
   }
-  measure(kind, op);
+  measure(kind, op.actualGasUsed);
+  if (kind == "call") {
+    called = true;
+    funds().catch(() => {}); // read again when it is final
+  }
   if (op.blockNumber > state.head) poll(); // so that the latest block is not an earlier one
   busy = "";
   done(card, "include", inBlock(op));
   begin(card, "final");
-  say(`${card.el.ariaLabel} included in block ${num(op.blockNumber)}`);
+  say(`${{ create: "Account created", call: "Call included", replace: "Key replaced" }[kind]} in block ${num(op.blockNumber)}`);
 }
 
 function refused(kind, op) {
   const card = cards[kind];
   card.badge = op.outcome == "failed" ? "failed" : "reverted";
-  retry = () => run(kind);
+  card.retry = () => run(kind);
   const took = Date.now() - card.steps.include.since;
   stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Reverted"}${op.reason ? ": " + op.reason : ""}.` });
   Object.assign(card.steps.include, { value: inBlock(op), time: time(took) });
   show();
 }
 
-// measure puts the gas of the visitor's own operations in place of the medians.
-function measure(kind, op) {
-  if (!op.validationGas) return;
-  const own = (name, gas) => {
-    const el = get(`[data-fig=${name}]`);
-    el.classList.remove("all");
-    put(el, num(gas));
-  };
-  own(kind == "create" ? "setup" : "next", op.actualGasUsed - op.validationGas);
-  own("check", op.validationGas);
+// measure puts the gas of the visitor's own operation in place of the median,
+// or the median back.
+function measure(kind, gas, median) {
+  const el = get(`[data-fig=${kind}]`);
+  el.classList.toggle("all", !!median);
+  put(el, median || num(gas));
+  el.nextElementSibling.firstElementChild.setAttribute("width", gas);
+}
+
+// leave takes the account off the page, before another one stands on it.
+function leave() {
+  [exists, number, hash] = [false, 1, ""];
+  for (const [kind, card] of Object.entries(cards)) {
+    clear(card);
+    measure(kind, card.gas, card.median);
+  }
 }
 
 // ---- An account that was there before the page: from the index, without the
 // times that only the page that sent its operations has.
 
-async function recall() {
-  busy = "";
-  show();
-  const { operations } = await api(`operations?sender=${address.toLowerCase()}&outcome=success&limit=100`);
-  const full = async (o) => (await api("operations/" + o.userOpHash)).operations[0];
-  const first = operations.findLast((o) => o.factory);
-  if (first) present("create", await full(first));
-  if (number > 1) {
-    for (const o of operations.filter((o) => !o.factory).slice(0, 5)) {
-      const op = await full(o);
-      if (!op.userOperation.callData.includes("b67c23c3")) continue; // replaceKeys
-      present("replace", op);
-      break;
-    }
+async function recall(nonce) {
+  let operations;
+  for (let n = 0; n < 5; n++) { // the index can be some seconds behind the chain
+    ({ operations } = await api(`operations?sender=${address.toLowerCase()}&outcome=success&limit=100`));
+    if (!nonce || operations.some((o) => o.nonce == nonce)) break;
+    await sleep(3000);
   }
-  open(number > 1 ? "replace" : "create");
+  busy = "";
+  for (const card of Object.values(cards)) if (!card.op) clear(card);
+  // A replacement calls the factory too, for the contract of the new key.
+  const { accountFactory } = await kit, kindOf = (o) => o.factory ? "create" : o.call?.to?.includes(accountFactory.toLowerCase()) ? "replace" : "call";
+  let by = number; // the key that signed, from the newest operation back
+  const latest = {};
+  for (const o of operations) {
+    const kind = kindOf(o);
+    if (kind == "replace") by--;
+    latest[kind] ||= { o, by };
+  }
+  for (const [kind, { o, by }] of Object.entries(latest)) present(kind, (await api("operations/" + o.userOpHash)).operations[0], by);
+  open(operations.length ? kindOf(operations[0]) : "create");
   show();
 }
 
-function present(kind, op) {
-  const card = cards[kind], { steps } = card, inUse = kind == "replace" || number == 1;
+function present(kind, op, by) {
+  const card = cards[kind], { steps } = card;
   clear(card);
   Object.assign(card, { hash: op.userOpHash, op, badge: "success" });
-  steps.key.name = "Key " + (kind == "create" ? 1 : number);
-  steps.key.value = inUse ? hashText(hash) : quiet("Replaced");
+  label(kind, by);
+  if (kind == "call") [called, card.text] = [true, deed(op.userOperation.callData)];
+  steps.key.value = steps.key.name == "Key " + number ? hashText(hash) : quiet("Replaced");
   steps.pay.value = op.paymaster ? link("/address/" + op.paymaster, "SponsorPaymaster") : "Paid by the account";
-  steps.sign.value = checked(kind, number - 1);
+  steps.sign.value = signed(by);
   steps.accept.value = operationLink(op.userOpHash);
   steps.include.value = inBlock(op);
   for (const step of Object.values(steps)) step.state = "ok";
   write(drawing(card), toBytes(op.userOperation.signature.slice(2)));
-  measure(kind, op);
+  measure(kind, op.actualGasUsed);
   if (op.finalized) steps.final.value = "Two blocks later";
   else {
     begin(card, "final");
@@ -512,13 +625,16 @@ async function read(chosen) {
     if (of.chainId != m.qms.id) throw new Error();
     const id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
     saved.add(id);
-    if (address != of.account) await name(of.account);
+    if (address != of.account) {
+      leave();
+      await name(of.account);
+    }
     await visit();
     if (!exists) use(id); // it was saved before the account was created
-    else if (hash != id) return tell(`This file does not hold the key in use, key ${number}.`, true);
+    else if (hash != id) return tell(`This file does not hold the current key, key ${number}.`, true);
     tell("");
   } catch (error) {
-    tell(of ? "No answer from the network. Open the file again." : "This file is not a key file of an account on QMS Testnet.", true);
+    tell(of ? "No response from the network. Open the file again." : "This is not a key file for an account on QMS Testnet.", true);
   }
 }
 
@@ -528,18 +644,19 @@ async function visit() {
   if (exists) await recall();
 }
 
-// ---- The two buttons
+// ---- The buttons
 
 at("next").addEventListener("click", () => {
   if (busy) return;
-  if (retry) return retry();
-  if (exists && file) return run("replace");
-  if (exists) { // an account without its key stays as it is; this is a new one
-    [exists, number, hash] = [false, 1, ""];
-    clear(cards.replace);
-    wipe(drawing(cards.replace));
-  }
-  run("create");
+  const kind = exists && file ? "call" : "create";
+  if (cards[kind].retry) return cards[kind].retry();
+  if (exists && !file) leave(); // an account without its key stays as it is; this is a new one
+  run(kind);
+});
+at("replace").addEventListener("click", () => {
+  if (busy || !exists || !file) return;
+  if (cards.replace.retry) return cards.replace.retry();
+  run("replace");
 });
 at("file").addEventListener("click", () => {
   if (file) save();
@@ -555,26 +672,13 @@ addEventListener("beforeunload", (e) => {
 });
 
 Object.values(cards).forEach(clear);
-// After a deploy site.js leaves the parts of a page as they are, and a page that
-// holds a key is not reloaded: its latest block is asked for here.
-let asked = "";
-async function keepLatest() {
-  const head = get("[data-head]").textContent;
-  if (!outdated || head == asked) return;
-  asked = head;
-  try {
-    offer(at("latest"), await load("/?part=latest"));
-    release();
-  } catch {} // the next block asks again
-}
 setInterval(() => {
   if (document.hidden) return;
   show();
-  keepLatest();
 }, 1000);
 if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) {
   name(location.hash.slice(1)).then(visit)
-    .then(() => tell(exists ? "The key is no longer in this page. Open its key file to replace the key." : "This account does not exist yet. Open its key file to create it."))
-    .catch(() => tell("No answer from the network.", true));
+    .then(() => tell(exists ? "The key is no longer in this page. Open its key file to use the account." : "This account does not exist yet. Open its key file to create it."))
+    .catch(() => tell("No response from the network.", true));
 }
 show();

@@ -67,7 +67,18 @@ function setAges(from) {
 
 // ---- Tooltips: the text of data-tip, one line each.
 
-let tip, tipOf, tipTimer, tipHidden = 0, touch = false;
+// said is that text. A dot of the activity chart has only what is its own: the
+// ends of the hash, the time, the bytes of the signature, the validation gas
+// and what went wrong.
+function said(el) {
+  const text = el.dataset.tip;
+  if (!el.matches(".stack a")) return text;
+  const [, from, to, time, bytes, gas, wrong] = text.match(/^(.{4})(.{4}) (\S+) (\d+) (\d+) ?(.*)/);
+  return `0x${from}…${to}, ${el.closest("[data-day]").dataset.day}, ${time} UTC\n${wrong || "Success"}\n${num(+bytes)}-byte signature\n` +
+    (gas > 0 ? num(+gas) + " validation gas" : "No validation gas recorded");
+}
+
+let tip, tipOf, tipTimer, tipLeft, tipHidden = 0, touch = false;
 
 function showTip(el, text, x) {
   clearTimeout(tipTimer);
@@ -90,10 +101,21 @@ function showTip(el, text, x) {
   const under = above < 8 || el.closest("tbody") && below + tip.offsetHeight < innerHeight;
   tip.style.top = (under ? below : above) + "px";
   tip.style.left = Math.max(8, Math.min(x ?? box.left, root.clientWidth - tip.offsetWidth - 8)) + "px";
+  // The pointer can move onto it, unless it lies on something else to press or in the way to the next row.
+  tip.style.pointerEvents = chart || el.closest("tbody") || covers(tip.getBoundingClientRect()) ? "none" : "auto";
+}
+
+function covers(box) {
+  return all("a, button, input, select, textarea, label, summary, tr[data-go], .figs > div:has(.fig > a), [data-tip]").some((el) => {
+    const { left, right, top, bottom } = el.getBoundingClientRect();
+    return !el.contains(tipOf) && left < box.right && right > box.left && top < box.bottom && bottom > box.top;
+  });
 }
 
 function hideTip() {
   clearTimeout(tipTimer);
+  clearTimeout(tipLeft);
+  tipLeft = 0;
   if (!tipOf) return;
   if (tip && !tip.hidden) tipHidden = Date.now();
   if (tipOf.getAttribute("aria-describedby") == "tip") tipOf.removeAttribute("aria-describedby");
@@ -102,14 +124,21 @@ function hideTip() {
 }
 
 document.addEventListener("pointerover", (e) => {
-  const el = e.target.closest("[data-tip]");
-  if (e.pointerType == "touch" || el == tipOf) return;
+  const el = e.target.closest("[data-tip]"), over = tip?.contains(e.target);
+  if (e.pointerType == "touch") return;
+  if (!el && !over && tip?.hidden === false && tip.style.pointerEvents == "auto") { // perhaps on its way there
+    tipLeft ||= setTimeout(hideTip, 200);
+    return;
+  }
+  clearTimeout(tipLeft);
+  tipLeft = 0;
+  if (over || el == tipOf) return;
   if (tipOf?.matches(".done") && tipOf.contains(e.target)) return; // it says "Copied"
   hideTip();
   if (!el) return;
   tipOf = el;
   const wait = el.closest("[data-tips]") || Date.now() - tipHidden < 400 ? 0 : 350;
-  tipTimer = setTimeout(() => el.isConnected && showTip(el, el.dataset.tip, el.closest("[data-tips]") ? undefined : e.clientX), wait);
+  tipTimer = setTimeout(() => el.isConnected && showTip(el, said(el), el.closest("[data-tips]") ? undefined : e.clientX), wait);
 });
 root.addEventListener("pointerleave", hideTip);
 document.addEventListener("pointerdown", (e) => { touch = e.pointerType == "touch"; });
@@ -181,13 +210,21 @@ function mark(i) {
   else field.setAttribute("aria-activedescendant", "match-" + i);
 }
 
+// started tells whether an input is too short to be found yet: a word takes
+// three characters, a hash four or two after 0x, and a number the three digits
+// after its comma or the whole word "bytes".
+const started = (q) => /^(.{0,2}|0x.?|[\da-f]{3}|[\d,]+(,\d{0,2}|by?t?))$/i.test(q.replace(/[-_ #]/g, ""));
+
 async function suggest() {
   asked?.abort();
   asked = new AbortController();
   const { signal } = asked, q = field.value.trim();
   let matches = [];
   try {
-    if (q) matches = [...(await load("/search?part=matches&q=" + encodeURIComponent(q), signal)).body.childNodes];
+    if (q) {
+      const { body } = await load("/search?part=matches&q=" + encodeURIComponent(q), signal);
+      if (!started(q) || body.querySelector("[role=option]")) matches = [...body.childNodes];
+    }
   } catch {}
   if (!signal.aborted) showMatches(matches);
 }
@@ -244,7 +281,12 @@ function startSearch() {
     if (scrollY <= 6) document.body.classList.remove("seek");
   };
   addEventListener("scroll", scrolled, { passive: true });
-  addEventListener("resize", () => document.body.classList.remove("seek"));
+  // Another width moves the place of the field. A keyboard on the screen changes only the height.
+  let width = innerWidth;
+  addEventListener("resize", () => {
+    if (innerWidth != width) document.body.classList.remove("seek");
+    width = innerWidth;
+  });
   scrolled();
 }
 
@@ -290,6 +332,7 @@ const every = 4000;
 let state;                 // what the page shows: the answer of /live it was made from
 let timer, leave, asking = false, misses = 0, ticked = 0;
 let outdated = false;      // the site was deployed anew: this page keeps its own parts
+let touched = Date.now();  // when the visitor last did something here
 let extending = false;     // rows of Show more are on their way
 const given = new WeakMap(); // the markup of a live element as the server sent it
 const waiting = new Map();   // live element -> its new version, not shown yet
@@ -307,8 +350,12 @@ async function load(url, signal = AbortSignal.timeout(10000)) {
 // stand is where an answer or a page stands, as /live reads it.
 const stand = (at) => at.head + "." + at.finalized + "." + at.ops;
 
+// turn changes every ten minutes, and so at midnight UTC: what is counted over
+// a day changes without an operation too.
+const turn = (at) => Math.floor(at.now / 600000);
+
 // poll asks /live, which answers when something has happened, or after twenty
-// seconds. Then it asks again.
+// seconds, and after a failure at once. Then it asks again.
 async function poll() {
   clearTimeout(timer);
   if (asking || document.hidden) return;
@@ -317,14 +364,14 @@ async function poll() {
   const { signal } = leave, from = Date.now(), limit = setTimeout(() => leave.abort("no answer"), 30000);
   let soon = false;
   try {
-    const known = stand(state), response = await fetch("/live?after=" + known, { signal });
+    const known = stand(state), response = await fetch(misses ? "/live" : "/live?after=" + known, { signal });
     if (!response.ok) throw new Error(response.status);
     const now = await response.json();
     setClock(now.now);
     await follow(now);
     connected(true, now.late);
-    // Not when the server does not let us wait, its pages lag behind or this page is of another build.
-    soon = !outdated && state.head >= now.head && state.ops >= now.ops && (Date.now() - from > 1000 || stand(now) != known);
+    // Not when the server does not let us wait or its pages lag behind.
+    soon = state.head >= now.head && state.ops >= now.ops && (Date.now() - from > 1000 || stand(now) != known);
   } catch {
     soon = signal.aborted && signal.reason != "no answer";
     if (!soon) connected(false);
@@ -333,30 +380,30 @@ async function poll() {
   asking = false;
   if (document.hidden) return;
   // After a failure ever later, and never all pages at the same moment.
-  const wait = misses ? Math.min(60000, every * 2 ** misses) * (.5 + Math.random() / 2) : (soon ? 200 : every) * (.9 + Math.random() / 5);
+  const wait = misses ? Math.min(20000, every * 2 ** misses) * (.5 + Math.random() / 2) : (soon ? 200 : every) * (.9 + Math.random() / 5);
   timer = setTimeout(poll, wait);
 }
 
 function connected(yes, late) {
   misses = yes ? 0 : misses + 1;
   const { classList } = document.body, lost = misses > 1;
-  if (lost != classList.contains("lost")) say(lost ? "Connection lost" : "Connected");
+  if (lost != classList.contains("lost")) {
+    say(lost ? "Connection lost" : "Connected");
+    get(".net").dataset.tip = lost ? "Connection lost" : "Latest block";
+  }
   classList.toggle("lost", lost);
   if (yes || lost) classList.toggle("late", lost || late);
 }
 
-// follow brings the page to the state of an answer.
+// follow brings the page to the state of an answer. A page of another build
+// takes only the parts that have an address of their own, until it is loaded
+// anew.
 async function follow(now) {
-  if (now.head != state.head) {
-    for (const el of all("[data-head]")) {
-      el.textContent = num(now.head);
-      el.closest("a[href^='/block/']")?.setAttribute("href", "/block/" + now.head);
-    }
-  }
   outdated = now.build != state.build;
-  if (outdated) return;
-  const changed = (key) => key > 0 ? now.finalized >= key && state.finalized < key : now[key] != state[key];
-  const live = all("[data-live]"), due = live.filter((el) => el.dataset.live.split(" ").some(changed));
+  if (outdated && resting() && spare()) return location.reload();
+  const turned = turn(now) != turn(state);
+  const changed = (key) => key > 0 ? now.finalized >= key && state.finalized < key : now[key] != state[key] || key == "ops" && turned;
+  const live = all("[data-live]"), due = live.filter((el) => el.dataset.live.split(" ").some(changed) && (!outdated || el.dataset.src));
   if (due.some((el) => !el.dataset.src)) {
     await new Promise((done) => setTimeout(done, Math.random() * 400)); // a whole page: not all at the same moment
     const page = await load(location.href);
@@ -367,7 +414,11 @@ async function follow(now) {
   } else {
     for (const el of due) offer(el, await load(el.dataset.src));
   }
-  state = now;
+  state = { ...now, build: state.build };
+  for (const el of all("[data-head]")) {
+    el.textContent = num(now.head);
+    el.closest("a[href^='/block/']")?.setAttribute("href", "/block/" + now.head);
+  }
   release();
 }
 
@@ -382,11 +433,20 @@ function inUse() {
   return "busy" in root.dataset || all("input, textarea, select").some(changed);
 }
 
+// resting tells whether the visitor has left the page alone for a minute.
+const resting = () => Date.now() - touched > 60000 && !get(":focus-visible") && getSelection().isCollapsed;
+
+// spare tells whether an outdated page can be loaded anew without a loss: not
+// what was opened in it, nor the rows of Show more.
+const spare = () => get("[data-live]") && !inUse() && !get("details[open]") && !all("[data-live]").some((el) => el.extended);
+
 // markup is an element as text, without its ages.
 const markup = (el) => el.outerHTML.replace(/(<time[^>]*>)[^<]*/g, "$1");
 
 function offer(el, page) {
-  const next = page.getElementById(el.id), text = markup(next);
+  const next = page.getElementById(el.id);
+  if (!next) return;
+  const text = markup(next);
   if (text == given.get(el)) return waiting.delete(el);
   given.set(next, text);
   waiting.set(el, next);
@@ -401,7 +461,10 @@ function held(area) {
     !selection.isCollapsed && area.contains(selection.anchorNode);
 }
 
-const ids = (el) => all("[data-id]", el).map((e) => e.dataset.id);
+// The rows and dots of operations. A dot is known by its link.
+const marks = (el) => all("[data-id], .stack a", el);
+const idOf = (e) => e.dataset.id || e.getAttribute("href");
+const ids = (el) => marks(el).map(idOf);
 
 // release shows what waits. Where rows would move under the reader it stays,
 // and the button of the list says how many are new; asked is the list whose
@@ -430,7 +493,7 @@ const count = (el) => Number(el.textContent.replace(/\D/g, ""));
 function swap(el, next) {
   const had = new Set(ids(el)), counts = new Map(all("[data-n]", el).map((n) => [n.dataset.n, count(n)]));
   const active = el.contains(document.activeElement) && document.activeElement, left = el.querySelector(".tw")?.scrollLeft;
-  for (const e of all("[data-id]", next)) if (!had.has(e.dataset.id)) e.classList.add("fresh");
+  for (const e of marks(next)) if (!had.has(idOf(e))) e.classList.add("fresh");
   for (const e of all("[data-n]", next)) if (count(e) > counts.get(e.dataset.n)) e.classList.add("grew");
   setAges(next);
   reach(next);
@@ -477,8 +540,15 @@ async function showMore(link) {
     addRows(el, rows, next.querySelector("[data-more]"));
     scrollTo(scrollX, y); // the browser can follow the button down
     if (keyboard && !link.isConnected) rows[0]?.querySelector("a").focus({ preventScroll: true });
-  } catch {
-    location.href = link.href;
+  } catch (error) {
+    if (error.message == "another build") location.href = link.href;
+    else {
+      const text = link.textContent;
+      link.style.width = link.offsetWidth + "px";
+      say(link.textContent = "No response");
+      await new Promise((done) => setTimeout(done, 1500));
+      link.textContent = text;
+    }
   }
   extending = false;
 }
@@ -501,6 +571,19 @@ function keepRows(el, next) {
   const has = new Set(ids(next)), rows = all("tr[data-id]", el), last = rows.findLastIndex((row) => has.has(row.dataset.id));
   if (last < 0) return; // so much is new that the two do not meet
   addRows(next, rows.slice(last + 1).map((row) => row.cloneNode(true)), el.querySelector("[data-more]"));
+}
+
+// ---- The map of a long page scrolls along, so that the place marked in it by
+// CSS is in sight. In a low window it does not fit.
+
+function startMap() {
+  const map = get(".map");
+  if (!map || !CSS.supports("selector(:target-current)")) return;
+  const along = () => {
+    const mark = map.querySelector("a:target-current")?.getBoundingClientRect(), box = map.getBoundingClientRect();
+    if (mark) map.scrollTop += Math.min(0, mark.top - box.top - 8) + Math.max(0, mark.bottom - box.bottom + 8);
+  };
+  addEventListener("scroll", () => requestAnimationFrame(along), { passive: true });
 }
 
 // ---- Start, and the listeners that cover the whole page
@@ -579,11 +662,12 @@ document.addEventListener("visibilitychange", () => {
     return;
   }
   leave?.abort(); // nobody waits any more
-  if (outdated && get("[data-live]") && !inUse()) {
-    location.reload(); // out of sight, so nobody sees it change
-  }
+  if (outdated && !misses && spare()) location.reload(); // out of sight, so nobody sees it change
 });
 addEventListener("online", poll);
+for (const kind of ["pointermove", "pointerdown", "keydown", "scroll"]) {
+  addEventListener(kind, () => { touched = Date.now(); }, { capture: true, passive: true });
+}
 addEventListener("pageshow", (e) => {
   if (!e.persisted) return;
   readTheme();
@@ -610,4 +694,6 @@ document.addEventListener("DOMContentLoaded", () => {
   skew = state.now - performance.timeOrigin - visit.responseStart;
   setInterval(tick, 1000);
   timer = setTimeout(poll, visit.type == "back_forward" ? 0 : 1000); // Back can bring an old copy
+  addEventListener("focus", () => { if (misses) poll(); });
+  startMap();
 });

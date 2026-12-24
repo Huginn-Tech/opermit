@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{.Title}}</title>
-<meta name="description" content="ERC-4337 user operations on QMS Testnet, with post-quantum signatures: outcome, failure reason, fee payer and validation gas of every operation.">
+{{with or .Description "ERC-4337 user operations on QMS Testnet, with post-quantum signatures: outcome, failure reason, fee payer and validation gas of every operation."}}<meta name="description" content="{{.}}">
+<meta property="og:description" content="{{.}}">{{end}}
 <meta name="theme-color" content="#0b3b2b">
 <meta property="og:title" content="{{.Title}}">
 <meta property="og:image" content="{{.Base}}/static/preview.png">
+<meta property="og:image:alt" content="Validation gas by signature size on QMS Network">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/touch.png">
@@ -27,6 +29,7 @@
   <nav class="nav" id="nav" aria-label="Main">
     {{range menu}}<a href="{{.Href}}"{{if eq .Text $.Menu}} aria-current="true"{{end}}>{{.Text}}</a>{{end}}
     <a class="small" href="/try"{{if eq .Menu "Live demo"}} aria-current="true"{{end}}>Live demo</a>
+    <button class="theme" type="button">Light or dark</button>
   </nav>
   <div class="end">
     <button class="icon look" type="button" aria-label="Search" data-tip="Search /">{{icon "find"}}</button>

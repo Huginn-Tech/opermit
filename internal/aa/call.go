@@ -16,16 +16,23 @@ type Call struct {
 	Value    string   `json:"value,omitempty"`    // wei, summed over a batch
 	Selector string   `json:"selector,omitempty"` // of the function called, or of the account's own
 	Count    int      `json:"count,omitempty"`    // calls in a batch
+
+	// Main is the address the main call of a batch goes to, and Selector then its
+	// function. The main call is the last one that is not a token approval; when
+	// it only sends a value, the batch has none.
+	Main string `json:"main,omitempty"`
 }
 
 // maxTargets bounds the addresses kept of one batch.
 const maxTargets = 32
 
 var (
-	execute      = selector("execute(address,uint256,bytes)")
-	executeMode  = selector("execute(bytes32,bytes)") // ERC-7579
-	executeBatch = selector("executeBatch(address[],uint256[],bytes[])")
-	executeCalls = selector("executeBatch((address,uint256,bytes)[])")
+	execute      = Selector("execute(address,uint256,bytes)")
+	executeMode  = Selector("execute(bytes32,bytes)") // ERC-7579
+	executeBatch = Selector("executeBatch(address[],uint256[],bytes[])")
+	executeCalls = Selector("executeBatch((address,uint256,bytes)[])")
+
+	approve = Selector("approve(address,uint256)")
 )
 
 // DecodeCall reads the calldata of an operation. Arguments that a contract
@@ -45,11 +52,18 @@ func DecodeCall(callData []byte) *Call {
 		if !ok {
 			return own
 		}
-		if n == 1 {
+		function, main := "", ""
+		if len(data) >= 4 {
+			function, main = eth.Hex(data[:4]), to
+		}
+		switch {
+		case n > 1 && function != approve:
+			c.Selector, c.Main = function, main
+		case n > 1:
+		case function != "":
+			c = &Call{Kind: "call", Selector: function}
+		default:
 			c = &Call{Kind: "send"}
-			if len(data) >= 4 {
-				c.Kind, c.Selector = "call", eth.Hex(data[:4])
-			}
 		}
 		if len(c.To) < maxTargets && !slices.Contains(c.To, to) {
 			c.To = append(c.To, to)

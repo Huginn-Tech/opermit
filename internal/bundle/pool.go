@@ -51,7 +51,7 @@ type poolStorage interface {
 	// The index.
 	KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (gas uint64, own bool, err error)
 	SponsorSpent(ctx context.Context, entryPoint, paymaster string) (uint64, error)
-	SponsoredSender(ctx context.Context, entryPoint, paymaster, sender string) (factory string, ops int, err error)
+	SponsoredOps(ctx context.Context, entryPoint, paymaster, sender string) (int, error)
 	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
 	Meta(ctx context.Context, key string) (string, error)
 }
@@ -102,7 +102,12 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 	}
 	c, err := b.check(ctx, op, quote, b.sender(), time.Now())
 	if err != nil {
-		return "", b.explain(op, entry.Hash, err)
+		// A client that lost the answer sends the same again, and in the
+		// meantime its nonce was used. After a reorg it may not be.
+		if known, _ := b.db.PoolOp(ctx, entry.Hash); known != nil && known.State == store.Included {
+			return entry.Hash, nil
+		}
+		return "", b.explain(ctx, op, entry.Hash, err)
 	}
 	entry.ValidUntil, entry.Prefund = c.validation.ValidUntil, fit(c.validation.Prefund)
 	entry.Received = time.Now()
@@ -123,7 +128,7 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 
 // explain adds what a client needs to find its mistake to the EntryPoint's
 // words. A simulation has the same in fields of its own.
-func (b *Bundler) explain(op aa.Op, hash string, err error) error {
+func (b *Bundler) explain(ctx context.Context, op aa.Op, hash string, err error) error {
 	var r *aa.Rejection
 	if !errors.As(err, &r) {
 		return err
@@ -134,6 +139,17 @@ func (b *Bundler) explain(op aa.Op, hash string, err error) error {
 		why = fmt.Sprintf(": %s wei from the account's balance and deposit", prefund(op))
 	case code == "AA24":
 		why = ": the account signs userOpHash " + hash
+	case code == "AA25":
+		live, err := b.db.LivePool(ctx)
+		if err != nil {
+			return err
+		}
+		before := new(big.Int).Sub(op.Nonce, big.NewInt(1)).String()
+		if slices.ContainsFunc(live, func(o store.PoolOp) bool { return o.Sender == op.Sender && o.Nonce == before }) {
+			why = ": the nonce before it is pending, send this one after that or use another key"
+		}
+	case code == "AA32" && b.sponsor.pays(op.Paymaster()):
+		why = ": the approval has ended or is about to, call pm_getPaymasterData again"
 	case code == "AA34" && b.sponsor.pays(op.Paymaster()):
 		why = ": the operation was changed after its approval, call pm_getPaymasterData again"
 	}
@@ -162,15 +178,15 @@ func (b *Bundler) entry(op aa.Op) (store.PoolOp, error) {
 
 // Steps of a check, in their order. The last one is for the bundle.
 const (
-	stepFields     = "fields"
-	stepValidation = "validation"
-	stepRules      = "rules"
-	stepExecution  = "execution"
+	StepFields     = "fields"
+	StepValidation = "validation"
+	StepRules      = "rules"
+	StepExecution  = "execution"
 )
 
 // checked is how far an operation came.
 type checked struct {
-	step       string         // the one that refused it, or stepExecution
+	step       string         // the one that refused it, or StepExecution
 	trace      *eth.Call      // of the validation, if it ran
 	validation *aa.Validation // if it passed
 }
@@ -179,7 +195,7 @@ type checked struct {
 // says of it, on the block of the quote and in a transaction from the given
 // address. The simulation comes after everything that is cheaper.
 func (b *Bundler) check(ctx context.Context, op aa.Op, quote *eth.Quote, from sender, now time.Time) (c checked, err error) {
-	c.step = stepFields
+	c.step = StepFields
 	if err := checkSize(op); err != nil {
 		return c, err
 	}
@@ -198,19 +214,19 @@ func (b *Bundler) check(ctx context.Context, op aa.Op, quote *eth.Quote, from se
 		return c, err
 	}
 
-	c.step = stepValidation
+	c.step = StepValidation
 	if c.trace, c.validation, err = Simulate(ctx, b.node, op, block, from, price, now); err != nil {
 		return c, err
 	}
 	if err := checkPreVerification(op, c.validation.Gas, c.validation.Context); err != nil {
-		c.step = stepFields
+		c.step = StepFields
 		return c, err
 	}
-	c.step = stepRules
+	c.step = StepRules
 	if _, err := b.checkRules(ctx, op, block, from, price); err != nil {
 		return c, err
 	}
-	c.step = stepExecution
+	c.step = StepExecution
 	return c, nil
 }
 
@@ -237,6 +253,9 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 				return false, "", refuse("an operation with this sender and nonce is already being included")
 			}
 			if !raised(o.Fees, eth.Fees{}, 10).Within(op.Fees) {
+				if b.sponsor.pays(op.Paymaster) { // its fees are fixed
+					return false, "", refuse("replacement underpriced: a sponsored operation cannot replace a pending one, wait for that one or use another nonce key")
+				}
 				// The signature is not checked yet, so this does not say what
 				// the fees are.
 				return false, "", refuse("replacement underpriced: both fees must be 10%% higher")
@@ -356,10 +375,11 @@ func (b *Bundler) banned(ctx context.Context, op store.PoolOp) (string, error) {
 	return b.db.Banned(ctx, EntryPoint, op.Sender, op.Factory, op.Paymaster)
 }
 
-// Estimate returns the gas fields for an operation, with what the index knows
-// of operations like it. Fees that Add would refuse are refused here, before
-// the account signs: a one-time key would be spent on them.
-func (b *Bundler) Estimate(ctx context.Context, op aa.Op) (*aa.Gas, error) {
+// Estimate returns the gas fields for an operation on the latest state, with
+// overrides if there are any and with what the index knows of operations like
+// it. Fees that Add would refuse are refused here, before the account signs: a
+// one-time key would be spent on them.
+func (b *Bundler) Estimate(ctx context.Context, op aa.Op, changed overrides) (*aa.Gas, error) {
 	if err := checkSize(op); err != nil {
 		return nil, err
 	}
@@ -379,11 +399,11 @@ func (b *Bundler) Estimate(ctx context.Context, op aa.Op) (*aa.Gas, error) {
 			return nil, err
 		}
 	}
-	return b.measure(ctx, op, "latest")
+	return b.measure(ctx, op, state{"latest", changed})
 }
 
-// measure is Estimate on the state after a block, whatever the fees.
-func (b *Bundler) measure(ctx context.Context, op aa.Op, block string) (*aa.Gas, error) {
+// measure is Estimate on any state, whatever the fees.
+func (b *Bundler) measure(ctx context.Context, op aa.Op, on state) (*aa.Gas, error) {
 	known, own, err := b.db.KnownGas(ctx, EntryPoint, op.Sender, op.Factory(), len(op.Signature))
 	if err != nil {
 		return nil, err
@@ -397,7 +417,7 @@ func (b *Bundler) measure(ctx context.Context, op aa.Op, block string) (*aa.Gas,
 			return gas, gas
 		}
 		return max(gas, known), gas
-	}, block)
+	}, on)
 	if err == nil && b.sponsor.pays(op.Paymaster()) {
 		gas.PostOp = 0 // sponsorData takes nothing else
 	}
@@ -425,17 +445,19 @@ func (b *Bundler) checkVerifiers(ctx context.Context) error {
 	return nil
 }
 
-// checkFunds returns why the wallet should not send a bundle now, if so.
+var bundlerPaused = &aa.Rejection{Code: internalError, Message: "the bundler is paused, try again later"}
+
+// checkFunds returns bundlerPaused while the wallet should not send a bundle.
 func (b *Bundler) checkFunds(ctx context.Context) error {
 	if b.broke.Load() {
-		return &aa.Rejection{Code: internalError, Message: "the bundler's wallet cannot pay for a bundle"}
+		return bundlerPaused
 	}
 	lost, err := b.db.Lost(ctx)
 	if err != nil {
 		return err
 	}
 	if lost >= maxLost {
-		return &aa.Rejection{Code: internalError, Message: "the bundler is paused after its losses of the last day"}
+		return bundlerPaused
 	}
 	return nil
 }

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/mldsa"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
@@ -32,6 +34,7 @@ type fake struct {
 	keys     map[string]bool // key contracts
 	ops      []aa.Op         // accepted, without repeats
 	receipts map[string]bool
+	record   string // what the API has of an operation
 	sponsor  bool
 
 	answer func(method string) (any, bool) // stands in for a reply when it returns true
@@ -80,7 +83,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/v1/operations/0x") {
 			f.t.Errorf("unexpected request of %s", r.URL)
 		}
-		fmt.Fprint(w, `{"operations":[],"pool":{"state":"dropped","reason":"expired"}}`)
+		fmt.Fprint(w, cmp.Or(f.record, `{"operations":[],"pool":{"state":"dropped","reason":"expired"}}`))
 		return
 	}
 	var reqs []struct {
@@ -140,6 +143,14 @@ func (f *fake) call(method string, params []json.RawMessage) any {
 		json.Unmarshal(params[0], &tx)
 		return f.view(tx.To, tx.Input[2:])
 	case "eth_estimateUserOperationGas":
+		var op struct{ Sender, CallData string }
+		json.Unmarshal(params[0], &op)
+		if args, ok := strings.CutPrefix(op.CallData, "0x"+selector("execute(address,uint256,bytes)")); ok {
+			value := new(big.Int).SetBytes(eth.Bytes(args[64:128]))
+			if value.Cmp(big.NewInt(f.account(strings.ToLower(op.Sender)).wei)) > 0 {
+				return &eth.Error{Code: -32521, Message: "execution reverted"}
+			}
+		}
 		return map[string]string{
 			"preVerificationGas": "0x20000", "verificationGasLimit": "0x700000", "callGasLimit": "0x10000",
 			"paymasterVerificationGasLimit": "0x9999", "paymasterPostOpGasLimit": "0x9999",
@@ -432,7 +443,7 @@ func TestRecover(t *testing.T) {
 	must(t, "", "send", "key.json")
 	lost, _ := account.Load("key.json")
 	must(t, "", "new", "third.json")
-	refused(t, "does not name the key in third.json", "recover", lost.Address, "third.json", "new.json")
+	refused(t, "the key in third.json is not the recovery key of ", "recover", lost.Address, "third.json", "new.json")
 
 	must(t, "The recovery has started", "recover", lost.Address, "recovery.json", "new.json")
 	if len(f.ops) != 4 { // the first one, the account of the recovery key, the new key, the start
@@ -464,14 +475,69 @@ func TestUnfunded(t *testing.T) {
 	refused(t, want, "send", "key.json")
 	must(t, want, "doctor", "key.json")
 	refused(t, "end at least 2.0001 QMS", "send", "key.json", beef, "2")
+	must(t, "end at least 2.0001 QMS", "doctor", "key.json", beef, "2")
 	f.account(a.Address).wei = 1e18
 	refused(t, "end at least 1.0001 QMS", "send", "key.json", beef, "2")
+	must(t, "send --wait key.json "+beef+" 0.5", "doctor", "key.json", beef, "0.5")
+	f.account(a.Address).wei = 0
 	f.answer = func(method string) (any, bool) {
 		return &eth.Error{Code: -32504, Message: "sponsorship for today is used up"}, method == "pm_getPaymasterStubData"
 	}
-	refused(t, "sponsorship for today is used up", "send", "key.json", beef, "2")
+	refused(t, "sponsorship for today is used up", "send", "key.json", beef, "0")
 	if len(f.ops) != 0 {
 		t.Error("an operation was sent that nobody pays for")
+	}
+
+	// What it asks for is enough, at the price of QMS Testnet.
+	refuse := f.answer
+	f.answer = func(method string) (any, bool) {
+		if method == "eth_maxPriorityFeePerGas" {
+			return "0x5f5e106", true
+		}
+		return refuse(method)
+	}
+	refused(t, "end at least 2.0008 QMS", "send", "key.json", beef, "2")
+	f.account(a.Address).wei = 2_000_800_000_000_000_000
+	must(t, "paid by the account", "send", "key.json", beef, "2")
+}
+
+// A call may send what the one before it brings in, such as unwrapped QMS.
+func TestBatch(t *testing.T) {
+	newFake(t)
+	must(t, "", "new", "key.json")
+	a, _ := account.Load("key.json")
+	five, _ := account.ParseAmount("5")
+	unwrap, pay := account.Call{To: beef, Data: eth.Bytes("0x2e1a7d4d")}, account.Call{To: beef, Value: five}
+	c := account.NewClient(os.Getenv("RPC_URL"), os.Getenv("BUNDLER_URL"))
+	if op, err := c.Prepare(context.Background(), a, unwrap, pay); err != nil || !op.Sponsored {
+		t.Errorf("%+v, %v", op, err)
+	}
+	var unfunded *account.Unfunded
+	if _, err := c.Prepare(context.Background(), a, pay, unwrap); !errors.As(err, &unfunded) {
+		t.Error(err)
+	}
+}
+
+// An interrupt ends the pause before the next try.
+func TestInterrupt(t *testing.T) {
+	f := newFake(t)
+	must(t, "", "new", "key.json")
+	a, _ := account.Load("key.json")
+	c := account.NewClient(os.Getenv("RPC_URL"), os.Getenv("BUNDLER_URL"))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	op, err := c.Prepare(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.answer = func(method string) (any, bool) {
+		time.AfterFunc(100*time.Millisecond, cancel)
+		return &eth.Error{Code: -32603, Message: "internal error"}, true
+	}
+	start := time.Now()
+	err = c.Send(ctx, op)
+	if err == nil || !strings.Contains(err.Error(), "may still have operation "+op.Hash) || time.Since(start) > time.Second {
+		t.Errorf("%v after %v", err, time.Since(start))
 	}
 }
 
@@ -549,8 +615,25 @@ func TestSendAgain(t *testing.T) {
 		return &eth.Error{Code: -32500, Message: "AA25 invalid account nonce"}, method == "eth_sendUserOperation"
 	}
 	refused(t, "not settled yet", "send", "key.json")
-	f.answer = func(method string) (any, bool) { return nil, method == "eth_getUserOperationReceipt" }
-	refused(t, "dropped the operation: expired", "send", "--wait", "key.json")
+	for _, c := range []struct{ reason, record, words string }{
+		{"0x4e487b71" + fmt.Sprintf("%064x", 0x11), "", "its call failed: panic 0x11"},
+		{"", `{"operations":[{"outcome":"failed","reason":"out of gas"}]}`, "its call failed: out of gas"},
+		{"", "", "it gave no reason"},
+	} {
+		f.record = c.record
+		f.answer = func(method string) (any, bool) {
+			return map[string]any{"success": false, "reason": c.reason}, method == "eth_getUserOperationReceipt"
+		}
+		refused(t, c.words, "send", "--wait", "key.json")
+	}
+	for _, receipt := range []any{nil, &eth.Error{Code: -32001, Message: "dropped"}} {
+		f.answer = func(method string) (any, bool) { return receipt, method == "eth_getUserOperationReceipt" }
+		refused(t, "dropped the operation: expired", "send", "--wait", "key.json")
+	}
+	f.answer = func(method string) (any, bool) {
+		return &eth.Error{Code: -32521, Message: "ERC20: transfer amount exceeds balance"}, method == "eth_estimateUserOperationGas"
+	}
+	refused(t, "the call would fail: ERC20", "doctor", "key.json", beef, "0", "0x1234")
 }
 
 func TestCheck(t *testing.T) {
@@ -566,6 +649,8 @@ func TestCheck(t *testing.T) {
 	must(t, "Yes, this ML-DSA-44 key signs for "+account.Checksum(a.Address)+", together with the ECDSA key of "+account.Checksum(s.ECDSA), "check", a.Address, eth.Hex(public))
 	os.WriteFile("public.txt", []byte(eth.Hex(public)+"\n"), 0o600)
 	must(t, "Yes", "check", a.Address, "public.txt")
+	must(t, "Yes", "check", a.Address, "key.json")
+	refused(t, "beef.txt is neither", "check", a.Address, "beef.txt")
 	public[0] ^= 1
 	refused(t, "another key", "check", a.Address, eth.Hex(public))
 	refused(t, "degenerate", "check", a.Address, eth.Hex(append(public[:32:32], make([]byte, 1280)...)))
@@ -573,11 +658,20 @@ func TestCheck(t *testing.T) {
 }
 
 func TestUsage(t *testing.T) {
-	for _, args := range [][]string{nil, {"nothing"}, {"new"}, {"send"}, {"send", "key.json", beef}, {"check", beef}, {"send", "--fast", "key.json"}} {
-		if err := run(context.Background(), args); err != errUsage {
+	for why, args := range map[string][]string{
+		"expected a command":                   nil,
+		"unknown command nothing":              {"nothing", "--fast"},
+		"too few arguments for new":            {"new"},
+		"too many arguments for show":          {"show", "key.json", beef},
+		"expected an amount after the address": {"send", "key.json", beef},
+		"flag provided but not defined: -fast": {"send", "--fast", "key.json"},
+	} {
+		if err := run(context.Background(), args); err != misuse(why) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
+	must(t, usage, "--help")
+	must(t, usage, "send", "--help")
 	newFake(t)
 	must(t, "", "new", "key.json")
 	refused(t, "checksum", "send", "key.json", "0x000000000000000000000000000000000000bEeF", "0")
@@ -585,5 +679,16 @@ func TestUsage(t *testing.T) {
 	refused(t, "not data in hex", "send", "key.json", beef, "0", "0x123")
 	if out := must(t, "0x5555", "placeholder"); len(out) != 2+2*2420+1 {
 		t.Errorf("%d characters", len(out))
+	}
+}
+
+// The link leads to the site of the bundler that took the operation.
+func TestPage(t *testing.T) {
+	newFake(t)
+	must(t, "", "new", "key.json")
+	must(t, "Page       "+strings.TrimSuffix(os.Getenv("BUNDLER_URL"), "rpc")+"op/0x", "send", "key.json")
+	t.Setenv("BUNDLER_URL", os.Getenv("RPC_URL"))
+	if out := must(t, "paid by", "send", "key.json"); strings.Contains(out, "Page") {
+		t.Error(out)
 	}
 }

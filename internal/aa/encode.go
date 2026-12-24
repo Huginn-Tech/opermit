@@ -10,7 +10,7 @@ import (
 
 // The v0.7 EntryPoint passes the whole operation to an account whose
 // callData starts with this selector.
-var executeUserOp = eth.Bytes(selector("executeUserOp(" + op07 + ",bytes32)"))
+var executeUserOp = eth.Bytes(Selector("executeUserOp(" + op07 + ",bytes32)"))
 
 // EncodeHandleOps returns the calldata of a v0.7 handleOps call.
 func EncodeHandleOps(ops []Op, beneficiary string) string {
@@ -29,7 +29,7 @@ func EncodeHandleOps(ops []Op, beneficiary string) string {
 func (o Op) EncodeValidate(hash string) string {
 	b := append(word(big.NewInt(96)), eth.Bytes(hash)...)
 	b = append(b, word(new(big.Int))...) // missingAccountFunds
-	return selector("validateUserOp("+op07+",bytes32,uint256)") + eth.Hex(append(b, o.encode()...))[2:]
+	return Selector("validateUserOp("+op07+",bytes32,uint256)") + eth.Hex(append(b, o.encode()...))[2:]
 }
 
 // encode returns the ABI encoding of the v0.7 packed operation.

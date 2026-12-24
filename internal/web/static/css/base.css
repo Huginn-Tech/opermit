@@ -232,7 +232,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
 /* Every menu item has the frame of the current one, unseen, and a width of its
    own, so that neither a page nor a font that arrives late moves the menu. */
 .nav { display: flex; gap: 2px; margin-left: -11px; }
-.nav a {
+.nav > * {
   display: flex;
   flex: none;
   align-items: center;
@@ -243,13 +243,13 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
   color: var(--bar-ink2);
   font-weight: 500;
 }
-.nav a:hover { color: var(--bar-ink); background: rgb(255 255 255 / .07); }
+.nav > :hover { color: var(--bar-ink); background: rgb(255 255 255 / .07); }
 .nav a[aria-current] {
   color: var(--bar-ink);
   background: rgb(255 255 255 / .12);
   border-color: rgb(255 255 255 / .2);
 }
-.nav a:focus-visible { outline: 2px solid var(--bar-ink); outline-offset: -2px; }
+.nav > :focus-visible { outline: 2px solid var(--bar-ink); outline-offset: -2px; }
 .nav :nth-child(1) { width: 95px; }
 .nav :nth-child(2) { width: 84px; }
 .nav :nth-child(3) { width: 88px; }
@@ -257,7 +257,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
 .nav :nth-child(5) { width: 80px; }
 .nav :nth-child(6) { width: 99px; }
 .nav :nth-child(7) { width: 96px; }
-.nav .small { display: none; }
+.nav :is(.small, .theme) { display: none; }
 /* the way to /try, a button beside the names of the lists */
 .demo {
   display: flex;
@@ -315,7 +315,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
 .band { padding: 6px 0 18px; background: var(--bar); color: var(--bar-ink); }
 .band .wrap {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) min(600px, 100% - 760px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) min(600px, 100% - 784px) minmax(0, 1fr);
 }
 .title { display: flex; align-items: center; gap: 14px; height: 46px; min-width: 0; white-space: nowrap; }
 .title .count { padding-top: 5px; color: var(--bar-ink2); }
@@ -381,15 +381,23 @@ kbd {
 }
 .sug a {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-content: flex-start;
   height: 38px;
+  overflow: hidden;
   padding: 0 10px;
   border-radius: var(--r2);
   white-space: nowrap;
 }
 .sug a:hover, .sug a[aria-selected="true"] { background: var(--sunk); }
-.sug .k { flex: none; width: 132px; }
-.sug .m { margin-left: auto; padding-left: 24px; }
+.sug a > * { line-height: 38px; }
+.sug .k { width: 132px; }
+.sug .k + span { max-width: calc(100% - 132px); overflow: hidden; text-overflow: ellipsis; }
+.sug .m { margin-left: auto; padding-left: 24px; } /* without room it breaks into a second line, which is not shown */
+@media (max-width: 900px) {
+  .sug .k { width: 104px; }
+  .sug .k + span { max-width: calc(100% - 104px); }
+}
 .sug .k, .sug .m { color: var(--ink3); }
 .sug p { padding: 8px 10px; color: var(--ink2); }
 
@@ -434,7 +442,7 @@ kbd {
 
 /* ---------- narrower windows ---------- */
 
-@media (min-width: 1241px) {
+@media (min-width: 768px) {
   .seek .title { position: fixed; z-index: 19; top: 62px; } /* it fits beside the field */
 }
 @media (max-width: 1380px) {
@@ -444,9 +452,7 @@ kbd {
   .nav { gap: 0; }
 }
 @media (max-width: 1240px) {
-  .band .wrap { position: relative; grid-template-columns: minmax(0, 1fr); }
-  body:not(.seek) .bare .find { position: absolute; inset-inline: 0; }
-  .seek .band:not(.bare) .wrap { min-height: 92px; } /* the field is out of it */
+  .band .wrap { grid-template-columns: minmax(384px, 1fr) minmax(0, 480px); } /* the longest title has its room */
 }
 @media (max-width: 1200px) {
   :root { --side: 20px; }
@@ -474,8 +480,14 @@ kbd {
     background: var(--bar);
   }
   .js .menu .nav { display: flex; }
-  .js .nav a { justify-content: flex-start; width: auto; max-width: 480px; height: 40px; padding: 0 11px; }
+  .js .nav > * { justify-content: flex-start; width: auto; max-width: 480px; height: 40px; padding: 0 11px; }
   .foot .wrap { grid-template-columns: minmax(0, 1fr); }
+}
+/* a phone: the field stands under the title */
+@media (max-width: 767px) {
+  .band .wrap { position: relative; grid-template-columns: minmax(0, 1fr); }
+  body:not(.seek) .bare .find { position: absolute; inset-inline: 0; }
+  .seek .band:not(.bare) .wrap { min-height: 92px; } /* the field is out of it */
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; }

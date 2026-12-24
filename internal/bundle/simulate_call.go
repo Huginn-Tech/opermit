@@ -16,7 +16,7 @@ import (
 // Outcomes of a Simulation.
 const (
 	Accepted = "accepted"
-	Refused  = "refused"
+	Rejected = "rejected"
 	Reverts  = "reverts" // it would be included and charged, and its call rolled back
 )
 
@@ -63,11 +63,11 @@ type Execution struct {
 func (b *Bundler) simulateCall(ctx context.Context, raw json.RawMessage) (*Simulation, error) {
 	var params []json.RawMessage
 	if json.Unmarshal(raw, &params) != nil || len(params) != 2 && len(params) != 3 {
-		return nil, refuse("expected a user operation, an entry point and at most a block")
+		return nil, refuse("expected a user operation, an EntryPoint and at most a block")
 	}
 	var entryPoint string
 	if json.Unmarshal(params[1], &entryPoint) != nil || !strings.EqualFold(entryPoint, EntryPoint) {
-		return nil, refuse("the only supported entry point is %s", EntryPoint)
+		return nil, refuse("the only supported EntryPoint is %s", EntryPoint)
 	}
 	block := "latest"
 	if len(params) == 3 && string(params[2]) != `"latest"` {
@@ -102,13 +102,18 @@ func (b *Bundler) SimulateOp(ctx context.Context, raw json.RawMessage, block str
 	past := block != "latest"
 	if past {
 		from.lent, now = true, time.Unix(int64(quote.Time), 0)
+		// The suggested tip is today's. Of an earlier block only the base fee
+		// counts, but a missing fee is proposed as it is now.
+		if refusal == nil {
+			quote.Fees = eth.Fees{Max: quote.Base}
+		}
 	}
 	s := &Simulation{Outcome: Accepted, Block: quote.Block, BlockTime: quote.Time, Changes: []Change{}, Payer: op.Sender, Prefund: prefund(op).String()}
 	if p := op.Paymaster(); p != "" {
 		s.Payer = p
 	}
 
-	c, err := checked{step: stepFields}, refusal
+	c, err := checked{step: StepFields}, refusal
 	if refusal == nil {
 		entry, bad := b.entry(op)
 		if bad != nil {
@@ -142,13 +147,13 @@ func (b *Bundler) SimulateOp(ctx context.Context, raw json.RawMessage, block str
 		s.Gas.PreVerification = op.MinPreVerificationGas(used.Uint64(), context)
 	}
 	if refused != nil {
-		s.Outcome, s.Step, s.Code, s.Reason = Refused, c.step, refused.Code, refused.Message
+		s.Outcome, s.Step, s.Code, s.Reason = Rejected, c.step, refused.Code, refused.Message
 		s.Rule, s.Field = refused.Data["rule"], refused.Data["field"]
 		if s.Rule != "" {
 			s.Stopped = &aa.Stop{To: refused.Data["contract"]}
 		}
 	}
-	if s.Outcome == Accepted || s.Step == stepRules {
+	if s.Outcome == Accepted || s.Step == StepRules {
 		return s, nil
 	}
 	return s, b.propose(ctx, s, op, quote, c.validation != nil)
@@ -172,11 +177,11 @@ func (b *Bundler) runBundle(ctx context.Context, s *Simulation, op aa.Op, quote 
 		failed := s.ReadExecution(op, bundle)
 		s.Execution, s.Fee = &Execution{failed == "", failed}, b.payment(bundle).String()
 		if failed != "" {
-			s.Outcome, s.Step, s.Reason = Reverts, stepExecution, failed
+			s.Outcome, s.Step, s.Reason = Reverts, StepExecution, failed
 		}
 	}
 	if reason != "" { // taken, and dropped before it is sent
-		s.Outcome, s.Step, s.Reason = Refused, stepExecution, reason
+		s.Outcome, s.Step, s.Reason = Rejected, StepExecution, reason
 	}
 	return nil
 }
@@ -195,7 +200,7 @@ func (b *Bundler) propose(ctx context.Context, s *Simulation, op aa.Op, quote *e
 	if !valid { // with no fee it needs no funds
 		measured.MaxFeePerGas, measured.MaxPriorityFeePerGas = new(big.Int), new(big.Int)
 	}
-	gas, err := b.measure(ctx, measured, block)
+	gas, err := b.measure(ctx, measured, state{block: block})
 	var failed *aa.Rejection
 	switch {
 	case err == nil && s.Execution == nil:
@@ -251,7 +256,7 @@ func changes(s *Simulation, op aa.Op, price eth.Fees, gas *aa.Gas) []Change {
 			needs uint64
 			low   bool
 		}{
-			{"verificationGasLimit", op.VerificationGasLimit, gas.Verification, ranOut && !inPaymaster && s.Outcome == Refused},
+			{"verificationGasLimit", op.VerificationGasLimit, gas.Verification, ranOut && !inPaymaster && s.Outcome == Rejected},
 			{"paymasterVerificationGasLimit", paymaster, gas.PaymasterVerification, ranOut && inPaymaster},
 			{"callGasLimit", op.CallGasLimit, gas.Call, s.Outcome == Reverts},
 			{"paymasterPostOpGasLimit", postOp, gas.PostOp, false},

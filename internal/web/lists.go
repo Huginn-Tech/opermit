@@ -57,8 +57,6 @@ func (s *server) unreadable(w http.ResponseWriter, r *http.Request, p page, titl
 	s.render(w, r, http.StatusBadRequest, "missing", p)
 }
 
-// ---- User operations
-
 // filterKind is a filter of the list of operations, under its name in the
 // address. The REST API has the same ones.
 type filterKind struct {
@@ -86,7 +84,7 @@ var filterKinds = []filterKind{
 	{"validationCall", "Called in validation", addressForm, "contract"},
 	{"day", "Day", "A date, such as 2026-12-22", ""},
 	{"block", "Block", "A block number", ""},
-	{"before", "Page", "The link is not complete", ""},
+	{"before", "Page", "The link is incomplete", ""},
 }
 
 const (
@@ -103,10 +101,21 @@ func brief(message string) string {
 	return message
 }
 
+// reasonLabel names a message as the list of reasons does. One that is not in
+// it has no outcome to go by; the words for a reverted bundle come first.
+func reasonLabel(raw string, reasons []store.Failure) string {
+	f := store.Failure{Raw: raw, Outcomes: []string{aa.Reverted, aa.Failed}}
+	if i := slices.IndexFunc(reasons, func(f store.Failure) bool { return f.Raw == raw }); i >= 0 {
+		f = reasons[i]
+	}
+	return brief(f.Why().Label)
+}
+
 var payers = []option{{store.PaidByAccount, "Account"}, {store.PaidByPaymaster, "Paymaster"}, {store.NotCharged, "Not charged"}, {store.PayerUnknown, "Unknown"}}
 
-// text writes a value of a filter as the pages do elsewhere.
-func (k filterKind) text(value string) string {
+// text writes a value of a filter as the pages do elsewhere. Only a reason needs
+// the list of them.
+func (k filterKind) text(value string, reasons []store.Failure) string {
 	switch {
 	case k.Key == "reason" && value == store.None:
 		return "No reason given"
@@ -117,7 +126,7 @@ func (k filterKind) text(value string) string {
 	}
 	switch k.Key {
 	case "reason":
-		return brief(value)
+		return reasonLabel(value, reasons)
 	case "size":
 		return num(value) + " bytes"
 	case "payer":
@@ -202,11 +211,32 @@ func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	reasons, err := s.failures(ctx, status)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	p.Title = chosen(q, reasons) + p.Title
 	if p.Data, p.Status, err = s.operationList(ctx, status, f, q); err != nil {
 		s.fail(w, err)
 		return
 	}
 	s.render(w, r, http.StatusOK, "ops", p)
+}
+
+// chosen is the part of the title that names the filters. A link's preview shows
+// the title and anybody can write a link, so a message that no operation has
+// stays out.
+func chosen(q url.Values, reasons []store.Failure) (title string) {
+	for _, k := range filterKinds {
+		v := q.Get(k.Key)
+		if v == "" || k.Key == "before" ||
+			k.Key == "reason" && !slices.ContainsFunc(reasons, func(f store.Failure) bool { return f.Key() == v }) {
+			continue
+		}
+		title += k.Name + ": " + k.text(v, reasons) + " · "
+	}
+	return title
 }
 
 // dated is kept for the rows of a page, with the status to show beside them:
@@ -297,7 +327,7 @@ func (s *server) operationList(ctx context.Context, status store.Status, f store
 		v := q.Get(k.Key)
 		inSwitch := slices.ContainsFunc(switched, func(c choice) bool { return k.Key == "outcome" && c.ID == v })
 		if v != "" && k.Key != "before" && !inSwitch {
-			c := chip{Name: k.Name, Text: k.text(v), Href: listLink(path, q, k.Key, "")}
+			c := chip{Name: k.Name, Text: k.text(v, nil), Href: listLink(path, q, k.Key, "")}
 			if k.Key == "outcome" {
 				c.N = num(total)
 			}
@@ -318,7 +348,7 @@ func (s *server) operationList(ctx context.Context, status store.Status, f store
 		"Tabs": tabs, "Status": switched, "Pickers": pickers, "Chips": chips,
 		"Hidden": hidden, "Filtered": len(on) > 0,
 		"JSON":  "/api/v1/operations?" + with(on, "limit", "100").Encode(),
-		"Table": opTable{Ops: l.Ops, Columns: "op account call status sig vgas fee payer age", Empty: "No user operations with these filters"},
+		"Table": opTable{Ops: l.Ops, Columns: allColumns, Empty: "No user operations with these filters"},
 		"More":  next,
 	}, shown, nil
 }
@@ -392,14 +422,14 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 		values["entryPoint"] = append(values["entryPoint"], e.Address)
 	}
 	for _, r := range reasons[:min(menuRows, len(reasons))] {
-		values["reason"] = append(values["reason"], cmp.Or(r.Raw, store.None))
+		values["reason"] = append(values["reason"], r.Key())
 	}
 	var out []picker
 	for _, k := range filterKinds[:picks] {
 		p := picker{filterKind: k, Value: q.Get(k.Key)}
 		l := values[k.Key]
 		if p.Value != "" {
-			p.Text = k.text(p.Value)
+			p.Text = k.text(p.Value, reasons)
 			p.Full = p.Text
 			if k.Key == "reason" && p.Value != store.None {
 				p.Full = p.Value
@@ -409,14 +439,12 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 			}
 		}
 		for _, v := range l {
-			p.Options = append(p.Options, option{v, k.text(v)})
+			p.Options = append(p.Options, option{v, k.text(v, reasons)})
 		}
 		out = append(out, p)
 	}
 	return out, nil
 }
-
-// ---- Addresses by role
 
 // rankList is the list of the addresses of one role. The five have one handler
 // and one template.
@@ -459,11 +487,11 @@ var rankColumns = []rankColumn{
 	{"accounts", "Accounts", "", "e", "accounts", func(p store.Party) float64 { return float64(p.Accounts) }},
 	{"bundlers", "Bundlers", "", "e", "bundlers", func(p store.Party) float64 { return float64(p.Bundlers) }},
 	{"created", "Accounts created", "", "e", "created", func(p store.Party) float64 { return float64(p.Created) }},
-	{"sig", "Latest signature, bytes", "Of its latest included operation: the size, and what checked it", "g", "signature",
+	{"sig", "Latest signature, bytes", "Of its latest included operation: the size, and its scheme or what checked it", "g", "signature",
 		func(p store.Party) float64 { return float64(p.Latest.SignatureBytes) }},
 	{"gas", "Latest validation gas", "Of its latest included operation", "e", "gas", func(p store.Party) float64 { return measured(p.Latest.ValidationGas) }},
 	{"median", "Median validation gas", "", "e", "gas", func(p store.Party) float64 { return measured(p.Median) }},
-	{"fees", "Fees paid, QMS", "", "e", "fees", func(p store.Party) float64 {
+	{"fees", "Fees paid", "", "e", "fees", func(p store.Party) float64 {
 		wei, ok := new(big.Float).SetString(p.Fees)
 		if !ok {
 			return math.NaN()
@@ -488,8 +516,7 @@ func measured(gas int64) float64 {
 type rankRow struct {
 	store.Party
 	Role string
-	List string  // address of its operations
-	peak float64 // operations of one day at the top of the scale
+	List string // address of its operations
 }
 
 // Cell is what a row shows in a column.
@@ -502,7 +529,7 @@ func (r rankRow) Cell(key string) template.HTML {
 	case "ops":
 		return template.HTML(`<a class="lk" href="` + r.List + `">` + num(r.Ops) + `</a>`)
 	case "days":
-		return dailyOps(r.Days[:], r.peak)
+		return dailyOps(r.Days[:])
 	case "accounts":
 		return template.HTML(num(r.Accounts))
 	case "bundlers":
@@ -519,7 +546,7 @@ func (r rankRow) Cell(key string) template.HTML {
 		if r.Fees == "" {
 			return dash
 		}
-		return amount(r.Fees)
+		return coinCell(r.Fees)
 	case "point":
 		if len(r.EntryPoints) == 1 {
 			return address(r.EntryPoints[0], "entrypoint")
@@ -593,9 +620,14 @@ func (s *server) ranks(w http.ResponseWriter, r *http.Request, l rankList) {
 	if by != "operations" || up {
 		all = order(all, columns[at].value, up)
 	}
+	v, err := s.overview(ctx, status)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
 	tabs := []tab{{l.Role, l.Path, template.HTML(plural(len(all), l.One, l.Many)), true}}
 	if l == accounts || l == factories {
-		if tabs, err = s.accountTabs(ctx, status, l); err != nil {
+		if tabs, err = s.accountTabs(ctx, status, v.Accounts, l); err != nil {
 			s.fail(w, err)
 			return
 		}
@@ -603,26 +635,20 @@ func (s *server) ranks(w http.ResponseWriter, r *http.Request, l rankList) {
 	var beside *tab // a link at the right of the head
 	switch l {
 	case paymasters:
-		v, err := s.overview(ctx, status)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
 		beside = &tab{ID: "sponsored", Href: "/operations?payer=" + store.PaidByPaymaster, Text: template.HTML(plural(v.ByPaymaster, "sponsored operation"))}
 	case bundlers:
 		beside = &tab{ID: "api", Href: "/api#bundler", Text: "Bundler API"}
 	}
 
-	var peak float64 // of one day of one address: all rows share the scale
-	for _, a := range all {
-		peak = max(peak, float64(slices.Max(a.Days[:])))
-	}
 	rows, next := cutList(all, func(a store.Party) string { return a.Address }, after, func(last string) string {
 		return l.Path + "?" + with(ordered(by, up), "after", last).Encode()
 	})
+	if l == accounts {
+		next.Total = v.Accounts // the list ends at the busiest 1,000
+	}
 	shown := make([]rankRow, len(rows))
 	for i, a := range rows {
-		shown[i] = rankRow{a, l.Role, "/operations?" + l.Filter + "=" + a.Address, peak}
+		shown[i] = rankRow{a, l.Role, "/operations?" + l.Filter + "=" + a.Address}
 	}
 	p.Status, p.Data = loaded, map[string]any{"Kind": strings.TrimPrefix(l.Path, "/"), "Tabs": tabs, "Beside": beside, "Many": l.Many,
 		"Columns": heads(l.Path, columns, by, up), "Rows": shown, "More": next}
@@ -673,26 +699,32 @@ func cutList[T any](all []T, key func(T) string, after string, href func(last st
 	return all[first:end], next
 }
 
-// dailyOps draws the operations of the last days, the last of them today.
-func dailyOps(days []int, peak float64) template.HTML {
-	now := time.Now()
-	list := make([]trendDay, len(days))
+// dailyOps draws the operations of the last days, the last of them today. Its
+// busiest day has the full height: the number of operations stands beside it.
+func dailyOps(days []int) template.HTML {
+	today := time.Now().UTC()
+	values, tips := make([]float64, len(days)), make([]string, len(days))
+	peak, most := 0.0, ""
 	for i, n := range days {
-		list[i] = trendDay{now.AddDate(0, 0, i+1-len(days)), float64(n)}
+		on, count := day(today.AddDate(0, 0, i+1-len(days))), plural(n, "operation")
+		values[i], tips[i] = float64(n), on+"\n"+count
+		if values[i] > peak {
+			peak, most = values[i], ", most on "+on+", "+count
+		}
 	}
-	return drawTrend(now, list, len(days), peak, func(v float64) string { return plural(int(v), "operation") })
+	return drawColumns(values, tips, peak, fmt.Sprintf("Last %d days", len(days))+most)
 }
 
-func (s *server) accountTabs(ctx context.Context, status store.Status, open rankList) ([]tab, error) {
-	var out []tab
-	for _, l := range []rankList{accounts, factories} {
-		all, err := s.rank(ctx, status, l.Role)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, tab{l.Role, l.Path, template.HTML(plural(len(all), l.One, l.Many)), l == open})
+// accountTabs are the lists of accounts, of which there are n, and factories.
+func (s *server) accountTabs(ctx context.Context, status store.Status, n int, open rankList) ([]tab, error) {
+	made, err := s.rank(ctx, status, factories.Role)
+	if err != nil {
+		return nil, err
 	}
-	return out, nil
+	return []tab{
+		{accounts.Role, accounts.Path, template.HTML(plural(n, accounts.One)), open == accounts},
+		{factories.Role, factories.Path, template.HTML(plural(len(made), factories.One, factories.Many)), open == factories},
+	}, nil
 }
 
 // order sorts by a value, the highest first unless up. A row without one is
@@ -711,8 +743,6 @@ func order(rows []store.Party, value func(store.Party) float64, up bool) []store
 	})
 	return rows
 }
-
-// ---- Blocks
 
 // blockRow is a block with its operations summed up.
 type blockRow struct{ store.BlockRow }
@@ -804,18 +834,15 @@ func (s *server) blocks(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "blocks", p)
 }
 
-// ---- Failure reasons
-
 // failureRow is the message of a contract with how often it occurred. Reasons
 // are counted by the exact message, which can be of any length.
 type failureRow struct {
 	store.Failure
 	List string // address of its operations
-	Days template.HTML
 }
 
-// Text is the message, or that there is none.
-func (r failureRow) Text() string { return brief(cmp.Or(r.Raw, "No reason given")) }
+func (r failureRow) Label() string   { return brief(r.Why().Label) }
+func (r failureRow) Message() string { return brief(r.Raw) }
 
 // Meaning says in a sentence what the message is about, or nothing.
 func (r failureRow) Meaning() string {
@@ -842,17 +869,12 @@ func (s *server) reasons(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	var peak float64
-	for _, f := range all {
-		peak = max(peak, float64(slices.Max(f.Days[:])))
-	}
-	key := func(f store.Failure) string { return cmp.Or(f.Raw, store.None) }
-	list, next := cutList(all, key, r.URL.Query().Get("after"), func(last string) string {
+	list, next := cutList(all, store.Failure.Key, r.URL.Query().Get("after"), func(last string) string {
 		return "/reasons?" + url.Values{"after": {last}}.Encode()
 	})
 	rows := make([]failureRow, len(list))
 	for i, f := range list {
-		rows[i] = failureRow{f, "/operations?" + url.Values{"reason": {key(f)}}.Encode(), dailyOps(f.Days[:], peak)}
+		rows[i] = failureRow{f, "/operations?" + url.Values{"reason": {f.Key()}}.Encode()}
 	}
 	p.Status, p.Data = loaded, map[string]any{"Tabs": tabs, "Rows": rows, "More": next}
 	s.render(w, r, http.StatusOK, "reasons", p)

@@ -36,9 +36,8 @@ type memoryPool struct {
 	asked   string // what KnownGas was asked for
 	indexed []store.Op
 
-	spent     uint64            // by the sponsor's paymaster
-	sponsored int               // operations of every account that asks
-	created   map[string]string // factories by account
+	spent     uint64 // by the sponsor's paymaster
+	sponsored int    // operations of every account that asks
 }
 
 func (p *memoryPool) LivePool(context.Context) ([]store.PoolOp, error) {
@@ -140,8 +139,8 @@ func (p *memoryPool) SponsorSpent(context.Context, string, string) (uint64, erro
 	return p.spent, nil
 }
 
-func (p *memoryPool) SponsoredSender(_ context.Context, _, _, sender string) (string, int, error) {
-	return p.created[sender], p.sponsored, nil
+func (p *memoryPool) SponsoredOps(context.Context, string, string, string) (int, error) {
+	return p.sponsored, nil
 }
 
 func (p *memoryPool) Meta(context.Context, string) (string, error) { return "1000", nil }
@@ -237,10 +236,22 @@ func TestAdd(t *testing.T) {
 	if n.simulated["from"] != b.wallet.Address || n.simulated["maxFeePerGas"] != hexGas(firstFees.Max) {
 		t.Errorf("simulated in %v", n.simulated)
 	}
-	// Once dropped it may come back.
-	db.ops[0].State = store.Dropped
-	add(t, b, op)
-	db.checkState(t, hash, store.Pending, "")
+	// Once dropped it may come back, and after a reorg.
+	for _, state := range []string{store.Dropped, store.Included} {
+		db.ops[0].State = state
+		add(t, b, op)
+		db.checkState(t, hash, store.Pending, "")
+	}
+	// Sent again after its block, it is known although its nonce is used.
+	db.ops[0].State = store.Included
+	n.trace, err = json.Marshal(eth.Call{Output: failedOp("AA25 invalid account nonce"), Error: "execution reverted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again := add(t, b, op); again != hash {
+		t.Errorf("sent again after its block: %s", again)
+	}
+	db.checkState(t, hash, store.Included, "")
 }
 
 // Fees of operations that were mined on 22 December, with the base fee at 7
@@ -278,18 +289,18 @@ func TestLargestOperationFits(t *testing.T) {
 func TestEstimateFees(t *testing.T) {
 	b, _, _ := newBundler(t)
 	op := testOp(t, alice, 0, 1e8)
-	_, estimated := b.Estimate(context.Background(), op)
+	_, estimated := b.Estimate(context.Background(), op, nil)
 	_, sent := b.Add(context.Background(), op)
 	var r *aa.Rejection
 	if !errors.As(estimated, &r) || sent == nil || estimated.Error() != sent.Error() {
 		t.Errorf("estimate: %v, send: %v", estimated, sent)
 	}
 	op.MaxPriorityFeePerGas = new(big.Int) // not filled in yet
-	if _, err := b.Estimate(context.Background(), op); !errors.As(err, &r) {
+	if _, err := b.Estimate(context.Background(), op, nil); !errors.As(err, &r) {
 		t.Errorf("low maximum alone: %v", err)
 	}
 	op.MaxFeePerGas = big.NewInt(2e8)
-	if _, err := b.Estimate(context.Background(), op); err != nil {
+	if _, err := b.Estimate(context.Background(), op, nil); err != nil {
 		t.Errorf("maximum alone: %v", err)
 	}
 }
@@ -399,6 +410,15 @@ func TestAddReplaces(t *testing.T) {
 	second := add(t, b, testOp(t, alice, 7, 220_000_000))
 	db.checkState(t, first, store.Dropped, "replaced by "+second)
 	db.checkState(t, second, store.Pending, "")
+
+	// A sponsored one cannot raise its fees.
+	b, _, _ = newSponsor(t)
+	add(t, b, sponsored(t, b, alice, 0))
+	again := sponsored(t, b, alice, 0)
+	again.MaxFeePerGas = big.NewInt(14)
+	if r := refused(t, b, again, -32602); !strings.Contains(r.Message, "use another nonce key") {
+		t.Errorf("got %q", r.Message)
+	}
 }
 
 func TestAddSenderLimit(t *testing.T) {
@@ -418,7 +438,7 @@ func TestAddSenderLimit(t *testing.T) {
 
 // The client is told what to look for.
 func TestAddExplains(t *testing.T) {
-	b, n, _ := newSponsor(t)
+	b, n, db := newSponsor(t)
 	why := func(reason string, op aa.Op) string {
 		t.Helper()
 		var err error
@@ -441,6 +461,26 @@ func TestAddExplains(t *testing.T) {
 	}
 	if got := why("AA34 signature error", sponsored(t, b, alice, 0)); !strings.Contains(got, "call pm_getPaymasterData again") {
 		t.Errorf("got %q", got)
+	}
+	if got := why("AA32 paymaster expired or not due", sponsored(t, b, alice, 0)); !strings.Contains(got, "call pm_getPaymasterData again") {
+		t.Errorf("got %q", got)
+	}
+	// A pending nonce counts for the next one with the same key.
+	key := new(big.Int).Lsh(big.NewInt(5), 64)
+	db.ops = []store.PoolOp{{Hash: "0x01", Sender: alice, Nonce: new(big.Int).Add(key, big.NewInt(1)).String(), State: store.Pending}}
+	for nonce, want := range map[int64]string{
+		0: "",
+		2: ": the nonce before it is pending, send this one after that or use another key",
+		3: "",
+	} {
+		op := testOp(t, alice, 0, 2e8)
+		op.Nonce.Add(key, big.NewInt(nonce))
+		if got := why("AA25 invalid account nonce", op); got != "AA25 invalid account nonce"+want {
+			t.Errorf("nonce %d: %q", nonce, got)
+		}
+	}
+	if got := why("AA25 invalid account nonce", testOp(t, alice, 2, 2e8)); got != "AA25 invalid account nonce" {
+		t.Errorf("another key: %q", got)
 	}
 	withPaymaster(&op, bob)
 	if got := why("AA34 signature error", op); got != "AA34 signature error" {

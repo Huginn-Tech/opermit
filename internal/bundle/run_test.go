@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -364,7 +365,7 @@ func TestRoundSendRefused(t *testing.T) {
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	n.refuse = "tx fee exceeds the configured cap"
 	round(t, b)
-	db.checkState(t, hash, store.Dropped, "the node refused its transaction")
+	db.checkState(t, hash, store.Dropped, "the node rejected its transaction")
 
 	n.refuse = ""
 	hash = add(t, b, testOp(t, bob, 0, 2e8))
@@ -376,8 +377,8 @@ func TestRoundEmptyWallet(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	n.balance = "0x773593ffffffff" // one wei short of 2^24 gas at 2 gwei
-	if _, err := b.round(context.Background()); err == nil {
-		t.Error("no error")
+	if _, err := b.round(context.Background()); err == nil || !strings.HasSuffix(err.Error(), "wallet balance too low") {
+		t.Errorf("got %v", err)
 	}
 	db.checkState(t, hash, store.Pending, "")
 	refused(t, b, testOp(t, bob, 0, 2e8), -32603)
@@ -391,8 +392,8 @@ func TestRoundStopsAfterLosses(t *testing.T) {
 	b, n, db := newBundler(t)
 	hash := add(t, b, testOp(t, alice, 0, 2e8))
 	db.lost = maxLost
-	if _, err := b.round(context.Background()); err == nil {
-		t.Error("no error")
+	if _, err := b.round(context.Background()); err == nil || !strings.HasSuffix(err.Error(), "losses of the last day") {
+		t.Errorf("got %v", err)
 	}
 	db.checkState(t, hash, store.Pending, "")
 	if len(n.got) != 0 {

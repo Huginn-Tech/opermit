@@ -25,14 +25,18 @@ const (
 
 	// rules is raised when a change to this program reads more from a bundle, or
 	// something else. An index made by other rules is then read again.
-	rules = "5"
+	rules = "7"
+
+	portion = 20 // bundles read again between two looks at the chain
 )
 
 type indexer struct {
 	rpc   *eth.Client
 	db    *store.DB
 	chain *big.Int
-	size  int // blocks per request; halved when a request fails
+	size  int // blocks per request; halved when a request fails, then grows by one
+
+	old []store.Block // bundles still to read again, nil before and after that
 
 	// EntryPoints seen to use the standard hash formula. For these, the
 	// hash of an operation the chain never revealed can be computed.
@@ -46,18 +50,28 @@ func Run(ctx context.Context, rpc *eth.Client, db *store.DB) error {
 	if err := ix.checkGenesis(ctx); err != nil {
 		return err
 	}
+	// This also marks an empty index as read by the current rules.
 	if err := ix.reread(ctx); err != nil {
-		slog.Error("not all stored bundles are read again, the next start goes on", "err", err)
+		slog.Error("index", "err", err)
 	}
+	var pause time.Time // after an error in reread, which must not hold up the chain
 	for ctx.Err() == nil {
+		asked := ix.size
 		n, err := ix.step(ctx)
 		wait := time.Second
 		switch {
 		case err != nil:
 			slog.Error("index", "err", err)
 			wait = 5 * time.Second
-		case n == batch:
+		case n == asked:
 			wait = 0
+		case time.Now().After(pause):
+			if err := ix.reread(ctx); err != nil {
+				slog.Error("index", "err", err)
+				pause = time.Now().Add(5 * time.Second)
+			} else if ix.old != nil {
+				wait = 0
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -83,6 +97,10 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 		if err := ix.db.Reset(ctx); err != nil {
 			return err
 		}
+		if err := ix.db.SetMeta(ctx, store.Rules, rules); err != nil {
+			return err
+		}
+		ix.old = nil
 	}
 	var chain string
 	if err := ix.rpc.Call(ctx, &chain, "eth_chainId"); err != nil {
@@ -106,41 +124,53 @@ func (ix *indexer) checkGenesis(ctx context.Context) error {
 	return err
 }
 
-// reread brings stored bundles to the current rules. Each is replaced at once,
+// reread brings the next stored bundles to the current rules, oldest first. After
+// an error the others come before the one that failed. A restart begins again.
+func (ix *indexer) reread(ctx context.Context) error {
+	if ix.old == nil {
+		v, err := ix.db.Meta(ctx, store.Rules)
+		if err != nil || v == rules {
+			return err
+		}
+		if ix.old, err = ix.db.Bundles(ctx); err != nil {
+			return err
+		}
+		if len(ix.old) > 0 {
+			slog.Info("reading stored bundles again", "bundles", len(ix.old))
+		}
+	}
+	for range min(len(ix.old), portion) {
+		b := ix.old[0]
+		ix.old = ix.old[1:]
+		if err := ix.replace(ctx, b); err != nil {
+			ix.old = append(ix.old, b)
+			return fmt.Errorf("tx %s: %w", b.Bundles[0].TxHash, err)
+		}
+	}
+	if len(ix.old) > 0 {
+		return nil
+	}
+	ix.old = nil
+	return ix.db.SetMeta(ctx, store.Rules, rules)
+}
+
+// replace reads the bundle of b again and puts it in the place of the stored one,
 // so the site can go on reading. One that does not count any more is removed, and
 // one that the node cannot trace any more keeps what is stored.
-func (ix *indexer) reread(ctx context.Context) error {
-	if v, err := ix.db.Meta(ctx, store.Rules); err != nil || v == rules {
+func (ix *indexer) replace(ctx context.Context, b store.Block) error {
+	hash := b.Bundles[0].TxHash
+	var tx eth.Tx
+	if err := ix.rpc.Call(ctx, &tx, "eth_getTransactionByHash", hash); err != nil {
 		return err
 	}
-	blocks, err := ix.db.Bundles(ctx)
-	if err != nil {
+	bu, err := ix.bundle(ctx, b.Hash, tx)
+	if err != nil || ix.noTrace[hash] >= 3 {
 		return err
 	}
-	for _, b := range blocks {
-		hash := b.Bundles[0].TxHash
-		var tx eth.Tx
-		if err := ix.rpc.Call(ctx, &tx, "eth_getTransactionByHash", hash); err != nil {
-			return err
-		}
-		bu, err := ix.bundle(ctx, b.Hash, tx)
-		if err != nil {
-			return fmt.Errorf("tx %s: %w", hash, err)
-		}
-		if ix.noTrace[hash] > 0 {
-			continue
-		}
-		if bu != nil {
-			b.Bundles[0] = *bu
-		}
-		if err := ix.db.Replace(ctx, b); err != nil {
-			return err
-		}
+	if bu != nil {
+		b.Bundles[0] = *bu
 	}
-	if len(blocks) > 0 {
-		slog.Info("stored bundles read again", "bundles", len(blocks))
-	}
-	return ix.db.SetMeta(ctx, store.Rules, rules)
+	return ix.db.Replace(ctx, b)
 }
 
 // step indexes the next blocks and returns how many it stored.
@@ -179,7 +209,7 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 		ix.size = max(ix.size/2, 1)
 		return 0, err
 	}
-	ix.size = batch
+	ix.size = min(ix.size+1, batch)
 	blocks := make([]store.Block, 0, len(raw))
 	for i, r := range raw {
 		var b eth.Block
@@ -215,7 +245,9 @@ func (ix *indexer) step(ctx context.Context) (int, error) {
 	if err := ix.db.Save(ctx, blocks); err != nil {
 		return 0, err
 	}
-	clear(ix.noTrace)
+	if ix.old == nil { // a bundle to read again may have failed once
+		clear(ix.noTrace)
+	}
 	return len(blocks), nil
 }
 
@@ -315,5 +347,6 @@ func (ix *indexer) rewind(ctx context.Context, n uint64) error {
 		}
 	}
 	slog.Warn("reorg, rewinding", "to", n)
+	ix.old = nil // one of them may be gone
 	return ix.db.Rewind(ctx, n)
 }

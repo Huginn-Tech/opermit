@@ -180,6 +180,15 @@ func TestCallStats(t *testing.T) {
 	}
 }
 
+// The calls of a contract that takes plain data are one entry.
+func TestDataOnly(t *testing.T) {
+	const helper = "0x642375fbac5fb029c1d730ece9c1bc2cc1225670"
+	c := eth.Call{Calls: []eth.Call{{To: helper, Input: "0x4d1f17c2", GasUsed: 2}, {To: helper, Input: "0x3079b6a7", GasUsed: 3}}}
+	if s := callStats(&c); len(s) != 1 || s[0] != (CallStat{To: helper, Count: 2, Gas: 5}) {
+		t.Errorf("%+v", s)
+	}
+}
+
 // Operations that share bytes are refused.
 func TestOverlappingOps(t *testing.T) {
 	in := eth.Bytes(load(t, "154974").Input[10:])
@@ -277,6 +286,27 @@ func TestUnproven(t *testing.T) {
 	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
 	if err != nil || r.Ops[0].Unproven || r.Ops[0].Paymaster() == "" || fx.Trace.Calls[0].Type != "STATICCALL" {
 		t.Errorf("asked with a STATICCALL: %v", err)
+	}
+}
+
+func TestFirstError(t *testing.T) {
+	const reverted = "execution reverted"
+	const invalid = "invalid opcode: INVALID"
+	starved := []eth.Call{{Calls: []eth.Call{{Error: OutOfGas}}, Error: reverted, Output: "0x"}}
+	for _, c := range []struct {
+		want string
+		call eth.Call
+	}{
+		{reverted, eth.Call{Error: reverted, Output: "0x"}},
+		{OutOfGas, eth.Call{Error: reverted, Output: "0x", Calls: starved}},
+		{"panic 0x11", eth.Call{Error: reverted, Output: errPanic + zeroWord[2:64] + "11", Calls: starved}},
+		{invalid, eth.Call{Error: invalid, Calls: starved}},
+		// Caught, and followed by another call.
+		{reverted, eth.Call{Error: reverted, Calls: append(starved, eth.Call{})}},
+	} {
+		if got := firstError(&eth.Call{Calls: []eth.Call{c.call}}); got != c.want {
+			t.Errorf("got %q, want %q", got, c.want)
+		}
 	}
 }
 

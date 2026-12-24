@@ -141,22 +141,44 @@ func TestKnownReasons(t *testing.T) {
 	}
 }
 
-func TestTrends(t *testing.T) {
-	d := &homeData{Overview: store.Overview{Ops: 40, Accounts: 9, ValidationGas: 30, GasUsed: 60, Days: make([]store.DayFigures, store.Days)}}
-	d.Overview.Days[store.Days-1] = store.DayFigures{Ops: 10, Accounts: 3, ValidationGas: 10, GasUsed: 40}
-	d.drawTrends()
-	for _, c := range []struct {
-		got  template.HTML
-		want string
-	}{
-		{d.Trends.Ops, "40 operations\n10 that day"},
-		{d.Trends.Ops, "30 operations\n0 that day"},
-		{d.Trends.Accounts, "6 accounts\n0 that day"},
-		{d.Trends.Share, "50.0% of gas\n25.0% that day"},
-		{d.Trends.Share, "100.0% of gas\""},
+func TestTotals(t *testing.T) {
+	v := store.Overview{Ops: 40, Accounts: 9, PostQuantum: 30, Days: make([]store.DayFigures, store.Days)}
+	v.Days[store.Days-1] = store.DayFigures{Ops: 10, Accounts: 3, PostQuantum: 5}
+	all := totals(v)
+	for i, want := range [][]string{
+		{"40 operations\n10 that day", "30 operations\n0 that day", `"Last 7 days: 30; 30; 30; 30; 30; 30; 40"`},
+		{"6 accounts\n0 that day"},
+		{"0 sponsored operations"},
+		{"30 post-quantum operations\n5 that day"},
 	} {
-		if !strings.Contains(string(c.got), c.want) {
-			t.Errorf("no %q in %s", c.want, c.got)
+		for _, w := range want {
+			if !strings.Contains(string(all[i].Trend), w) {
+				t.Errorf("no %q in %s", w, all[i].Trend)
+			}
+		}
+	}
+	if all[3].Note != "75.0%" {
+		t.Errorf("share: %s", all[3].Note)
+	}
+}
+
+func TestKeyOf(t *testing.T) {
+	checked := func(verifier, selector string) store.Cost {
+		return store.Cost{Verifier: verifier, Latest: store.Op{ValidationCalls: []aa.CallStat{{To: "0x01"}, {To: verifier, Selector: selector}}}}
+	}
+	inCall, stored := checked(unnamed, "0x2f0853a3"), checked(mldsa, "0x5ade6633")
+	for i, c := range []struct {
+		parts []store.Cost
+		want  string
+	}{
+		{[]store.Cost{inCall}, "call"},
+		{[]store.Cost{stored, stored}, "stored"},
+		{[]store.Cost{inCall, stored}, ""},
+		{[]store.Cost{{Scheme: aa.LMS}}, "stored"},
+		{[]store.Cost{checked(hashBased1, "0x971604c6")}, ""},
+	} {
+		if got := keyOf(c.parts...); got != c.want {
+			t.Errorf("%d: got %q, want %q", i, got, c.want)
 		}
 	}
 }
@@ -166,14 +188,8 @@ func TestMostUsed(t *testing.T) {
 	for i := range 7 {
 		sizes = append(sizes, size(100+i, testCost(unnamed, i+1, int64(1000-i))))
 	}
-	rows := mostUsed(sizes, []written{{Op: store.Op{SignatureBytes: 104}}})
-	if len(rows) != 5 || rows[0].Bytes != 102 || rows[4].Bytes != 106 {
+	if rows := mostUsed(sizes); len(rows) != 5 || rows[0].Bytes != 102 || rows[4].Bytes != 106 {
 		t.Fatalf("got %v", rows)
-	}
-	for _, r := range rows {
-		if r.Drawn != (r.Bytes == 104) {
-			t.Errorf("%d bytes: drawn %v", r.Bytes, r.Drawn)
-		}
 	}
 }
 

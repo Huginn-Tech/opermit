@@ -27,10 +27,15 @@ const maxMatches = 8
 // completely, and shows a page with all of them otherwise. The script asks for
 // the block "part-matches" while somebody types.
 func (s *server) search(w http.ResponseWriter, r *http.Request) {
-	found, err := s.matches(r.Context(), r.URL.Query().Get("q"))
+	typed := strings.TrimSpace(r.URL.Query().Get("q"))
+	found, err := s.matches(r.Context(), typed)
 	if err != nil {
 		s.fail(w, err)
 		return
+	}
+	p := page{Title: "Search · Cupel", Heading: "Search", Data: found}
+	if len(found) > 0 { // a title with any text could be put into a link
+		p.Title = brief(typed) + " · " + p.Title
 	}
 	code := http.StatusOK
 	if !r.URL.Query().Has("part") {
@@ -42,7 +47,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 			code = http.StatusNotFound
 		}
 	}
-	s.render(w, r, code, "search", page{Title: "Search · Cupel", Heading: "Search", Data: found})
+	s.render(w, r, code, "search", p)
 }
 
 var (
@@ -72,6 +77,10 @@ func (s *server) matches(ctx context.Context, typed string) ([]match, error) {
 	if err != nil {
 		return nil, err
 	}
+	reasons, err := s.failures(ctx, status)
+	if err != nil {
+		return nil, err
+	}
 	var found []match
 	n, err := strconv.ParseInt(q, 10, 64)
 	if err == nil && n >= 0 && n <= status.Head {
@@ -84,7 +93,7 @@ func (s *server) matches(ctx context.Context, typed string) ([]match, error) {
 		}
 		found = append(found, hashes...)
 	}
-	found = append(found, named(q, terms)...)
+	found = append(found, named(q, terms, reasons)...)
 	slices.SortStableFunc(found, func(a, b match) int {
 		switch {
 		case a.Whole == b.Whole:
@@ -148,7 +157,7 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 }
 
 var roles = map[string]string{
-	"transaction": "Bundle", "entrypoint": "EntryPoint", "paymaster": "Paymaster", "bundler": "Bundler", "factory": "Factory", "account": "Account",
+	"transaction": "Bundle", "entrypoint": "EntryPoint", "paymaster": "Paymaster", "bundler": "Bundler", "factory": "Factory", "verifier": "Verifier", "account": "Account",
 }
 
 // pages are the lists that a word leads to.
@@ -175,7 +184,7 @@ var flat = strings.NewReplacer("-", "", "_", "", " ", "")
 
 // named finds lists, schemes, contracts, signature sizes, reasons and
 // functions by their name.
-func named(q string, terms []store.Term) []match {
+func named(q string, terms []store.Term, reasons []store.Failure) []match {
 	var found []match
 	typed := flat.Replace(q)
 	word := len(typed) > 2 && !strings.HasPrefix(q, "0x") && !isBytes.MatchString(q)
@@ -201,6 +210,11 @@ func named(q string, terms []store.Term) []match {
 			found = append(found, match{Kind: kind, Text: name, Note: short(a), Href: "/address/" + a})
 		}
 	}
+	for _, a := range []string{aa.Cupel, aa.Cupel2} {
+		if name := aa.Name(a, "bundler"); has(name) {
+			found = append(found, match{Kind: "Bundler", Text: name, Note: short(a), Href: "/address/" + a})
+		}
+	}
 	size := isBytes.ReplaceAllString(q, "$1")
 	for _, t := range terms {
 		m := match{Note: plural(t.Ops, "operation"), Href: listOf(t.Filter, t.Value)}
@@ -211,12 +225,8 @@ func named(q string, terms []store.Term) []match {
 			}
 			m.Kind, m.Text = "Signature size", num(t.Value)+" bytes"
 		case "reason":
-			if !has(t.Value) && !has(aa.ReasonOf(aa.Reverted, t.Value).Label) && !has(aa.ReasonOf(aa.Failed, t.Value).Label) {
+			if m.Kind, m.Text = "Reason", reasonLabel(t.Value, reasons); !has(t.Value) && !has(m.Text) {
 				continue
-			}
-			m.Kind, m.Text = "Reason", t.Value
-			if text := []rune(t.Value); len(text) > 60 {
-				m.Text = string(text[:59]) + "…"
 			}
 		case "call":
 			name := aa.Function(t.Value)

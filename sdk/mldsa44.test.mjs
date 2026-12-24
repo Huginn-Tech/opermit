@@ -7,6 +7,7 @@ import {
   parseErc6492Signature, toHex,
 } from 'viem';
 import { createBundlerClient, entryPoint07Address, getUserOperationHash } from 'viem/account-abstraction';
+import * as fees from './fees.mjs';
 import * as sdk from './mldsa44.mjs';
 
 const repository = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8').trim();
@@ -56,10 +57,10 @@ const hashOf = op => getUserOperationHash({
     [k, /gas|nonce/i.test(k) ? BigInt(v) : v])),
 });
 
-async function send(node, file, calls) {
+async function send(node, file, calls, signer) {
   const client = createClient({ chain: sdk.qms, transport: node.transport });
   const bundler = createBundlerClient({
-    account: await sdk.toAccount(client, file), client, transport: node.transport, paymaster: true,
+    account: await sdk.toAccount(client, file, signer), client, transport: node.transport, paymaster: true,
     userOperation: { estimateFeesPerGas: sdk.sponsoredFees },
   });
   const hash = await bundler.sendUserOperation({ calls });
@@ -108,6 +109,30 @@ test('the first operation creates the account and is sponsored', async () => {
   assert.equal(decode(op.callData).functionName, 'execute');
 });
 
+test('a key outside of the program signs for the same account, and for its replacement', async () => {
+  const outside = n => {
+    const { publicKey, sign } = key(n);
+    return { publicKey: Buffer.from(publicKey), sign: async message => Buffer.from(sign(message)) };
+  };
+  const node = endpoint(), file = sdk.keyFile({ key: outside(0) });
+  const { mldsaSeed, ...same } = sdk.keyFile({ key: key(0) });
+  assert.deepEqual(file, same);
+  assert.deepEqual(sdk.readKeyFile(JSON.stringify(file)), file);
+  assert.throws(() => sdk.toAccount({}, file), /holds no seed/);
+  await send(node, file, [{ to: file.account }], outside(0));
+  const op = node.sent('eth_sendUserOperation');
+  assert.ok(accepts(key(0), hashOf(op), op.signature));
+  const next = await sdk.replaceKey(createClient({ chain: sdk.qms, transport: endpoint(0).transport }), { ...file, mldsaSeed }, outside(1));
+  assert.deepEqual(next.file, { ...file, epoch: 1 });
+  const proof = decode(next.calls[1].data).args[2];
+  assert.equal(proof.length, sdk.placeholder.length);
+});
+
+test('the types name what the module exports', () => {
+  const types = repository('sdk/mldsa44.d.mts').matchAll(/^export declare (?:const|function) (\w+)/gm);
+  assert.deepEqual([...types].map(m => m[1]).sort(), Object.keys(sdk).sort());
+});
+
 test('a key file creates only the account of its own key alone', async () => {
   const { factoryData, ...recovered } = sdk.keyFile({ key: key(0) });
   assert.deepEqual(sdk.readKeyFile(JSON.stringify(recovered)), recovered);
@@ -120,10 +145,17 @@ test('a key file creates only the account of its own key alone', async () => {
   assert.equal((await send(endpoint(1), recovered, [{ to: recovered.account }])).success, true);
 });
 
+test('fees.mjs has the same chain and price for any account', async () => {
+  const client = createClient({ transport: custom({ request: async () => ({ baseFeePerGas: '0x9' }) }) });
+  assert.equal(JSON.stringify(fees.qms), JSON.stringify(sdk.qms));
+  assert.deepEqual(await fees.sponsoredFees({ bundlerClient: { client } }), await sdk.sponsoredFees({ bundlerClient: { client } }));
+});
+
 test('an account is handed over to another key', async () => {
   const node = endpoint(3), file = sdk.keyFile({ key: key(0) });
   const next = await sdk.replaceKey(createClient({ chain: sdk.qms, transport: node.transport }), file, key(1));
   assert.equal(sdk.readKeyFile(JSON.stringify(next.file)).account, file.account);
+  assert.equal(next.file.epoch, 4);
   await send(node, file, next.calls);
   const op = node.sent('eth_sendUserOperation');
   assert.equal(op.factory, undefined);

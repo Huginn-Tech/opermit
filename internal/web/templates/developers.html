@@ -7,15 +7,15 @@
   {{if .Bundler}}<div><h2>Bundler</h2><p class="fig word"><a href="/api#bundler">Send and simulate</a></p></div>
   {{with .Data.Bundler}}{{with .Sponsorship}}<div><h2>Sponsorship</h2><p class="fig word"><a href="#sponsorship">{{index $l "sponsored"}} operations a day</a></p></div>{{end}}{{end}}{{end}}
   <div><h2>Read RPC</h2><p class="fig word"><a href="/api#rpc">Receipts, operations</a></p></div>
-  {{range apiGroups .Bundler}}{{if eq .ID "rest"}}<div><h2>REST</h2><p class="fig word"><a href="/api#rest">{{len .Methods}} endpoints</a></p></div>{{end}}{{end}}
+  <div><h2>REST</h2><p class="fig word"><a href="/api#rest">Accounts, validation</a></p></div>
 </div>
 
 <section class="sheet first" id="start">
   <header class="sec"><h2>First operation</h2><div class="acts"><div class="seg" role="radiogroup" aria-label="Language">
-    {{range $i, $l := .Data.Languages}}<label><input class="vh" type="radio" name="language" value="{{.Class}}"{{if not $i}} checked{{end}}>{{.Name}}</label>{{end}}</div></div></header>
+    {{range .Data.Languages}}<label><input class="vh" type="radio" name="language" value="{{.Class}}"{{if .Open}} checked{{end}}>{{.Name}}</label>{{end}}</div></div></header>
   <div class="langs">{{range .Data.Languages}}
     <div class="{{.Class}}">{{range .Steps}}
-      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0">{{.Code}}</pre>{{copy .Code .Name}}</div></div>{{end}}
+      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0">{{.Code}}</pre>{{copy .Code (print .Name " code")}}</div></div>{{end}}
     </div>{{end}}
   </div>
 </section>
@@ -23,7 +23,7 @@
 <section class="sheet check" id="account">
   <header class="sec"><h2>Account check</h2><p class="tries"><span>Examples</span>{{range .Data.Tries}}<a class="lk" href="{{.Href}}">{{.Name}}</a>{{end}}</p></header>
   <form class="ask" action="/developers#account"><input name="account" class="mono" value="{{.Data.Asked}}" aria-label="Account address" placeholder="Account address" required spellcheck="false" autocomplete="off" maxlength="90"><button class="btn">Check</button></form>
-  {{if .Data.Check}}<div class="result" role="status">{{with .Data.Verdict}}<span class="badge{{if .OK}} success{{end}}">{{if .OK}}{{icon "ok"}}{{end}}{{.Word}}</span><span>{{.Next}}</span>{{with .Placeholder}}{{copy . "placeholder signature" "Placeholder"}}{{end}}{{end}}</div>
+  {{if .Data.Check}}<div class="result" role="status">{{with .Data.Verdict}}<span class="badge{{if .OK}} success{{end}}">{{if .OK}}{{icon "ok"}}{{end}}{{.Word}}</span>{{with .Next}}<span>{{.}}</span>{{end}}{{with .Placeholder}}{{copy . "placeholder signature" "Placeholder"}}{{end}}{{with .Link}}{{if .Href}}<a class="lk" href="{{.Href}}">{{.Text}}</a>{{end}}{{end}}{{end}}</div>
   {{template "needs" .Data.Needs}}
   {{else}}{{with .Data.Problem}}<div class="result" role="status">{{.}}</div>{{end}}
   <details class="asks"><summary>Requirements{{icon "next"}}</summary>{{template "needs" .Data.Needs}}</details>{{end}}
@@ -34,7 +34,7 @@
 
 {{if .Data.Schemes}}<section class="sheet schemes" id="schemes">
   <header class="sec"><h2>Signature schemes</h2><p>Median gas of validateUserOp, included operations</p><a class="lk" href="/validation">Validation</a></header>
-  <div class="tw"><table>
+  <div class="tw"><table aria-label="Signature schemes">
   <thead><tr><th class="t-scheme">Scheme</th><th class="t-by">Verifier</th><th class="t-bytes">Signature, bytes</th><th class="t-bar">Validation gas</th><th class="t-gas e">Median</th></tr></thead>
   <tbody>{{range .Data.Schemes}}
   <tr><td class="t-scheme strong"><a class="lk" href="/operations?scheme={{.Name}}">{{.Name}}</a></td><td class="t-by">{{.Checker}}</td><td class="t-bytes">{{.Bytes}}</td><td class="t-bar">{{bar .Median $p.Top (tone .Median)}}</td><td class="t-gas e strong"><span data-tip="{{num .Low}} to {{num .High}}">{{num .Median}}</span></td></tr>{{end}}
@@ -42,15 +42,33 @@
   <dl class="keys">
     <div><dt>Public endpoint</dt><dd>Any scheme, within the <a class="lk" href="#limits">limits</a></dd></div>
     <div><dt>Placeholders</dt><dd>{{range .Data.Placeholders}}{{copy .Hex (print .Name " placeholder signature") (print .Name)}}{{end}}</dd></div>
-    <div><dt>One-time keys</dt><dd>LMS and WOTS: a leaf signs one operation. After a drop send the same bytes again; for new fees sign with the next leaf.</dd></div>
+    <div><dt>One-time keys</dt><dd>LMS and WOTS: a leaf signs one operation. If it is dropped, resend the same bytes; to change the fees, sign with the next leaf.</dd></div>
   </dl>
 </section>{{end}}
+
+<section class="sheet parts" id="contract">
+  <header class="sec"><h2>ML-DSA-44 account</h2><p>ERC-4337 v0.7</p></header>
+  <dl class="facts">
+    <div><dt>Signature</dt><dd>ML-DSA-44 (FIPS 204), 2,420 bytes</dd></div>
+    <div><dt>Second key</dt><dd>Optional ECDSA, both keys sign</dd></div>
+    <div><dt>Messages</dt><dd>ERC-1271</dd></div>
+  </dl>
+  <dl class="facts">
+    <div><dt>Key replacement</dt><dd>Signed by the current and the new key</dd></div>
+    <div><dt>Recovery</dt><dd>By a recovery key, after 2 days</dd></div>
+    <div><dt>Cancellation</dt><dd>By the current key, before it takes effect</dd></div>
+  </dl>
+  <dl class="facts whole">
+    <div><dt>Factory</dt><dd>{{address .Data.Factory "factory" "copy"}}</dd></div>
+    <div><dt>Modules</dt><dd><span><a class="lk mono" href="/sdk/mldsa44.mjs">mldsa44.mjs</a> <span class="dim">viem</span></span><span><span class="mono">cupel/account</span> <span class="dim">Go</span></span><span><span class="mono">cupel-account</span> <span class="dim">command line</span></span></dd></div>
+  </dl>
+</section>
 
 {{with .Data.Bundler}}<section class="sheet parts" id="sponsorship">
   <header class="sec"><h2>Sponsorship</h2><p>ERC-7677</p></header>
   {{with .Sponsorship}}<dl class="facts">
     <div><dt>Paymaster</dt><dd>{{address .Paymaster "paymaster" "copy"}}</dd></div>
-    <div><dt>Remaining today</dt><dd><span>{{coin .Left}} <span class="dim">of {{qmsText .Budget}}</span></span></dd></div>
+    <div><dt>Remaining today</dt><dd><span>{{coin .Left}} <span class="dim">of {{coinText .Budget}}</span></span></dd></div>
     <div><dt>Approval</dt><dd>Valid for {{index $l "approval"}} minutes</dd></div>
   </dl>
   <dl class="facts">
@@ -59,28 +77,30 @@
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "sponsoredGas")}}</dd></div>
   </dl>
   <dl class="facts whole">
-    <div><dt>Factories</dt><dd>{{range .Factories}}<span>{{address . "factory" "copy"}}</span>{{end}}</dd></div>
+    <div><dt>Accounts</dt><dd>Any account on EntryPoint v0.7</dd></div>
+    <div><dt>Price</dt><dd><span><span class="mono">sponsoredFees</span> of <a class="lk mono" href="/sdk/fees.mjs">fees.mjs</a> sets it in viem and permissionless</span></dd></div>
     <div><dt>Methods</dt><dd><a class="lk mono" href="/api#pm_getPaymasterStubData">pm_getPaymasterStubData</a><a class="lk mono" href="/api#pm_getPaymasterData">pm_getPaymasterData</a></dd></div>
-  </dl>{{else}}<div class="whole">{{empty "No sponsorship now"}}</div>{{end}}
+  </dl>{{else}}<div class="whole">{{empty "Sponsorship not available"}}</div>{{end}}
 </section>{{end}}
 
 <section class="sheet parts" id="limits">
   <header class="sec"><h2>Limits</h2><p>Validation rules of ERC-7562</p></header>
   <dl class="facts">
-    {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{gwei .Fees.Max}}{{with $own}} <span class="dim">sponsored: up to {{.Fees.Max}} wei</span>{{end}}</dd></div>
-    <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{gwei .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
-    <div><dt>Replacement</dt><dd>Both fees 10% higher</dd></div>
+    {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">sponsored: {{.Fees.Max}} wei</span>{{end}}</dd></div>
+    <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
+    <div><dt>Time in pool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
+    <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}}</dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>
     <div><dt>Operation size</dt><dd>Up to {{num (index $l "bytes")}} bytes</dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Per IP address</dt><dd>{{index $l "sends"}} sends or {{index $l "estimates"}} estimates a minute</dd></div>
-    <div><dt>At the same time</dt><dd>{{index $l "atOnce"}} calls per IP address</dd></div>
+    <div><dt>Concurrent calls</dt><dd>{{index $l "atOnce"}} per IP address</dd></div>
     <div><dt>Batch</dt><dd>{{index $l "calls"}} bundler calls, {{index $l "batch"}} reads</dd></div>
-    <div><dt>Waiting time</dt><dd>Up to {{index $l "minutes"}} minutes</dd></div>
-    <div><dt>Per sender</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} waiting operations</span></dd></div>
-    <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} waiting operations each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Cupel's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
+    <div><dt>Reads</dt><dd>20 a second, 20 concurrent</dd></div>
+    <div><dt>Per sender</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} pending operations</span></dd></div>
+    <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} pending each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Cupel's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
   </dl>
 </section>
 

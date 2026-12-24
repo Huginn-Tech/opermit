@@ -18,8 +18,11 @@ func Checksum(address string) string {
 	return string(b)
 }
 
-func selector(sig string) string { return eth.Hex(eth.Keccak([]byte(sig))[:4]) }
-func topic(sig string) string    { return eth.Hex(eth.Keccak([]byte(sig))) }
+// Selector returns the first four bytes of a call to the function with this
+// signature, or of the data of a custom error.
+func Selector(sig string) string { return eth.Hex(eth.Keccak([]byte(sig))[:4]) }
+
+func topic(sig string) string { return eth.Hex(eth.Keccak([]byte(sig))) }
 
 // word encodes n, of at most 256 bits.
 func word(n *big.Int) []byte { return n.FillBytes(make([]byte, 32)) }

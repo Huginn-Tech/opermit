@@ -35,8 +35,8 @@ func TestInvalidParameter(t *testing.T) {
 	a, hash := "0x"+strings.Repeat("ab", 20), "0x"+strings.Repeat("ab", 32)
 	want := map[string]string{
 		"operations?limit=0": "limit", "operations?paymsater=" + a: "paymsater", "operations?sender=" + a + "&Sender=" + a: "Sender",
-		"operations?sender=0x12": "sender", "operations?a=1&foo=<b>": "a", "blocks?limit=x": "limit", "blocks?before=5": "before",
-		"reasons?limit=-1": "limit", "reasons?after=%00": "after", "validation?size=65": "size", "validation?by=scheme&foo": "foo",
+		"operations?outcome=failed&outcome=success": "outcome", "operations?sender=0x12": "sender", "operations?a=1&foo=<b>": "a", "blocks?limit=x": "limit", "blocks?before=5": "before",
+		"reasons?limit=-1": "limit", "reasons?after=%00": "after", "validation?size=65": "size", "validation?by=scheme&foo": "foo", "validation?by=size": "by",
 		"operations/" + hash + "?limit=1": "limit", "accounts/" + a + "?foo=": "foo",
 	}
 	for _, route := range []string{"status", "bundler", "bundles/" + hash} {
@@ -57,6 +57,26 @@ func TestInvalidParameter(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/operations?sender=%zz", nil))
 	if rec.Code != 400 {
 		t.Errorf("a query that cannot be read: %d", rec.Code)
+	}
+}
+
+func TestOtherMethod(t *testing.T) {
+	h := (&server{rpcDB: &memoryDB{}}).handler()
+	for _, c := range []struct {
+		method, path string
+		code         int
+		allow        string
+	}{
+		{"GET", "/api/v1/accounts/0x1/key", 405, "OPTIONS, POST"},
+		{"POST", "/api/v1/operations", 405, "GET, HEAD"},
+		{"DELETE", "/rpc", 405, "GET, HEAD, OPTIONS, POST"},
+		{"GET", "/api/v1/none", 404, ""},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, nil))
+		if rec.Code != c.code || rec.Header().Get("Allow") != c.allow || !strings.HasPrefix(rec.Body.String(), `{"error":`) {
+			t.Errorf("%s %s: %d, Allow %q, %s", c.method, c.path, rec.Code, rec.Header().Get("Allow"), rec.Body)
+		}
 	}
 }
 

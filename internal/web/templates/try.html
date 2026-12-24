@@ -11,10 +11,11 @@
     <div class="acts">
       <button class="btn" id="file" type="button">Open key file</button>
       <button class="btn main" id="next" type="button">Create account</button>
+      <button class="btn" id="replace" type="button" aria-disabled="true">Replace key</button>
       <input id="pick" type="file" accept=".json,application/json" aria-label="Key file" hidden>
     </div>
   </header>
-  <div class="held-key"><b id="number">Key 1</b><span class="tag">ML-DSA-44</span><span class="dim" id="key">1,312 bytes</span><p class="note" id="where">The key is only in this page and in the key file you save.</p></div>
+  <div class="held-key"><b id="number">Key 1</b><a class="tag" href="/address/0xdc1ccdcebaff06356563a85489f329dda01be18c" target="_blank" data-tip="Checked by MLDSA44Verifier">ML-DSA-44</a><span class="dim" id="key">1,312 bytes</span><p class="note" id="where">The key is only in this page and in the key file you save.</p></div>
   <canvas class="sign" id="public" data-bytes="1312" role="img" aria-label="Public key, 1,312 bytes"></canvas>
 </section>
 <div class="split both">
@@ -31,8 +32,8 @@
   {{end}}
 </div>
 <section class="figs costs" aria-label="Gas and balance">
-  {{range .Figures}}<div><h2 data-tip="{{.Tip}}">{{.Name}}</h2><i>{{.When}}</i><p class="fig all" data-fig="{{.Key}}">{{if .Of}}<span data-tip="Median of {{plural .Of "operation"}}">{{num .Median}}</span><small>median</small>{{else}}{{dash}}{{end}}</p></div>
-  {{end}}<div><h2 data-tip="Balance of the account. SponsorPaymaster pays its fees">Balance</h2><p class="fig" data-fig="balance">0<small>QMS</small></p></div>
+  {{range .Figures}}<div><h2 data-tip="{{.Tip}}">{{.Name}}</h2><i>{{.When}}</i><p class="fig all" data-fig="{{.Key}}">{{if .Of}}<span data-tip="Median of {{plural .Of "operation"}}">{{num .Median}}</span><small>median</small>{{else}}{{dash}}{{end}}</p><svg viewBox="0 0 8000000 1" preserveAspectRatio="none" aria-hidden="true"><rect width="{{.Median}}" height="1"/></svg></div>
+  {{end}}<div><h2 data-tip="Balance of the account. SponsorPaymaster pays its fees">Balance</h2><p class="fig" data-fig="balance">0<small>QMS</small></p><p id="tokens"></p></div>
   {{.Latest.Draw}}
 </section>
 </div>

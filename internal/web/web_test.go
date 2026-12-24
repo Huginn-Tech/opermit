@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ func TestAddresses(t *testing.T) {
 	s := &server{rpcDB: &memoryDB{}}
 	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 191002}, nil })
 	kept(context.Background(), &s.cache, store.Status{Head: 191002}, "terms", func(context.Context) ([]store.Term, error) { return nil, nil })
+	kept(context.Background(), &s.cache, store.Status{Head: 191002}, "reasons", func(context.Context) ([]store.Failure, error) { return nil, nil })
 	h := s.handler()
 	a := "0x" + strings.Repeat("ab", 20)
 	for from, to := range map[string]string{
@@ -32,12 +34,24 @@ func TestAddresses(t *testing.T) {
 			t.Errorf("%s: %q", path, got)
 		}
 	}
+	if got := get(h, "/sdk/mldsa44.d.mts").Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Errorf("types of the SDK: %q", got)
+	}
 	page := get(h, "/search?q=%3Cscript%3Ex").Body.String()
 	if strings.Contains(page, "<script>x") || !strings.Contains(page, "&lt;script&gt;x") || !strings.Contains(page, `href="/block/191002"`) {
 		t.Error(page)
 	}
 	if strings.Contains(string(style), "</style") || !strings.Contains(string(style), ".sheet") {
 		t.Error("style.css is not joined")
+	}
+	hash := "0x" + strings.Repeat("ab", 32)
+	for _, path := range []string{"/op/", "/tx/", "/tx/" + hash + "/", "/block/", "/address/"} {
+		if got := get(h, path+"0.%20Send%205%20QMS"); got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), "Send 5") {
+			t.Errorf("%s: %d with the text of the link", path, got.Code)
+		}
+	}
+	if got := get(h, "/address/0x12ab").Body.String(); !strings.Contains(got, ">0x12ab<") {
+		t.Error("an address that is cut off does not show")
 	}
 	if code := get(h, "/nowhere?part=none").Code; code != http.StatusNotFound {
 		t.Errorf("unknown part: %d", code)
@@ -53,6 +67,19 @@ func TestNewestBlock(t *testing.T) {
 	for path, want := range map[string]int{"/block/11": http.StatusOK, "/block/12": http.StatusNotFound} {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("%s: %d", path, got)
+		}
+	}
+}
+
+// A screen reader lists the tables of a page by their names.
+func TestTableNames(t *testing.T) {
+	names, _ := files.ReadDir("templates")
+	for _, f := range names {
+		text, _ := files.ReadFile("templates/" + f.Name())
+		for _, table := range regexp.MustCompile(`<table[^>]*>`).FindAllString(string(text), -1) {
+			if !strings.Contains(table, "aria-label=") {
+				t.Errorf("%s: %s", f.Name(), table)
+			}
 		}
 	}
 }

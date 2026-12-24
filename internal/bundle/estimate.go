@@ -47,16 +47,15 @@ var errOutOfGas error = &aa.Rejection{
 // preVerificationGas, which has to be higher the less validation uses.
 type floor func(*aa.Usage) (gas, sure uint64)
 
-// EstimateGas returns the gas fields for an operation on the state after a
-// block, such as "latest". An operation that fails is reported as an
-// *aa.Rejection; other errors are the node's.
+// EstimateGas returns the gas fields for an operation on a state. An operation
+// that fails is reported as an *aa.Rejection; other errors are the node's.
 //
 // An operation that passes validation as it was sent is measured as it is.
 // Any other is measured with a signature that does not match, which accounts
 // can reject long before they have done the work a real one takes. expect makes
 // up for that.
-func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, block string) (*aa.Gas, error) {
-	used, err := measureSent(ctx, node, op, block)
+func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, on state) (*aa.Gas, error) {
+	used, err := measureSent(ctx, node, op, on)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +76,7 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, 
 		PaymasterVerification: MaxValidationGas,
 		PostOp:                maxPostOpGas,
 	}
-	used, err = measureGas(ctx, node, op, most, block)
+	used, err = measureGas(ctx, node, op, most, on)
 
 	// Some accounts refuse such an operation before they look at the
 	// signature. Where nothing else tells what that takes, 1 wei does.
@@ -90,7 +89,7 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, 
 	if unknown || errors.As(err, &refused) && strings.HasPrefix(refused.Message, "AA23") {
 		paying := op
 		paying.MaxFeePerGas, paying.MaxPriorityFeePerGas = big.NewInt(1), big.NewInt(1)
-		again, failed := measureGas(ctx, node, paying, most, block)
+		again, failed := measureGas(ctx, node, paying, most, on)
 		if failed != nil && !errors.As(failed, &refused) {
 			return nil, failed
 		}
@@ -102,7 +101,7 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, 
 		return nil, err
 	}
 	if len(used.Execute) > 0 {
-		if used.Call, err = simulateCallGas(ctx, node, op.Sender, used, block); err != nil {
+		if used.Call, err = simulateCallGas(ctx, node, op.Sender, used, on); err != nil {
 			return nil, err
 		}
 	}
@@ -119,7 +118,7 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, 
 	// AA24 confirms limits that were measured, as the EntryPoint checks them
 	// first. It says nothing of one that comes from floor.
 	for try := 1; ; try++ {
-		confirmed, err := measureGas(ctx, node, op, gas, block)
+		confirmed, err := measureGas(ctx, node, op, gas, on)
 		if err == nil && (!confirmed.OutOfGas || used.OutOfGas) {
 			break
 		}
@@ -137,7 +136,7 @@ func EstimateGas(ctx context.Context, node *eth.Client, op aa.Op, expect floor, 
 // measureSent runs an operation exactly as it was sent. If it passes
 // validation, its signature is real and the trace shows the true cost.
 // Otherwise the result is nil.
-func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) (*aa.Usage, error) {
+func measureSent(ctx context.Context, node *eth.Client, op aa.Op, on state) (*aa.Usage, error) {
 	validation, execution := limits(op)
 	if op.VerificationGasLimit.Sign() == 0 || op.PreVerificationGas.Sign() == 0 || op.MaxFeePerGas.Sign() == 0 ||
 		op.MaxPriorityFeePerGas.Cmp(op.MaxFeePerGas) > 0 || validation.Cmp(big.NewInt(MaxValidationGas)) > 0 {
@@ -147,7 +146,7 @@ func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) 
 	if most := big.NewInt(maxCallGas + maxPostOpGas); execution.Cmp(most) > 0 {
 		execution = most
 	}
-	trace, err := traceHandleOps(ctx, node, op, validation.Uint64()+execution.Uint64(), block, sender{address: zeroAddress}, feesOf(op))
+	trace, err := traceHandleOps(ctx, node, op, validation.Uint64()+execution.Uint64(), on, sender{address: zeroAddress}, feesOf(op))
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +160,7 @@ func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) 
 	}
 	// A call that failed may only have had too low a limit.
 	if len(used.Execute) > 0 {
-		if used.Call, err = simulateCallGas(ctx, node, op.Sender, used, block); err != nil {
+		if used.Call, err = simulateCallGas(ctx, node, op.Sender, used, on); err != nil {
 			return nil, err
 		}
 	}
@@ -170,10 +169,10 @@ func measureSent(ctx context.Context, node *eth.Client, op aa.Op, block string) 
 
 // measureGas runs an operation within the given limits. One that offers a fee
 // need not be able to pay it.
-func measureGas(ctx context.Context, node *eth.Client, op aa.Op, gas aa.Gas, block string) (*aa.Usage, error) {
+func measureGas(ctx context.Context, node *eth.Client, op aa.Op, gas aa.Gas, on state) (*aa.Usage, error) {
 	op = op.WithGas(gas)
 	use := min(gas.Verification+gas.PaymasterVerification, MaxValidationGas) + gas.Call + gas.PostOp
-	trace, err := traceHandleOps(ctx, node, op, use, block, sender{address: zeroAddress}, eth.Fees{})
+	trace, err := traceHandleOps(ctx, node, op, use, on, sender{address: zeroAddress}, eth.Fees{})
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +181,7 @@ func measureGas(ctx context.Context, node *eth.Client, op aa.Op, gas aa.Gas, blo
 
 // simulateCallGas returns the gas the account uses to execute an operation
 // that the trace did not get to. The account is created first if need be.
-func simulateCallGas(ctx context.Context, node *eth.Client, sender string, used *aa.Usage, block string) (uint64, error) {
+func simulateCallGas(ctx context.Context, node *eth.Client, sender string, used *aa.Usage, on state) (uint64, error) {
 	intrinsic := aa.IntrinsicGas(used.Execute)
 	type call map[string]string
 	var calls []call
@@ -202,9 +201,11 @@ func simulateCallGas(ctx context.Context, node *eth.Client, sender string, used 
 			Error      *eth.Error `json:"error"`
 		} `json:"calls"`
 	}
-	err := node.Call(ctx, &blocks, "eth_simulateV1", map[string]any{
-		"blockStateCalls": []any{map[string]any{"calls": calls}},
-	}, block)
+	simulated := map[string]any{"calls": calls}
+	if len(on.changed) > 0 {
+		simulated["stateOverrides"] = on.changed
+	}
+	err := node.Call(ctx, &blocks, "eth_simulateV1", map[string]any{"blockStateCalls": []any{simulated}}, on.block)
 	if err != nil {
 		return 0, err
 	}

@@ -6,16 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"strings"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/account"
 	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 )
 
 // EntryPoint is the canonical v0.7 EntryPoint, the only one supported.
-const EntryPoint = "0x0000000071727de22e5e9d8baf0edac6f37da032"
+const EntryPoint = account.EntryPoint
 
 const (
 	zeroAddress = "0x0000000000000000000000000000000000000000"
@@ -59,7 +61,7 @@ func traceValidation(ctx context.Context, node *eth.Client, op aa.Op, block stri
 		return nil, tooMuchValidation
 	}
 	// Enough for validation, not for a large execution.
-	trace, err := traceHandleOps(ctx, node, op, limit.Uint64(), block, from, price)
+	trace, err := traceHandleOps(ctx, node, op, limit.Uint64(), state{block: block}, from, price)
 	if err == nil && trace.Size > maxTraced {
 		err = tooMuchData
 	}
@@ -72,7 +74,7 @@ func traceValidation(ctx context.Context, node *eth.Client, op aa.Op, block stri
 func (b *Bundler) checkRules(ctx context.Context, op aa.Op, block string, from sender, price eth.Fees) (map[string]bool, error) {
 	limit, _ := limits(op)
 	trace := &aa.RuleTrace{}
-	err := b.node.Call(ctx, trace, "debug_traceCall", handleOpsCall(op, limit.Uint64(), from, price), block, traceOptions(aa.RuleTracer, from.borrower()))
+	err := b.node.Call(ctx, trace, "debug_traceCall", handleOpsCall(op, limit.Uint64(), from, price), block, traceOptions(aa.RuleTracer, from.borrower(), nil))
 	var e *eth.Error
 	if errors.As(err, &e) && strings.Contains(e.Message, "limit of recorded preimage bytes") || errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, tooMuchData // for the node, or for eth.Client
@@ -117,18 +119,17 @@ var tooMuchData = &aa.Rejection{Code: aa.RoleConflict, Message: "validation uses
 
 var tooManyCalls = &aa.Rejection{Code: aa.InvalidFields, Message: "the operation makes more calls than can be simulated"}
 
-// traceHandleOps traces handleOps([op], 0x0) on the state after a block, with
-// gas for the operation to use the given amount. In a free transaction an
-// operation may offer less than the base fee, and its sender is given 1 QMS to
-// pay with.
-func traceHandleOps(ctx context.Context, node *eth.Client, op aa.Op, use uint64, block string, from sender, price eth.Fees) (*eth.Call, error) {
+// traceHandleOps traces handleOps([op], 0x0) on a state, with gas for the
+// operation to use the given amount. In a free transaction an operation may
+// offer less than the base fee, and its sender is given 1 QMS to pay with.
+func traceHandleOps(ctx context.Context, node *eth.Client, op aa.Op, use uint64, on state, from sender, price eth.Fees) (*eth.Call, error) {
 	lent := from.borrower()
 	if price.Max == 0 && op.MaxFeePerGas.Sign() > 0 {
 		lent = op.Sender
 	}
 
 	trace := &eth.Call{}
-	err := node.Call(ctx, trace, "debug_traceCall", handleOpsCall(op, use, from, price), block, traceOptions(eth.Tracer, lent))
+	err := node.Call(ctx, trace, "debug_traceCall", handleOpsCall(op, use, from, price), on.block, traceOptions(eth.Tracer, lent, on.changed))
 	if err == nil && trace.Truncated {
 		err = tooManyCalls
 	}
@@ -143,15 +144,25 @@ func (s sender) borrower() string {
 	return ""
 }
 
-// traceOptions has a trace made with a balance of 1 QMS for an address, unless
-// that is empty.
-func traceOptions(tracer map[string]string, lent string) map[string]any {
+// traceOptions has a trace made with the overrides, and with a balance of 1 QMS
+// for an address that has none among them, unless that is empty.
+func traceOptions(tracer map[string]string, lent string, changed overrides) map[string]any {
 	options := map[string]any{}
 	for k, v := range tracer {
 		options[k] = v
 	}
+	all := overrides{}
 	if lent != "" {
-		options["stateOverrides"] = map[string]any{lent: map[string]string{"balance": "0xde0b6b3a7640000"}}
+		all[lent] = map[string]any{"balance": "0xde0b6b3a7640000"}
+	}
+	for address, fields := range changed {
+		if all[address] == nil {
+			all[address] = map[string]any{}
+		}
+		maps.Copy(all[address], fields)
+	}
+	if len(all) > 0 {
+		options["stateOverrides"] = all
 	}
 	return options
 }

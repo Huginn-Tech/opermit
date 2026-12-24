@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/bundle"
@@ -30,6 +32,7 @@ type opPage struct {
 	store.Related
 	Attempts  []store.Op        // every record with this hash, oldest first; nil for a single one
 	Fields    map[string]string // of the user operation, as the RPC names them
+	Moved     transfers
 	finalized int64
 }
 
@@ -60,7 +63,12 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	var ops []store.Op
 	if at == "" {
 		ops, err = s.db.OpsByHash(r.Context(), hash)
-	} else if index, bad := strconv.ParseUint(at, 10, 31); bad == nil {
+	} else {
+		index, bad := strconv.ParseUint(at, 10, 31)
+		if bad != nil {
+			s.missing(w, r, "User operation", hash, "This is not an index.")
+			return
+		}
 		ops, err = s.db.OpAt(r.Context(), hash, int32(index))
 	}
 	switch {
@@ -90,6 +98,10 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if p.Moved, err = s.transfers(r.Context(), p.Op); err != nil {
+		s.fail(w, err)
+		return
+	}
 	json.Unmarshal(p.UserOp, &p.Fields)
 	s.render(w, r, http.StatusOK, "op", page{
 		Title: "Operation " + short(p.Hash) + " · Cupel", Heading: "User operation", Menu: "Operations", Data: p, Status: status,
@@ -116,8 +128,6 @@ func (p opPage) Simulated() bool {
 
 // Charged reports whether the operation paid for gas of its own.
 func (p opPage) Charged() bool { return p.Included() && p.GasUsed > 0 }
-
-// ---------- what happened ----------
 
 // Meaning says what the reason means and what it was about.
 func (p opPage) Meaning() []template.HTML {
@@ -184,14 +194,13 @@ func (p opPage) Followed() []template.HTML {
 // ValidationShare is the part of the gas used that validation took.
 func (p opPage) ValidationShare() string { return pct(float64(p.ValidationGas), float64(p.GasUsed)) }
 
-// ---------- the call ----------
-
 // asked is one call the account was asked to make. Text stands for one that
 // has nothing to show.
 type asked struct {
 	Text  string
 	Own   bool // a function of the account itself
 	To    string
+	Self  bool   // To is the account
 	Value string // wei
 	Data  []byte
 }
@@ -218,7 +227,7 @@ func (p opPage) requests(limit int) []asked {
 	}
 	var all []asked
 	for _, inner := range aa.InnerCalls(data, limit) {
-		all = append(all, asked{To: inner.To, Value: inner.Value, Data: inner.Data})
+		all = append(all, asked{To: inner.To, Self: inner.To == p.Sender, Value: inner.Value, Data: inner.Data})
 	}
 	if all == nil { // the calls of a batch that could not be told apart
 		return []asked{{Text: plural(c.Count, "call"), Value: c.Value}}
@@ -242,7 +251,12 @@ func (p opPage) Folded() bool { return p.Calls() > 1 && time.Since(p.Time) < tim
 // AccountFunction is the function of the account that was called.
 func (p opPage) AccountFunction() string { return asked{Data: p.callData()}.Function() }
 
-func (c asked) selector() string { return aa.InnerCall{Data: c.Data}.Selector() }
+func (c asked) selector() string {
+	if c.Message() != "" {
+		return ""
+	}
+	return aa.InnerCall{Data: c.Data}.Selector()
+}
 
 // Name is the function without its arguments, empty when it is not known.
 func (c asked) Name() string { return aa.Function(c.selector()) }
@@ -250,7 +264,24 @@ func (c asked) Name() string { return aa.Function(c.selector()) }
 // Function is the function with the types of its arguments, or its selector.
 func (c asked) Function() string { return cmp.Or(aa.Functions[c.selector()], c.selector()) }
 
-func (c asked) Args() []aa.Argument { return aa.Arguments(c.Data) }
+func (c asked) Args() []aa.Argument {
+	if c.Message() != "" {
+		return nil
+	}
+	return aa.Arguments(c.Data)
+}
+
+// identity returns the data it is called with: a call that only says something.
+const identity = "0x0000000000000000000000000000000000000004"
+
+// Message is the text sent to identity, empty when it is not one short line.
+func (c asked) Message() string {
+	text := string(c.Data)
+	if c.To != identity || len(text) > 100 || strings.ContainsFunc(text, func(r rune) bool { return r == utf8.RuneError || !unicode.IsPrint(r) }) {
+		return ""
+	}
+	return text
+}
 
 // Sends reports whether the call moves an amount.
 func (c asked) Sends() bool { return c.Value != "" && c.Value != "0" }
@@ -274,8 +305,6 @@ func (c asked) Argument(kind, value string) template.HTML {
 	return template.HTML(`<span class="mono">` + value + `</span>`) // hex
 }
 
-// ---------- facts ----------
-
 // Precompiles are the precompiled contracts that validation called.
 func (p opPage) Precompiles() []aa.CallStat {
 	var all []aa.CallStat
@@ -286,6 +315,8 @@ func (p opPage) Precompiles() []aa.CallStat {
 	}
 	return all
 }
+
+const accountCode = `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
 
 // Checked says who checked the signature, or is empty. The scheme is known of a
 // signature that was accepted.
@@ -303,7 +334,7 @@ func (p opPage) Checked() template.HTML {
 	case p.Verifier != "":
 		return address(p.Verifier, "contract", "copy")
 	case p.OwnCode():
-		return `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
+		return accountCode
 	case !p.Included() && len(p.ValidationCalls) > 0 && p.VerifierElsewhere && p.Drawn():
 		return `<span class="dim" data-tip="The verifier was not called">Verifier not reached</span>`
 	case !p.Included() && len(p.ValidationCalls) > 0 && p.VerifierElsewhere:
@@ -333,24 +364,11 @@ func (p opPage) Price() string {
 	return cost.Quo(cost, big.NewInt(p.GasUsed)).String()
 }
 
-// bundleFee is what the bundler paid for the transaction, in wei.
-func bundleFee(o store.Op) string {
-	price, ok := new(big.Int).SetString(o.GasPrice, 10)
-	if !ok {
-		return ""
-	}
-	return price.Mul(price, big.NewInt(o.BundleGas)).String()
-}
-
-func (p opPage) BundleFee() string { return bundleFee(p.Op) }
-
-// ---------- gas ----------
-
 // gasRow is one phase of the operation, or one call of its validation.
 type gasRow struct {
 	Name  string
 	Used  int64
-	Of    int64 // all gas the operation used; 0 when it was not charged
+	Of    int64 // all gas the bars are a share of
 	Limit int64 // of the same gas, or 0
 	Tone  string
 	Class string
@@ -360,12 +378,16 @@ type gasRow struct {
 	page   *opPage
 }
 
+// Bar draws the share, which a screen reader is told in figures.
 func (g gasRow) Bar() template.HTML {
+	tone := g.Tone
 	if g.Call != nil {
-		return drawBar(g.Used, g.Of, g.Tone+" thin")
+		tone += " thin"
 	}
-	return drawBar(g.Used, g.Of, g.Tone)
+	return drawBar(g.Used, g.Of, tone) + `<span class="vh">` + template.HTML(g.Share()) + `</span>`
 }
+
+func (g gasRow) Share() string { return pct(float64(g.Used), float64(g.Of)) }
 
 func (g gasRow) OfLimit() string { return pct(float64(g.Used), float64(g.Limit)) }
 
@@ -398,10 +420,10 @@ func (g gasRow) What() template.HTML {
 		return "precompile"
 	case c.Selector == "" && c.To == g.page.EntryPoint:
 		return "prefund"
-	case c.Selector == "":
-		return ""
 	case aa.DataOnly(c.To):
 		return `<span data-tip="Called with data only, without a function selector">data only</span>`
+	case c.Selector == "":
+		return ""
 	default:
 		return template.HTML(`<span class="mono">` + escaped(cmp.Or(aa.Function(c.Selector), c.Selector)) + `</span>`)
 	}
@@ -434,13 +456,16 @@ func (p opPage) usedUp() int64 {
 // GasRows are the phases, which add up to the gas used, and under validation
 // the calls it made. A limit stands only where it covers the same gas: before
 // version 0.7 one limit was for several phases, and a new account's creation
-// counts against the limit of its validation.
+// counts against the limit of its validation. The bars show the share of the gas
+// used, or of the validation when the operation was not charged.
 func (p opPage) GasRows() []gasRow {
 	var rows []gasRow
+	of := p.GasUsed
+	if !p.Charged() {
+		of = p.ValidationGas + p.PaymasterValidationGas
+	}
 	add := func(g gasRow) {
-		if p.Charged() {
-			g.Of = p.GasUsed
-		}
+		g.Of = of
 		if g.Used > g.Limit {
 			g.Limit = 0
 		}
@@ -499,8 +524,6 @@ func callRows(calls []aa.CallStat, tone string) []gasRow {
 func (p opPage) Limited() bool {
 	return slices.ContainsFunc(p.GasRows(), func(g gasRow) bool { return g.Limit > 0 })
 }
-
-// ---------- data ----------
 
 type field struct{ Name, Value string }
 
@@ -563,21 +586,23 @@ func (p opPage) Curls(base string) []string {
 
 // JSON is the operation as the API returns it.
 func (p opPage) JSON() string {
+	o := operations([]store.Op{p.Op}, p.finalized, true)[0]
+	o.TokenTransfers, o.TokenTransferCount = p.Moved.List, p.Moved.Total
 	var b bytes.Buffer
 	e := json.NewEncoder(&b)
 	e.SetEscapeHTML(false)
 	e.SetIndent("", "  ")
-	e.Encode(operations([]store.Op{p.Op}, p.finalized, true)[0])
+	e.Encode(o)
 	return strings.TrimSpace(b.String())
 }
 
 var (
-	callLines = regexp.MustCompile(`\{\s+("to"[^{}]*?)\s+\}`)
+	callLines = regexp.MustCompile(`\{\s+("to(?:ken)?"[^{}]*?)\s+\}`)
 	longBytes = regexp.MustCompile(`(0x[0-9a-f]{24})[0-9a-f]{33,}([0-9a-f]{8})(&#34;,?)`)
 )
 
-// Pretty is the same to read: a line for each validation call, and long bytes
-// cut, with their length beside them.
+// Pretty is the same to read: a line for each validation call and each transfer,
+// and long bytes cut, with their length beside them.
 func (p opPage) Pretty() template.HTML {
 	text := callLines.ReplaceAllStringFunc(p.JSON(), func(call string) string { return strings.Join(strings.Fields(call), " ") })
 	return cutBytes(text)
@@ -590,8 +615,6 @@ func cutBytes(text string) template.HTML {
 		return m[1] + "…" + m[2] + m[3] + " <i>" + num((len(s)-len(m[3])-2)/2) + " bytes</i>"
 	}))
 }
-
-// ---------- not in a block yet ----------
 
 // waitPage is what is known of an operation before a block holds it. The page
 // of the operation takes its place at the same address.
@@ -618,9 +641,9 @@ func (p waitPage) Refusal() *aa.Reason {
 	case strings.HasPrefix(reason, "replaced by "):
 		return &aa.Reason{Label: "Replaced by a later operation", Meaning: "The account sent another operation with the same nonce and a higher fee."}
 	case reason == "expires too soon":
-		return &aa.Reason{Label: "Not included within its valid time"}
-	case strings.HasSuffix(reason, " is banned"), reason == "the node refused its transaction":
-		return &aa.Reason{Label: "Refused by the bundler"}
+		return &aa.Reason{Label: "Not included within its validity period"}
+	case strings.HasPrefix(reason, "0x") && strings.HasSuffix(reason, " is banned"), reason == "the node rejected its transaction":
+		return &aa.Reason{Label: "Rejected by the bundler"}
 	}
 	if known := aa.ReasonOf(aa.Reverted, p.Accepted.Reason); known.Meaning != "" {
 		return &aa.Reason{Label: strings.TrimSuffix(known.Meaning, ".")}
@@ -630,8 +653,6 @@ func (p waitPage) Refusal() *aa.Reason {
 	}
 	return &aa.Reason{Label: "Validation failed"}
 }
-
-// ---------- a bundle, a block ----------
 
 // group is the operations of a bundle or of a block, with their sums.
 type group struct {
@@ -680,8 +701,6 @@ type txPage struct {
 	store.Op
 	group
 }
-
-func (p txPage) BundleFee() string { return bundleFee(p.Op) }
 
 // Why explains the revert of the bundle.
 func (p txPage) Why() *aa.Reason {

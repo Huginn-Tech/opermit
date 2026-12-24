@@ -81,7 +81,7 @@ type steps struct {
 	create, account, paymaster, inner eth.Call // inner is innerHandleOp
 }
 
-var createSender = selector("createSender(bytes)")
+var createSender = Selector("createSender(bytes)")
 
 // readSteps reads only calls the EntryPoint itself makes: a factory could
 // make one further down that looks like a validation.

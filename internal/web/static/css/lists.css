@@ -39,7 +39,7 @@
 .pick.on svg { color: inherit; }
 .pick:has(:focus-visible) { outline: 2px solid var(--link); outline-offset: 1px; }
 .pick.size { width: 204px; }
-.pick.payer { width: 172px; }
+.pick.payer { width: 180px; }
 .pick.entryPoint { width: 206px; }
 .pick.reason { flex: 1 1 100px; min-width: 100px; max-width: 260px; }
 /* without the script the list itself is seen, and a button sends the choice */
@@ -74,6 +74,7 @@
 .held .new { height: 26px; margin-top: 5px; padding: 0 11px; }
 
 .sec:has(+ .held) { margin-bottom: 0; }
+.sec.tabs > .lk { margin-right: -12px; } /* its text ends where the table does */
 .list:has(.tw:last-child) { padding-bottom: 3px; }
 
 /* the column names stay under the bar */
@@ -91,7 +92,7 @@
 .c-version { width: 58px; }
 .c-sig { width: 272px; }
 .c-gas { width: 128px; }
-.c-median { width: 146px; }
+.c-median { width: 138px; }
 .c-fees { width: 110px; }
 .c-point { width: 150px; }
 .c-first { width: 103px; }
@@ -118,7 +119,9 @@
 .blocks-list .c-age { width: 68px; }
 .blocks-list .stat + .stat { margin-left: 14px; }
 
-.reasons .c-reason { width: 340px; }
+.reasons .c-reason { width: 202px; }
+.reasons td:is(.c-reason, .c-meaning) { padding-block: 5px; white-space: normal; }
+.reasons .c-message { width: 342px; }
 .reasons .c-status { width: 100px; }
 .reasons .c-accounts { width: 80px; }
 .reasons .c-ops { width: 92px; }
@@ -127,13 +130,14 @@
 @media (max-width: 1420px) {
   .ranks .opt { position: absolute; clip-path: inset(50%); }
   .held { margin-left: 248px; }
+  .reasons .c-message { display: none; }
+  .reasons .c-reason { width: 340px; }
 }
 @media (max-width: 1380px) {
-  .ranks .c-first, .reasons .c-days { display: none; }
+  .ranks .c-first { display: none; }
 }
 @media (max-width: 1279px) {
   .list :is(.c-days, .reasons .c-accounts), .ranks .glyph { display: none; }
-  .reasons td.c-meaning { padding-block: 5px; white-space: normal; }
 }
 /* down to 1100 px every column has its room, and the names can stay under the
    bar; below it a list scrolls in its card */
@@ -150,7 +154,8 @@
   .held { top: 64px; }
   .held .new { height: 30px; border-color: var(--link); }
   .ranks .c-point, .entrypoints .c-bundlers, .blocks-list :is(.c-tx, .c-used) { display: none; }
-  .accounts .c-sig { width: 198px; }
+  .accounts .c-sig { width: 197px; }
+  .accounts td.c-sig { padding-right: 4px; }
   .accounts .c-gas { width: 120px; }
   .accounts { --min: 942px; }
   .factories, .paymasters, .entrypoints { --min: 860px; }
@@ -161,10 +166,9 @@
   .ranks { --min: 0; }
   .ranks:nth-child(n) .c-name { width: 317px; }
   .ranks .c-name .mono { font-size: 12px; }
-  .ranks .c-name span + .mono, .accounts :is(.c-fees, .c-gas), .entrypoints .c-accounts, .blocks-list .c-bundler { display: none; }
+  .accounts :is(.c-fees, .c-gas), .entrypoints .c-accounts, .blocks-list .c-bundler { display: none; }
   .reasons { --min: 0; }
   .reasons .c-reason { width: 250px; }
-  .reasons td.c-reason { padding-block: 5px; white-space: normal; }
   .reasons .c-last { display: none; }
   .reasons .c-ops { padding-right: 0; }
 }
@@ -172,13 +176,14 @@
 /* A phone: a row becomes two or three lines. */
 @media (max-width: 767px) {
   .tabs .long { display: none; }
+  .sec.tabs > .lk { margin-right: -9px; }
   .filters .seg { display: flex; width: 100%; }
   .filters .seg a { flex: auto; justify-content: center; padding-inline: 6px; }
   .filters .pick:nth-child(n) { flex: 1 1 calc(50% - 4px); min-width: 0; max-width: none; }
   .pick.on .of { display: none; }
   .chips { display: contents; }
   .clear { order: 1; }
-  .clear.none { display: none; }
+  .filters:not(:has(.chip)) .clear { display: none; } /* it would need a line, and every menu has its "all" */
   .held { margin-left: 0; text-align: center; }
 
   .list table:not(.ops), .list table:not(.ops) tbody { display: block; min-width: 0; }
@@ -196,8 +201,8 @@
   .list table:not(.ops) td.empty { display: block; grid-column: 1 / -1; padding: 17px 0 21px; }
 
   .list .ranks td:is(.c-name, .c-ops, .c-last, .c-sig, .c-gas) { display: block; }
+  .ranks:nth-child(n) .c-name { width: auto; }
   .ranks .c-name { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; }
-  .ranks .c-name span + .mono { display: none; }
   .ranks td.c-ops { text-align: left; }
   .ranks td.c-ops::before { content: "Operations "; font-weight: 400; color: var(--ink3); }
   .ranks .c-last { order: 1; }
@@ -211,9 +216,14 @@
   .blocks-list .c-op { order: 3; }
 
   .list .reasons td:is(.c-reason, .c-meaning, .c-status, .c-ops, .c-last) { display: block; }
-  .reasons .c-reason { white-space: normal; }
   .reasons .c-ops { order: 1; }
-  .reasons .c-meaning { order: 2; grid-column: 1 / -1; white-space: normal; }
+  .reasons .c-meaning { order: 2; grid-column: 1 / -1; }
   .reasons .c-status { order: 3; }
   .reasons .c-last { order: 4; }
+
+  /* the matches of a search: the match has the room that the others leave */
+  .found { table-layout: auto; }
+  .found :is(th, td) { width: 1px; }
+  .found :is(th, td):nth-child(2) { width: 100%; max-width: 0; }
 }
+@media (max-width: 359px) { .found:has(.mono) td:last-child { max-width: 78px; } } /* a hash before its note */

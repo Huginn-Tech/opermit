@@ -36,7 +36,7 @@ func (s Stake) Covers(least Stake) bool {
 	return s.Wei != nil && s.Wei.Cmp(least.Wei) >= 0 && s.Delay >= least.Delay
 }
 
-var getDepositInfo = selector("getDepositInfo(address)")
+var getDepositInfo = Selector("getDepositInfo(address)")
 
 // StakeQuery is the input of the call that asks the EntryPoint for a stake.
 func StakeQuery(address string) string { return getDepositInfo + padded(address) }
@@ -177,8 +177,8 @@ func (o opcode) assigned() bool {
 }
 
 var (
-	depositTo      = selector("depositTo(address)")
-	incrementNonce = selector("incrementNonce(uint192)")
+	depositTo      = Selector("depositTo(address)")
+	incrementNonce = Selector("incrementNonce(uint192)")
 )
 
 // CheckRules returns a Rejection for the first rule of ERC-7562 that the

@@ -75,7 +75,7 @@ func TestRecordEstimates(t *testing.T) {
 				log := &recorder{}
 				node := eth.New(url)
 				node.HTTP.Transport = log
-				gas, err := EstimateGas(context.Background(), node, parsed, atLeast(knownFor(kind, use)), rec.Block)
+				gas, err := EstimateGas(context.Background(), node, parsed, atLeast(knownFor(kind, use)), state{block: rec.Block})
 				var r *aa.Rejection
 				switch {
 				case errors.As(err, &r):

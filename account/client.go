@@ -25,6 +25,9 @@ const (
 	maxFee = 100_000_000_000
 )
 
+// creationGas is a little more than the operation needs that creates an account.
+const creationGas = 8_000_000
+
 // Client reads the chain from a node and sends operations to a bundler. It
 // trusts neither with a key, a hash or an address.
 type Client struct {
@@ -47,7 +50,7 @@ func reached(c *eth.Client, err error) error {
 	if err == nil || errors.As(err, &answered) {
 		return err
 	}
-	return fmt.Errorf("no usable answer from %s: %w", c.URL, err)
+	return fmt.Errorf("no usable response from %s: %w", c.URL, err)
 }
 
 // State is what the chain says of an account.
@@ -202,6 +205,17 @@ func (c *Client) Prepare(ctx context.Context, a *Account, calls ...Call) (*Opera
 		}
 		return n.Add(n, spent).Sub(n, s.Balance)
 	}
+	// Rounded up to 0.0001 QMS, which also leaves room for the price to rise.
+	unfunded := func(n *big.Int, refused error) error {
+		step := big.NewInt(1e14)
+		n.Div(n, step).Add(n, big.NewInt(1)).Mul(n, step)
+		return &Unfunded{a.Address, n, refused}
+	}
+	// An estimate would only say that the first call reverts. Later ones can
+	// send what the calls before them brought in.
+	if len(calls) > 0 && calls[0].value().Cmp(s.Balance) > 0 {
+		return nil, unfunded(missing(withFees(op.WithGas(aa.Gas{Verification: creationGas}), fees)), nil)
+	}
 	own := withFees(op, fees)
 	funded := s.Balance.Sign() > 0 || s.Deposit.Sign() > 0
 	if funded {
@@ -233,11 +247,7 @@ func (c *Client) Prepare(ctx context.Context, a *Account, calls ...Call) (*Opera
 			return nil, err
 		}
 	}
-	// Rounded up to 0.0001 QMS, which also leaves room for the price to rise.
-	const step = 1e14
-	n := missing(own)
-	n.Add(n, big.NewInt(step-1)).Div(n, big.NewInt(step)).Mul(n, big.NewInt(step))
-	return nil, &Unfunded{a.Address, n, refused}
+	return nil, unfunded(missing(own), refused)
 }
 
 const methodNotFound = -32601
@@ -360,13 +370,17 @@ func (c *Client) Send(ctx context.Context, o *Operation) error {
 		var e *eth.Error
 		switch {
 		case err == nil && !strings.EqualFold(hash, o.Hash):
-			return fmt.Errorf("%s took the operation under another hash, %q", c.bundler.URL, hash)
+			return fmt.Errorf("%s accepted the operation under another hash, %q", c.bundler.URL, hash)
 		case err == nil || errors.As(err, &e) && e.Code != internalError:
 			return err
-		case try == 3:
-			return fmt.Errorf("%w. The bundler may have operation %s all the same: look it up before you send again", err, o.Hash)
+		case try < 3:
+			select {
+			case <-time.After(2 * time.Second):
+				continue
+			case <-ctx.Done():
+			}
 		}
-		time.Sleep(2 * time.Second)
+		return fmt.Errorf("%w. The bundler may still have operation %s: look it up before you send again", err, o.Hash)
 	}
 }
 
@@ -392,7 +406,7 @@ func poll(ctx context.Context, ask func() (bool, error)) error {
 // Receipt is the outcome of an included operation.
 type Receipt struct {
 	Success bool     `json:"success"`
-	Reason  string   `json:"reason"`
+	Reason  string   `json:"reason"` // why its call failed, in words
 	GasUsed eth.Uint `json:"actualGasUsed"`
 	Tx      struct {
 		Hash  string   `json:"transactionHash"`
@@ -407,7 +421,7 @@ func (c *Client) Wait(ctx context.Context, o *Operation) (*Receipt, error) {
 	var dropped error
 	err := poll(ctx, func() (bool, error) {
 		err := call(ctx, c.bundler, &r, "eth_getUserOperationReceipt", o.Hash)
-		if err == nil && r == nil {
+		if r == nil { // Cupel answers with an error, others may not
 			dropped = c.dropped(ctx, o.Hash)
 		}
 		return err == nil && r != nil || dropped != nil, err
@@ -415,36 +429,69 @@ func (c *Client) Wait(ctx context.Context, o *Operation) (*Receipt, error) {
 	if err = cmp.Or(dropped, err); err != nil {
 		return nil, err
 	}
+	if !r.Success { // ERC-7769 has the bytes the call reverted with, so none when it ran out of gas
+		_, reason := aa.DecodeRevert(eth.Bytes(r.Reason))
+		if reason == "" {
+			if known := c.lookUp(ctx, o.Hash).Operations; len(known) > 0 {
+				reason = known[0].Reason
+			}
+		}
+		r.Reason = cmp.Or(reason, "it gave no reason")
+	}
 	return r, poll(ctx, func() (bool, error) {
 		out, err := c.read(ctx, nonce(o.op.Sender))
 		return err == nil && number(out[0]).Cmp(o.op.Nonce) > 0, err
 	})
 }
 
+// site is the address of the Cupel that the bundler belongs to, or "" for
+// another bundler.
+func (c *Client) site() string {
+	site, ok := strings.CutSuffix(c.bundler.URL, "/rpc")
+	if !ok {
+		return ""
+	}
+	return site
+}
+
+// Page returns the address of the page about an operation, or "" if the bundler
+// is not a Cupel.
+func (c *Client) Page(hash string) string {
+	if site := c.site(); site != "" {
+		return site + "/op/" + hash
+	}
+	return ""
+}
+
 // ErrDropped is the error for an operation that the bundler gave up.
 var ErrDropped = errors.New("the bundler dropped the operation")
 
-// dropped asks Cupel's API whether an operation will not be included any more.
-// JSON-RPC has no method for that, so of other bundlers it says nothing.
-func (c *Client) dropped(ctx context.Context, hash string) error {
-	site, ok := strings.CutSuffix(c.bundler.URL, "/rpc")
-	if !ok {
-		return nil
+// lookUp asks Cupel's API what became of an operation. JSON-RPC has no method
+// for that, so of other bundlers it says nothing.
+func (c *Client) lookUp(ctx context.Context, hash string) (reply struct {
+	Operations []struct{ Reason string }
+	Pool       struct{ State, Reason string }
+}) {
+	site := c.site()
+	if site == "" {
+		return
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, site+"/api/v1/operations/"+hash, nil)
 	if err != nil {
-		return nil
+		return
 	}
 	res, err := c.bundler.HTTP.Do(req)
 	if err != nil {
-		return nil
+		return
 	}
 	defer res.Body.Close()
-	var reply struct {
-		Pool struct{ State, Reason string }
-	}
-	json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&reply)
-	if p := reply.Pool; p.State == "dropped" || p.State == "failed" {
+	json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&reply)
+	return
+}
+
+// dropped reports whether an operation will not be included any more.
+func (c *Client) dropped(ctx context.Context, hash string) error {
+	if p := c.lookUp(ctx, hash).Pool; p.State == "dropped" || p.State == "failed" {
 		return fmt.Errorf("%w: %s", ErrDropped, p.Reason)
 	}
 	return nil

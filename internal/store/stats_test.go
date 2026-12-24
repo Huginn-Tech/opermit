@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
@@ -21,7 +22,8 @@ func TestStats(t *testing.T) {
 		`update ops set gas_used = 2 * validation_gas where outcome <> 'reverted'`,
 		`update ops set validation_calls = '[{"to": "0x01", "name": "ecrecover", "count": 1, "gas": 3}]' where tx_hash in ('0x0', '0x1')`,
 		`update ops set validation_calls = '[{"to": "0x01", "name": "ecrecover", "count": 4, "gas": 3}, {"to": "x", "count": 1, "gas": 3}]' where tx_hash = '0x2'`,
-		`update ops set verifier = 'v', scheme = 'ML-DSA-44' where tx_hash = '0x3'`,
+		`update ops set verifier = 'v', scheme = 'ML-DSA-44',
+			validation_calls = '[{"to": "v", "count": 1, "gas": 100}, {"to": "key", "count": 1, "gas": 30}]' where tx_hash = '0x3'`,
 	} {
 		if _, err := db.pool.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -32,32 +34,33 @@ func TestStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Ops != 5 || v.OpsToday != 4 || v.Accounts != 3 || v.ByAccount != 3 || v.ByPaymaster != 1 || v.NotCharged != 1 || Share(v.ValidationGas, v.GasUsed) != 50 {
+	if v.Ops != 5 || v.OpsToday != 4 || v.Accounts != 3 || v.ByAccount != 3 || v.ByPaymaster != 1 || v.NotCharged != 1 || v.PostQuantum != 1 || Share(v.ValidationGas, v.GasUsed) != 50 {
 		t.Errorf("overview: %+v", v)
 	}
-	inDays, first := 0, 0
+	inDays, first, postQuantum := 0, 0, 0
 	for _, d := range v.Days {
 		inDays += d.Ops
 		first += d.Accounts
+		postQuantum += d.PostQuantum
 	}
-	if len(v.Days) != Days || inDays != 4 || first != 2 {
-		t.Errorf("%d days with %d operations and %d new accounts", len(v.Days), inDays, first)
+	if len(v.Days) != Days || inDays != 4 || first != 2 || postQuantum != 1 {
+		t.Errorf("%d days with %d operations, %d new accounts and %d post-quantum signatures", len(v.Days), inDays, first, postQuantum)
 	}
 
 	sizes, err := db.Sizes(ctx, Filter{})
 	if err != nil || len(sizes) != 2 {
 		t.Fatalf("sizes: %+v, %v", sizes, err)
 	}
-	if s := sizes[0]; s.Bytes != 2420 || s.Ops != 1 || s.Median != 129 || s.Verifier != "v" || s.Scheme != aa.MLDSA44 || s.Share != 64.5 {
+	if s := sizes[0]; s.Bytes != 2420 || s.Ops != 1 || s.Median != 129 || s.Verifier != "v" || s.Scheme != aa.MLDSA44 || s.Share != 64.5 || s.InVerifier != 100 || s.InAccount != 29 {
 		t.Errorf("2,420 bytes: %+v", s)
 	}
 	s := sizes[1]
 	if s.Ops != 3 || s.Accounts != 2 || s.Low != 10 || s.Median != 21 || s.High != 40 || s.OwnCode ||
-		s.Latest.TxHash != "0x2" || s.Lowest.TxHash != "0x0" || s.Highest.TxHash != "0x1" ||
+		s.InVerifier != 0 || s.InAccount != 0 || s.Latest.TxHash != "0x2" ||
 		!reflect.DeepEqual(s.Precompiles, []Precompile{{"ecrecover", 1, 4}}) {
 		t.Errorf("65 bytes: %+v", s)
 	}
-	if of, err := db.Sizes(ctx, Filter{EntryPoint: "e", Sender: "a"}); err != nil || len(of) != 1 || of[0].Median != 25 || !of[0].OwnCode || of[0].Share != 100 {
+	if of, err := db.Sizes(ctx, Filter{EntryPoint: "e", Sender: "a"}); err != nil || len(of) != 1 || of[0].Median != 25 || !of[0].OwnCode || of[0].InAccount != 25 || of[0].Share != 100 {
 		t.Errorf("sizes of an account: %+v, %v", of, err)
 	}
 	if none, err := db.Sizes(ctx, Filter{Sender: "nobody"}); err != nil || len(none) != 0 {
@@ -110,10 +113,30 @@ func TestStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	bent, err := db.Overview(ctx)
-	if err != nil || bent.ValidationGas != v.ValidationGas+16_777_216 || bent.GasUsed != v.GasUsed+16_777_216 || bent.Days[Days-1].GasUsed != v.Days[Days-1].GasUsed+16_777_216 {
+	if err != nil || bent.ValidationGas != v.ValidationGas+16_777_216 || bent.GasUsed != v.GasUsed+16_777_216 {
 		t.Errorf("reported gas: %+v, %v", bent, err)
+	}
+	// Nor does a reported fee.
+	if _, err := db.pool.Exec(ctx, `update ops set gas_cost = 1e70 where tx_hash = '0x5'`); err != nil {
+		t.Fatal(err)
+	}
+	const most = "167772160000000001" // a whole transaction at 10 gwei, and the other operation
+	if p, err := db.Rank(ctx, "account"); err != nil || !slices.ContainsFunc(p, func(p Party) bool { return p.Address == "x" && p.Fees == most }) {
+		t.Errorf("rank with a reported fee: %+v, %v", p, err)
+	}
+	if v, err := db.Address(ctx, Filter{Sender: "x"}); err != nil || v.Fees != most {
+		t.Errorf("address with a reported fee: %s, %v", v.Fees, err)
 	}
 	if of, err := db.Sizes(ctx, Filter{Sender: "x"}); err != nil || of[0].Median != 16_777_216 || of[0].Gas != 2*16_777_216 {
 		t.Errorf("sizes with reported gas: %+v, %v", of, err)
+	}
+
+	// The gas of a verifier is unknown when the list of calls ends before it.
+	if _, err := db.pool.Exec(ctx, `update ops set verifier = 'v', validation_calls = case tx_hash
+		when '0x5' then '[{"to": "v", "count": 1, "gas": 100}]' else '[{"to": "", "name": "Other calls", "count": 1, "gas": 400}]' end::jsonb where sender = 'x'`); err != nil {
+		t.Fatal(err)
+	}
+	if of, err := db.Sizes(ctx, Filter{Sender: "x"}); err != nil || of[0].InVerifier != 0 || of[0].InAccount != 0 {
+		t.Errorf("sizes with a verifier not in the list: %+v, %v", of, err)
 	}
 }

@@ -1,27 +1,15 @@
 {{define "main"}}{{with .Data}}
 <div class="ways">
   <p>ERC-4337 <a class="lk" href="/api#rest">REST API</a>, <a class="lk" href="/api#rpc">Read RPC</a>, <a class="lk" href="/api#bundler">Bundler</a></p>
-  <p>RPC <span class="mono">{{.Host}}/rpc</span>{{copy (print $.Base "/rpc") "RPC address"}}</p>
+  <p>RPC <span class="mono">{{.Host}}/rpc</span>{{copy (print $.Base "/rpc") "RPC URL"}}</p>
 </div>
 
 <section class="figs totals" aria-label="Totals">
-  <div id="fig-operations" data-live="ops">
-    <h2 data-tip="An operation sent in two bundles counts twice">User operations</h2>
-    <p class="fig"><a href="/operations"><span data-n="operations">{{num .Ops}}</span><small>{{num .OpsToday}} in 24h</small><span class="trend">{{.Trends.Ops}}</span></a></p>
+  {{range .Totals}}<div id="fig-{{.ID}}" data-live="ops">
+    <h2 data-tip="{{.Tip}}">{{.Name}}</h2>
+    <p class="fig"><a href="{{.Href}}" aria-label="{{.Name}} {{num .N}}, {{.Note}}"><span class="now"><span data-n="{{.ID}}">{{num .N}}</span><small>{{.Note}}</small></span><span class="trend">{{.Trend}}</span></a></p>
   </div>
-  <div id="fig-accounts" data-live="ops">
-    <h2 data-tip="Active: sent a user operation in the last 24 hours">Accounts</h2>
-    <p class="fig"><a href="/accounts"><span data-n="accounts">{{num .Accounts}}</span><small>{{num .AccountsToday}} in 24h</small><span class="trend">{{.Trends.Accounts}}</span></a></p>
-  </div>
-  <div id="fig-sponsored" data-live="ops">
-    <h2 data-tip="Fee paid by a paymaster">Sponsored operations</h2>
-    <p class="fig"><a href="/operations?payer=paymaster"><span data-n="sponsored">{{num .ByPaymaster}}</span><small>{{.Sponsored}}</small><span class="trend">{{.Trends.Sponsored}}</span></a></p>
-  </div>
-  <div id="fig-share" data-live="ops">
-    <h2>Validation gas share</h2>
-    <p class="fig"><a href="/validation"><span data-tip="{{.Gas.Validation}} of {{.Gas.Used}} gas used">{{.Gas.Percent}}</span><small>of gas</small><span class="trend">{{.Trends.Share}}</span></a></p>
-  </div>
-  {{template "part-latest" $}}
+  {{end}}{{template "part-latest" $}}
 </section>
 
 <section class="sheet split l2">
@@ -42,13 +30,13 @@
   </div>
   <div class="even" id="sizes" data-live="ops">
     <header class="sec"><h2>Validation gas by signature size</h2><a class="lk" href="/validation">All {{.SizeCount}}</a></header>
-    <div class="tw"><table class="by-size">
-      <thead><tr><th><span data-tip="Size of the signature, and what checked it">Signature, bytes</span></th>
+    <div class="tw"><table class="by-size" aria-label="Validation gas by signature size">
+      <thead><tr><th><span data-tip="Size of the signature, and its scheme or what checked it">Signature, bytes</span></th>
         <th class="e"><span data-tip="Median validation gas of one included operation">Median</span></th>
         <th class="e"><span data-tip="Share of the validation gas of all included operations">Share</span></th>
         <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>
       <tbody>{{range .Sizes}}
-        <tr data-go data-id="{{.Bytes}}"{{if .Drawn}} class="current"{{end}}>
+        <tr data-go data-id="{{.Bytes}}">
           <td><div class="size"><a class="lk" href="{{.Href}}">{{num .Bytes}}</a>{{.Bar}}<small>{{.Checked}}</small></div></td>
           <td class="e strong">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</td>
           <td class="e">{{.Percent}}</td>
@@ -65,19 +53,18 @@
 
 <section class="sheet split l2">
   <div class="activity">
-    <header class="sec"><h2>Activity</h2><p id="activity-note" data-live="ops"><span class="days" data-tip="{{.Days.Tip}}">{{.Days.Note}}</span><span class="week" data-tip="{{.Week.Tip}}">{{.Week.Note}}</span><span class="hours" data-tip="{{.Hours.Tip}}">{{.Hours.Note}}</span></p>
+    <header class="sec"><h2>Activity</h2><p id="activity-note" data-live="ops"><span class="days" data-tip="{{.Days.Tip}}">{{.Days.Note}}</span><span class="hours" data-tip="{{.Hours.Tip}}">{{.Hours.Note}}</span></p>
       <div class="acts"><div class="seg" role="radiogroup" aria-label="Period">
         <label><input class="vh" type="radio" name="period" autocomplete="off" checked><span class="long">14 days</span><span class="brief">7 days</span></label>
         <label><input class="vh" type="radio" name="period" id="by-hour" autocomplete="off">24 hours</label></div></div></header>
     <div id="activity" data-live="ops">
-      <div class="days">{{.Days.Key}}{{.Days.SVG}}</div>
-      <div class="week">{{.Week.Key}}{{.Week.SVG}}</div>
-      <div class="hours">{{.Hours.Key}}{{.Hours.SVG}}</div>
+      <div class="days">{{.Days.Key}}{{.Days.HTML}}</div>
+      <div class="hours">{{.Hours.Key}}{{.Hours.HTML}}</div>
     </div>
   </div>
   <div class="even" id="reasons" data-live="ops">
     <header class="sec"><h2>Failure reasons</h2><a class="lk" href="/reasons">All {{.ReasonCount}}</a></header>
-    <div class="tw"><table class="by-reason">
+    <div class="tw"><table class="by-reason" aria-label="Failure reasons">
       <thead><tr><th>Reason</th><th class="e">Operations</th><th class="e">Last</th></tr></thead>
       <tbody>{{range .Reasons}}
         <tr data-go data-id="{{.Label}}"><td><a class="lk" href="{{.Href}}" data-tip="{{.Label}}{{with .Meaning}}&#10;{{.}}{{end}}">{{.Label}}</a></td><td class="e">{{num .Ops}}</td><td class="e">{{age .Last}}</td></tr>{{else}}
@@ -93,7 +80,7 @@
   </div>
   <div id="participants" data-live="ops">
     <header class="sec"><h2>Participants</h2></header>
-    <div class="tw"><table class="roles">
+    <div class="tw"><table class="roles" aria-label="Participants">
       <thead><tr><th>Role</th><th class="e">Addresses</th><th class="g"><span data-tip="The address with the most user operations">Most active</span></th><th class="e"><span data-tip="User operations of the most active address">Operations</span></th></tr></thead>
       <tbody>{{range .Roles}}
         <tr data-go data-id="{{.Name}}"><td><a class="lk" href="{{.Href}}">{{.Name}}</a></td><td class="e">{{num .Total}}</td><td class="g">{{address .Address .Role}}</td><td class="e">{{if .Address}}{{num .Ops}}{{else}}{{dash}}{{end}}</td></tr>{{end}}
@@ -104,7 +91,7 @@
     <ul class="ends">{{range .Calls}}
       <li><p><a class="lk" href="{{.Href}}">{{.Name}}</a><span class="dim"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Text}}</span></p>
         <code>{{$.Data.Host}}{{.Path}}</code>
-        <div><span data-tip="{{.Call}}">{{copy .Curl (print "curl command, " .Name) "curl"}}</span><span data-tip="{{$.Base}}{{.Path}}">{{copy (print $.Base .Path) (print "address, " .Name) "URL"}}</span></div></li>{{end}}
+        <div><span data-tip="{{.Call}}">{{copy .Curl (print "curl command, " .Name) "curl"}}</span><span data-tip="{{$.Base}}{{.Path}}">{{copy (print $.Base .Path) (print "URL, " .Name) "URL"}}</span></div></li>{{end}}
     </ul>
   </div>
 </section>

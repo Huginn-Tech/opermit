@@ -2,8 +2,14 @@ package web
 
 import (
 	"html/template"
+	"math/big"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Huginn-Tech/cupel/account"
+	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
 )
 
 // The code of the first operation, as the page shows and copies it. A line has
@@ -20,22 +26,33 @@ OP='"sender":"{sender}",
 rpc() {
   curl -s {endpoint} -H 'content-type: application/json' \
     -d '{"jsonrpc":"2.0","id":1,"method":"'$1'","params":['"$2"']}' |
-    tee /dev/stderr | sed -n 's/.*"result":{\(.*\)}}/,\1/p'
+    tee -a /dev/stderr | sed -n 's/.*"result":{\(.*\)}}/,\1/p'
 }`
 
-const curlGas = `SIG={signature}
+const curlGas = `SIG="{signature}"
 STUB=$(rpc pm_getPaymasterStubData "{$OP},$EP,\"{chainHex}\",{}")
 OP="$OP$(rpc eth_estimateUserOperationGas \
   "{$OP$STUB,\"signature\":\"$SIG\"},$EP")"`
 
-const curlApproval = `OP="$OP$(rpc pm_getPaymasterData "{$OP},$EP,\"{chainHex}\",{}")"`
+// The approval repeats the gas limits of the paymaster, which OP has already.
+const curlApproval = `OP="$OP$(rpc pm_getPaymasterData "{$OP},$EP,\"{chainHex}\",{}" |
+  sed 's/,"paymaster[PV][^,]*//g')"`
 
 const curlHash = `HASH=$(rpc cupel_simulateUserOperation \
   "{$OP,\"signature\":\"$SIG\"},$EP" |
   sed -n 's/.*"userOpHash":"\([^"]*\).*/\1/p'); echo "$HASH"`
 
-const curlSend = `SIG=0x...
-rpc eth_sendUserOperation "{$OP,\"signature\":\"$SIG\"},$EP"`
+// curlSign is for a key file, and for any other key the line to fill in.
+const curlSign = `cat > sign.mjs <<'END'
+import { readFileSync } from 'node:fs'
+import * as cupel from './mldsa44.mjs'
+const file = cupel.readKeyFile(readFileSync('key.json', 'utf8'))
+const seed = Buffer.from(file.mldsaSeed, 'hex')
+console.log(cupel.sign(seed, process.argv[2]))
+END
+SIG=$(node sign.mjs "$HASH")`
+
+const curlSend = `rpc eth_sendUserOperation "{$OP,\"signature\":\"$SIG\"},$EP"`
 
 const curlReceipt = `rpc eth_getUserOperationReceipt "\"$HASH\"" >/dev/null`
 
@@ -70,8 +87,9 @@ func main() {
 		"{node}", "{endpoint}")
 	op := must(client.Prepare(ctx, a, account.Call{To: a.Address}))
 	must(0, client.Send(ctx, op))
+	fmt.Println("{site}/op/" + op.Hash)
 	receipt := must(client.Wait(ctx, op))
-	fmt.Println(receipt.Success, "{site}/op/"+op.Hash)
+	fmt.Println(receipt.Success)
 }
 
 func must[T any](v T, err error) T {
@@ -96,22 +114,114 @@ if (!existsSync('key.json')) { // the only copy of the key
 const file = cupel.readKeyFile(readFileSync('key.json', 'utf8'))
 
 const client = createClient({ chain: cupel.qms, transport: http() })
-const account = await cupel.toAccount(client, file)
+const account = await cupel.toAccount(client, file)`
+
+// bundlerClient ends a program that has made its client and its account.
+func bundlerClient(fees, operation string) string {
+	return `
 const bundler = createBundlerClient({
   account, client,
   transport: http('{endpoint}'),
   paymaster: true,
-  userOperation: { estimateFeesPerGas: cupel.sponsoredFees },
+  userOperation: { estimateFeesPerGas: ` + fees + ` },
 })
-const calls = [{ to: account.address }]
-const hash = await bundler.sendUserOperation({ calls })
-await bundler.waitForUserOperationReceipt({ hash })
-console.log('{site}/op/' + hash)`
+const hash = await bundler.sendUserOperation({ ` + operation + ` })
+console.log('{site}/op/' + hash)
+await bundler.waitForUserOperationReceipt({ hash })`
+}
+
+const ownInstall = `curl -O {site}/sdk/fees.mjs
+npm install viem@2.58.15`
+
+// An account of SimpleAccountFactory: a new one, or the one that was checked.
+const (
+	simpleNew = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { toSimpleSmartAccount } from 'permissionless/accounts'
+import { createClient, http } from 'viem'
+import { createBundlerClient } from 'viem/account-abstraction'
+import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts'
+import { qms, sponsoredFees } from './fees.mjs'
+
+if (!existsSync('owner.key')) // the only copy of the key
+  writeFileSync('owner.key', generatePrivateKey(), { mode: 0o600 })
+const owner = privateKeyToAccount(readFileSync('owner.key', 'utf8').trim())
+
+const client = createClient({ chain: qms, transport: http() })
+const account = await toSimpleSmartAccount({ client, owner })`
+
+	simpleChecked = `import { readFileSync } from 'node:fs'
+import { toSimpleSmartAccount } from 'permissionless/accounts'
+import { createClient, http } from 'viem'
+import { createBundlerClient } from 'viem/account-abstraction'
+import { privateKeyToAccount } from 'viem/accounts'
+import { qms, sponsoredFees } from './fees.mjs'
+
+const address = '{account}'
+const owner = privateKeyToAccount(readFileSync('owner.key', 'utf8').trim())
+
+const client = createClient({ chain: qms, transport: http() })
+const account = await toSimpleSmartAccount({ client, owner, address })`
+)
+
+const ownSign = `// Your signer. It gets the hash of an operation, 0x and 64 digits.
+export async function sign(hash) {
+  throw new Error('No signature yet for ' + hash)
+}
+
+// To estimate gas with: {form}.
+export const stub =
+  '{stub}'`
+
+const ownProgram = `import {{imports}} from 'viem'
+import {
+  createBundlerClient, entryPoint07Abi, entryPoint07Address,
+  getUserOperationHash, toSmartAccount,
+} from 'viem/account-abstraction'
+import { qms, sponsoredFees } from './fees.mjs'
+import { sign, stub } from './sign.mjs'
+
+const address = '{account}'
+const client = createClient({ chain: qms, transport: http() })
+const account = await toSmartAccount({
+  client,
+  entryPoint: {
+    abi: entryPoint07Abi, address: entryPoint07Address, version: '0.7',
+  },
+  getAddress: async () => address,
+  getStubSignature: async () => stub,
+  signUserOperation: async op => sign(getUserOperationHash({
+    chainId: qms.id,
+    entryPointAddress: entryPoint07Address,
+    entryPointVersion: '0.7',
+    userOperation: { ...op, sender: address },
+  })),
+})
+const nonce = await account.getNonce({ key: {key} }){leaf}
+const callData = {call}`
+
+// ownCall is a call that does nothing, as the account's own function takes it,
+// and what it needs from viem.
+type ownCall struct{ Imports, Code string }
+
+// ownCalls are by selector. Any account takes an operation without a call.
+var ownCalls = map[string]ownCall{
+	"": {" createClient, http ", "'0x'"},
+	"0xb61d27f6": {" createClient, encodeFunctionData, http, parseAbi ", `encodeFunctionData({
+  abi: parseAbi(['function execute(address, uint256, bytes)']),
+  args: [address, 0n, '0x'],
+})`},
+	"0xe9ae5c53": {"\n  createClient, encodeFunctionData, encodePacked, http, parseAbi, zeroHash,\n", `encodeFunctionData({ // ERC-7579
+  abi: parseAbi(['function execute(bytes32, bytes)']),
+  args: [zeroHash, encodePacked(
+    ['address', 'uint256', 'bytes'], [address, 0n, '0x'])],
+})`},
+}
 
 // language is one way to the first operation.
 type language struct {
 	Class, Name string
 	Steps       []step
+	Open        bool
 }
 
 type step struct {
@@ -126,31 +236,51 @@ func (p developersPage) Languages() []language {
 		"{endpoint}", p.Endpoint, "{entryPoint}", entryPoint, "{node}", nodeRPC,
 		"{chain}", strconv.Itoa(chainID), "{chainHex}", quantity(chainID), "{site}", strings.TrimSuffix(p.Endpoint, "/rpc"),
 	}
+	typescript := typescriptProgram + bundlerClient("cupel.sponsoredFees", "calls: [{ to: account.address }]")
 	all := []language{
 		{"typescript", "TypeScript", []step{
 			{"Install", "Node.js", typescriptInstall},
-			{"Program", "<code>first.mjs</code><br>Creates a key, then the account with its first call.", typescriptProgram},
+			{"Program", `<code>first.mjs</code><br>With the key file of the <a class="lk" href="/try">Live demo</a> as <code>key.json</code>, or a new one.`, typescript},
 			{"Run", "", "node first.mjs"},
-		}},
+		}, false},
 		{"go", "Go", []step{
 			{"Command", "Go 1.27<br>Creates a key, then the account with its first call.", goCommand},
 			{"Package", "", goInstall},
 			{"Program", "<code>main.go</code><br>With the key file of the command, or a new one.", goProgram},
 			{"Run", "", "go run ."},
-		}},
+		}, false},
 	}
 	if a := p.Starter; a != nil && p.Bundler != nil && p.Bundler.Sponsorship != nil {
 		highest, tip := feesHex(p.Bundler.Sponsorship.Fees)
-		fill = append(fill, "{sender}", a.Sender, "{nonce}", a.Nonce, "{signature}", shellBytes(a.Signature), "{highest}", highest, "{tip}", tip)
+		signature := "0x..." // no form is known
+		if a.Signature != "" {
+			signature = shellBytes(a.Signature)
+		}
+		fill = append(fill, "{sender}", a.Sender, "{nonce}", a.Nonce, "{signature}", signature, "{highest}", highest, "{tip}", tip)
+		sign := step{"Signature", "Yours, over the 32-byte hash.", "SIG=0x..."}
+		var check template.HTML
+		if !p.Fills() {
+			check = ` The <a class="lk" href="#account">account check</a> fills in both for yours.`
+		}
+		switch {
+		case p.Fills() && p.Check.Factory == aa.SimpleFactory:
+			sign.Note = "The owner's, over the hash as an Ethereum message."
+		case a.Signature == eth.Hex(account.Placeholder):
+			sign = step{"Signature", "For <code>key.json</code>, with the packages of TypeScript. A SimpleAccount signs the hash as an Ethereum message.", curlSign}
+		}
 		all = append(all, language{"curl", "curl", []step{
-			{"Operation", "Your account as sender and an unused nonce key. The first operation of an account has <code>factory</code> and <code>factoryData</code> too.", curlStart},
+			{"Operation", "Your account as sender and an unused nonce key." + check + " An account of <code>key.json</code> is created by <code>cupel-account</code> or the TypeScript program.", curlStart},
 			{"Gas", "With the paymaster's stub and a <a class=\"lk\" href=\"#schemes\">placeholder signature</a>.", curlGas},
-			{"Approval", "For these fields. A change needs a new one.", curlApproval},
-			{"Hash", "The answer is a refusal until the operation is signed.", curlHash},
-			{"Send", `SIG: your signature of the 32 bytes of the hash. <a class="lk" href="/api#eth_sendUserOperation">Example</a>`, curlSend},
+			{"Approval", "For exactly these fields. Any change needs a new one.", curlApproval},
+			{"Hash", "The outcome is <code>rejected</code> until the operation is signed.", curlHash},
+			sign,
+			{"Send", "", curlSend},
 			{"Receipt", "<code>null</code> until the operation is in a block.", curlReceipt},
-		}})
+		}, false})
 	}
+	own := language{"own", "Own account", p.own(typescript), p.Fills() || p.Check != nil && p.Check.State != nil && p.Check.State.Code == 0}
+	all[0].Open = !own.Open
+	all = append(all, own)
 	filled := strings.NewReplacer(fill...)
 	for _, l := range all {
 		for i := range l.Steps {
@@ -158,6 +288,54 @@ func (p developersPage) Languages() []language {
 		}
 	}
 	return all
+}
+
+// own are the steps for the account that was checked. Without one they are for
+// a new SimpleAccount.
+func (p developersPage) own(cupel string) []step {
+	c := p.Check
+	install := step{"Install", "Node.js", ownInstall}
+	run := step{"Run", "", "node own.mjs"}
+	calls := bundlerClient("sponsoredFees", "calls: [{ to: account.address }]")
+	switch {
+	case !p.Fills():
+		install.Code += " permissionless@0.5.2"
+		return []step{install, {"Program", `<code>own.mjs</code><br>For a new SimpleAccount. After an <a class="lk" href="#account">account check</a> it is for the checked account.`, simpleNew + calls}, run}
+	case c.Contract.Key != "" && c.Contract.Size == len(account.PlaceholderFor(true)):
+		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>.", "go install github.com/Huginn-Tech/cupel/cmd/cupel-account@latest\ncupel-account send --wait key.json"}}
+	case c.Contract.Key != "":
+		install.Code = typescriptInstall
+		return []step{install, {"Program", "<code>own.mjs</code><br>With the key file of " + address(c.Address, "account") + " as <code>key.json</code>.", cupel}, run}
+	}
+	known := []string{"{account}", aa.Checksum(c.Address)}
+	if c.Factory == aa.SimpleFactory {
+		install.Code += " permissionless@0.5.2"
+		program := strings.NewReplacer(known...).Replace(simpleChecked) + calls
+		return []step{install, {"Program", "<code>own.mjs</code><br>With the owner's private key in <code>owner.key</code>, for " + address(c.Address, "account") + ".", program}, run}
+	}
+	last := c.last()
+	call, ok := ownCalls[last.CallData[:min(10, len(last.CallData))]]
+	if !ok {
+		call = ownCalls[""]
+	}
+	key, leaf := new(big.Int).Rsh(c.next(), 64), ""
+	if slices.Contains(c.Schemes, aa.LMS) {
+		leaf = " // the next leaf"
+	}
+	stub, form := c.Placeholder(), "the last signature of this account"
+	switch {
+	case stub == "":
+		stub, form = "0x...", "a signature with the form and length of yours"
+	case last.Signature == "":
+		form = "this is for ECDSA. Another scheme needs a\n// signature with its own form and length"
+	}
+	program := strings.NewReplacer(append(known, "{imports}", call.Imports, "{key}", key.String()+"n", "{leaf}", leaf, "{call}", call.Code)...).Replace(ownProgram)
+	return []step{
+		install,
+		{"Signature", "<code>sign.mjs</code>", strings.NewReplacer("{form}", form, "{stub}", stub).Replace(ownSign)},
+		{"Program", "<code>own.mjs</code><br>For " + address(c.Address, "account") + ", which calls itself.", program + bundlerClient("sponsoredFees", "callData, nonce")},
+		run,
+	}
 }
 
 // shellBytes writes long runs of one byte with printf.

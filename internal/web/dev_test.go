@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math/big"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +23,7 @@ import (
 	"github.com/Huginn-Tech/cupel/internal/bundle"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/jackc/pgx/v5"
 )
 
 const someone = "0x00000000000000000000000000000000000000aa"
@@ -125,7 +130,7 @@ func TestShellBytes(t *testing.T) {
 // curlLanguage is a page with an account and a sponsor, which curl needs.
 func curlLanguage() developersPage {
 	return developersPage{
-		Endpoint: "https://example.org/rpc", Starter: &starter{someone, "0x1", "0x", "0x34"},
+		Endpoint: "https://example.org/rpc", Starter: &starter{Sender: someone, Nonce: "0x1", CallData: "0x", Signature: "0x34"},
 		Bundler: &bundle.Status{Sponsorship: &bundle.Sponsorship{Fees: bundle.Fees{Max: "15", Tip: "1"}}},
 	}
 }
@@ -142,13 +147,64 @@ func TestLanguages(t *testing.T) {
 	if n := len(p.Languages()) - len(developersPage{}.Languages()); n != 1 {
 		t.Errorf("%d languages need an account and a sponsor", n)
 	}
+	// A key file signs alone only for an account with one key.
+	for signature, want := range map[string]string{
+		"": "SIG=0x...", eth.Hex(account.PlaceholderFor(false)): "key.json", eth.Hex(account.PlaceholderFor(true)): "SIG=0x...",
+	} {
+		p.Starter.Signature = signature
+		if steps := p.Languages()[2].Steps; !strings.Contains(steps[4].Code, want) || strings.Contains(steps[1].Code, `SIG="0x..."`) != (signature == "") {
+			t.Errorf("signature of %d: %s", len(signature), steps[4].Code)
+		}
+	}
+}
+
+// Whoever uses the nonce of the page finds another one there.
+func TestStarter(t *testing.T) {
+	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
+	if err != nil || address.Path == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	admin, err := pgx.Connect(ctx, address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := fmt.Sprintf("test_starter_%d", rand.Uint64()) // checks can share a server
+	if _, err := admin.Exec(ctx, "create database "+name); err != nil {
+		t.Fatal(err)
+	}
+	address.Path = "/" + name
+	db, err := store.Open(ctx, address.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Close()
+		admin.Exec(ctx, "drop database "+name)
+		admin.Close(ctx)
+	})
+	s := &server{db: db}
+	for i, factory := range []string{account.Factory, ""} {
+		op := aa.OpResult{Op: aa.Op{Sender: someone, Nonce: big.NewInt(int64(i)), InitCode: eth.Bytes(factory), Signature: account.Placeholder}, Outcome: aa.Success}
+		op.Hash = fmt.Sprintf("0x%d%063d", i+1, 0)
+		if err := db.Save(ctx, []store.Block{{Number: uint64(i), Bundles: []store.Bundle{{
+			TxHash: op.Hash, EntryPoint: bundle.EntryPoint, GasPrice: new(big.Int), Receipt: json.RawMessage("null"),
+			Result: &aa.Result{Success: true, FailedOp: -1, Ops: []aa.OpResult{op}},
+		}}}}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.starter(ctx)
+		if want := fmt.Sprintf("0x%d%031d", i+1, 0); err != nil || got == nil || got.Sender != someone || got.Nonce != want {
+			t.Errorf("%+v, %v, want the nonce %s", got, err, want)
+		}
+	}
 }
 
 func checked(change func(*accountCheck)) developersPage {
 	c := &accountCheck{
 		Address: someone, Ops: 3, EntryPoint: bundle.EntryPoint, Sizes: []int{2420}, Gas: 1_238_422, Largest: 2556,
 		State:    &bundle.Account{Balance: big.NewInt(1e15), Deposit: new(big.Int), Stake: new(big.Int), Code: 100},
-		Contract: &bundle.Contract{EntryPoint: bundle.EntryPoint, Validates: true, Mismatch: bundle.SignatureRefused}, Sponsor: &bundle.SponsorDecision{},
+		Contract: &bundle.Contract{EntryPoint: bundle.EntryPoint, Validates: true, Mismatch: bundle.SignatureRejected}, Sponsor: &bundle.SponsorDecision{},
 	}
 	change(c)
 	return developersPage{Limits: limits(), Check: c}
@@ -175,6 +231,9 @@ func TestVerdict(t *testing.T) {
 		}, "Not an account", ""},
 		{"too large", func(c *accountCheck) { c.Largest = bundle.MaxOpSize + 1 }, "Over a limit", "Operation size Sponsorship"},
 		{"reverts", func(c *accountCheck) { c.Contract.Mismatch = bundle.SignatureReverted }, "Supported", "Wrong signature Sponsorship"},
+		{"a factory", func(c *accountCheck) {
+			c.Ops, c.Sizes, c.Contract, c.Role, c.Created = 0, nil, &bundle.Contract{}, "factory", someone
+		}, "Factory", ""},
 		{"no bundler", func(c *accountCheck) { c.State, c.Contract, c.Sponsor = nil, nil, nil }, "Supported", ""},
 	} {
 		p := checked(c.change)
@@ -190,10 +249,63 @@ func TestVerdict(t *testing.T) {
 		if got := strings.Join(unmet, " "); got != c.unmet {
 			t.Errorf("%s: not met are %q", c.name, got)
 		}
-		if needs := p.Needs(); c.word == "Not an account" && (needs[6].Got != "No answer" || needs[8].Got != dash || needs[9].Got != dash) {
+		if needs := p.Needs(); (c.word == "Not an account" || c.word == "Factory") && (needs[6].Got != "No response" || needs[8].Got != dash || needs[9].Got != dash) {
 			t.Errorf("%s is judged as an account: %+v", c.name, needs[6:])
 		}
 		drawPage(t, "developers", true, p)
+	}
+}
+
+// The code on the page is for the account that was checked.
+func TestOwnAccount(t *testing.T) {
+	signature := "0x" + strings.Repeat("5e", 2485) // as long as one of ours with two keys
+	last := func(nonce, call string) json.RawMessage {
+		return json.RawMessage(`{"nonce":"` + nonce + `","callData":"` + call + `","signature":"` + signature + `"}`)
+	}
+	for _, c := range []struct {
+		name   string
+		change func(*accountCheck)
+		open   string
+		want   []string
+	}{
+		{"SimpleAccount", func(c *accountCheck) { c.Factory = aa.SimpleFactory }, "own", []string{"{ client, owner, address }", aa.Checksum(someone)}},
+		{"another scheme", func(c *accountCheck) { c.Fields = last("0x5", "0xb61d27f600") }, "own", []string{"key: 0n", "address, uint256, bytes", "stub =\n  '" + signature + "'", "the last signature"}},
+		{"ERC-7579", func(c *accountCheck) { c.Fields = last("0x5", "0xe9ae5c5300") }, "own", []string{"bytes32, bytes", "encodePacked"}},
+		{"one-time keys", func(c *accountCheck) { c.Schemes, c.Fields = []string{aa.LMS}, last("0x8e0000000000000000", "0x12") }, "own", []string{"key: 143n", "callData = '0x'"}},
+		{"nothing sent", func(c *accountCheck) { c.Ops, c.Sizes = 0, nil }, "own", []string{eth.Hex(bundle.Placeholder(65)), "for ECDSA", "key: 0n"}},
+		{"nothing sent, reverts", func(c *accountCheck) { c.Ops, c.Sizes, c.Contract.Mismatch = 0, nil, "" }, "own", []string{"'0x...'", "form and length of yours"}},
+		{"our own", func(c *accountCheck) { c.Contract.Key, c.Contract.Size = someone, 2420 }, "own", []string{"mldsa44.mjs"}},
+		{"our own with two keys", func(c *accountCheck) { c.Contract.Key, c.Contract.Size = someone, 2485 }, "own", []string{"cupel-account send"}},
+		{"no contract", func(c *accountCheck) { c.State.Code, c.Contract = 0, nil }, "own", []string{"generatePrivateKey()", "{ client, owner }"}},
+		{"other EntryPoint", func(c *accountCheck) { c.EntryPoint = someone }, "typescript", []string{"generatePrivateKey()"}},
+	} {
+		p := checked(c.change)
+		steps := curlLanguage()
+		p.Endpoint, p.Starter, p.Bundler = steps.Endpoint, steps.Starter, steps.Bundler
+		all := p.Languages()
+		own := all[len(all)-1]
+		var code string
+		for _, x := range own.Steps {
+			code += x.Code + "\n"
+		}
+		for _, want := range c.want {
+			if !strings.Contains(code, want) {
+				t.Errorf("%s: no %.40s in %s", c.name, want, code)
+			}
+		}
+		if left := regexp.MustCompile(`\{[a-z]+[A-Za-z]*\}`).FindString(code); left != "" {
+			t.Errorf("%s: %s is not filled in", c.name, left)
+		}
+		curl := all[2].Steps
+		if simple := c.name == "SimpleAccount"; strings.Contains(string(curl[4].Note), "as an Ethereum message") != simple {
+			t.Errorf("%s: signature %s", c.name, curl[4].Note)
+		}
+		if strings.Contains(string(curl[0].Note), "account check") == p.Fills() {
+			t.Errorf("%s: operation %s", c.name, curl[0].Note)
+		}
+		if i := slices.IndexFunc(all, func(l language) bool { return l.Open }); all[i].Class != c.open {
+			t.Errorf("%s: %s is open", c.name, all[i].Class)
+		}
 	}
 }
 
@@ -309,17 +421,17 @@ func TestCurlSession(t *testing.T) {
 		t.Skip("no sh")
 	}
 	all := curlLanguage().Languages()
-	steps := all[len(all)-1].Steps
-	if len(steps) != 6 {
+	steps := all[slices.IndexFunc(all, func(l language) bool { return l.Name == "curl" })].Steps
+	if len(steps) != 7 {
 		t.Fatalf("%d steps", len(steps))
 	}
 	script := `curl() {
   [ "$DOWN" ] && echo '{"error":{"code":-32504,"message":"later"},"id":1,"jsonrpc":"2.0"}' && return
   case "$*" in
   *StubData*) echo '{"id":1,"jsonrpc":"2.0","result":{"paymaster":"0xaa","paymasterData":"0x00"}}';;
-  *estimate*'"paymasterData":"0x00"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"callGasLimit":"0x5"}}';;
-  *PaymasterData*'"callGasLimit":"0x5"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"paymaster":"0xaa","paymasterData":"0x11"}}';;
-  *simulate*'"paymasterData":"0x11"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"outcome":"refused","userOpHash":"0x77","payer":"0xaa"}}';;
+  *estimate*'"paymasterData":"0x00"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"callGasLimit":"0x5","paymasterPostOpGasLimit":"0x0","paymasterVerificationGasLimit":"0x9","preVerificationGas":"0x6"}}';;
+  *PaymasterData*'"callGasLimit":"0x5"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"paymaster":"0xaa","paymasterData":"0x11","paymasterPostOpGasLimit":"0x0","paymasterVerificationGasLimit":"0x9"}}';;
+  *simulate*'"paymasterData":"0x11"'*) echo '{"id":1,"jsonrpc":"2.0","result":{"outcome":"rejected","userOpHash":"0x77","payer":"0xaa"}}';;
   esac
 }
 ` + steps[0].Code
@@ -337,7 +449,7 @@ func TestCurlSession(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &op); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	if lines[0] != "" || lines[1] != "0x77" || len(op) != 8 || op["sender"] != someone || op["paymasterData"] != "0x11" {
+	if lines[0] != "" || lines[1] != "0x77" || len(op) != 11 || strings.Count(lines[2], ":") != len(op) || op["sender"] != someone || op["paymasterData"] != "0x11" {
 		t.Errorf("%s", out)
 	}
 }

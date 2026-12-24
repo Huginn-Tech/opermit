@@ -81,7 +81,7 @@ func (r *Report) ReadExecution(op Op, trace *eth.Call) string {
 		return ""
 	}
 	r.Stopped = stopped(failed)
-	return RejectExecution(eth.Bytes(failed.Output), text([]byte(failed.Error))).Message
+	return firstError(&eth.Call{Calls: []eth.Call{*failed}})
 }
 
 // stopped finds the call that made this one fail or refuse a signature: the
@@ -93,12 +93,12 @@ func stopped(c *eth.Call) *Stop {
 		if out == nil && strings.HasPrefix(x.Error, OutOfGas) {
 			out = x
 		}
-		if _, known := Verifiers[x.To]; known && no == nil && x.Error == "" && !accepted(x, hashIn(c)) {
+		if _, known := Verifiers[x.To]; known && no == nil && x.Error == "" && !matched(x) {
 			no = x
 		}
 		return true
 	})
-	stop := func(x *eth.Call, why string) *Stop { return &Stop{To: x.To, Selector: callSelector(x), Error: why} }
+	stop := func(x *eth.Call, why string) *Stop { return &Stop{To: x.To, Selector: shownSelector(x), Error: why} }
 	switch {
 	case out != nil:
 		return stop(out, OutOfGas)

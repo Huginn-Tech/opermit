@@ -25,7 +25,7 @@ type AddressFigures struct {
 	// "bundler", "paymaster", "factory", "account", "target" for an address
 	// other than the account that it calls, "self" for the account when it
 	// calls itself, and "function": a selector, or in place of one "send",
-	// "empty" (nothing sent), "batch" or "none".
+	// "empty" (nothing sent), "batch" (without a main call) or "none".
 	Common map[string]Common
 }
 
@@ -50,8 +50,8 @@ select count(distinct o.sender), count(distinct o.sender) filter (where `+includ
        count(*) filter (where `+included+` and o.factory is not null), `+median+`,
        coalesce(round((percentile_cont(0.5) within group (order by nullif(o.paymaster_validation_gas, 0))
            filter (where `+included+`))::numeric), 0)::bigint,
-       coalesce(sum(o.gas_cost) filter (where `+byAccount+`), 0)::text, count(*) filter (where `+byAccount+`),
-       coalesce(sum(o.gas_cost) filter (where `+byPaymaster+`), 0)::text, count(*) filter (where `+byPaymaster+`)
+       coalesce(sum(`+fee+`) filter (where `+byAccount+`), 0)::text, count(*) filter (where `+byAccount+`),
+       coalesce(sum(`+fee+`) filter (where `+byPaymaster+`), 0)::text, count(*) filter (where `+byPaymaster+`)
 from ops o join bundles b using (tx_hash) `+where, args...).Scan(
 		&v.Accounts, &v.Included, &v.Created, &v.ValidationGas, &v.PaymasterGas,
 		&v.Fees, &v.FeeOps, &v.Sponsored, &v.SponsoredOps)

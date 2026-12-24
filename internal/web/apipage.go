@@ -54,7 +54,6 @@ func (q apiRequest) Curl() string {
 }
 
 func (q apiRequest) Shown() template.HTML { return cutBytes(q.Curl()) }
-func (q apiRequest) Lines() int           { return strings.Count(q.Answer, "\n") + 1 }
 
 var (
 	jsonKey  = regexp.MustCompile(`(?m)^( *)(&#34;[\w$]+&#34;:)`)
@@ -144,7 +143,8 @@ func (s *server) apiPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "api", page{
 		Title: "API · Cupel", Heading: "Developers", Menu: "Developers", Tab: "API", Bare: true, Status: status,
-		Data: apiData{examples, limits(), s.bundlerAddress(ctx)},
+		Description: "Bundler, read RPC and REST methods of Cupel with parameters and example responses.",
+		Data:        apiData{examples, limits(), s.bundlerAddress(ctx)},
 	})
 }
 
@@ -173,7 +173,8 @@ type apiGroup struct {
 func apiGroups(bundler bool) []apiGroup {
 	groups := []apiGroup{
 		{"bundler", "Bundler", [][2]string{
-			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"cupel_simulateUserOperation"}, {"pm_getPaymasterStubData"}, {"pm_getPaymasterData"},
+			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"cupel_simulateUserOperation"}, {"pimlico_getUserOperationGasPrice"},
+			{"pm_getPaymasterStubData"}, {"pm_getPaymasterData"},
 		}},
 		{"rpc", "Read RPC", [][2]string{
 			{"eth_getUserOperationReceipt"}, {"eth_getUserOperationByHash"}, {"eth_supportedEntryPoints"}, {"eth_chainId"},
@@ -236,6 +237,7 @@ func (s *server) examples(ctx context.Context) (map[string]apiRequest, error) {
 	}
 	if s.bundler != nil {
 		out["bundler"] = apiRequest{Path: "/api/v1/bundler"}
+		out["price"] = call4337("pimlico_getUserOperationGasPrice")
 	}
 	if op != nil {
 		out["operation"] = apiRequest{Path: "/api/v1/operations/" + op.Hash}
@@ -311,8 +313,8 @@ type starter struct {
 	Signature string `json:"signature"`
 }
 
-// starter prefers an account with an ML-DSA-44 key. The nonce has a key of its
-// own, so nothing the account does changes it.
+// starter prefers an account with an ML-DSA-44 key. The key of the nonce comes
+// from the hash of its last operation, so an operation with it brings a new one.
 func (s *server) starter(ctx context.Context) (*starter, error) {
 	for _, made := range []struct {
 		factory string
@@ -322,8 +324,14 @@ func (s *server) starter(ctx context.Context) (*starter, error) {
 		if err != nil {
 			return nil, err
 		}
+		if len(ops) > 0 {
+			if ops, err = s.db.List(ctx, store.Filter{Sender: ops[0].Sender, EntryPoint: bundle.EntryPoint}, 1); err != nil {
+				return nil, err
+			}
+		}
 		if len(ops) > 0 && ops[0].SignatureBytes == made.bytes {
-			return &starter{ops[0].Sender, "0x10000000000000000", "0x", eth.Hex(bundle.Placeholder(made.bytes))}, nil
+			key := strings.TrimLeft(ops[0].Hash[2:18], "0")
+			return &starter{ops[0].Sender, "0x" + key + strings.Repeat("0", 16), "0x", eth.Hex(bundle.Placeholder(made.bytes))}, nil
 		}
 	}
 	return nil, nil
@@ -380,9 +388,10 @@ func (s *server) lastSent(ctx context.Context) (*store.Op, error) {
 	return s.toCopy(ctx, store.Filter{Outcome: aa.Success, EntryPoint: bundle.EntryPoint, Bundler: s.bundlerAddress(ctx)})
 }
 
-// toCopy returns the latest operation of a filter with its fields. It passes
-// over those that bring a key: some systems have no room for one in a command.
-func (s *server) toCopy(ctx context.Context, f store.Filter) (long *store.Op, err error) {
+// toCopy returns the latest operation of a filter with its fields, or nil. It
+// passes over those that bring a key: some systems have no room for one in a
+// command.
+func (s *server) toCopy(ctx context.Context, f store.Filter) (*store.Op, error) {
 	ops, err := s.db.List(ctx, f, 25)
 	if err != nil {
 		return nil, err
@@ -392,15 +401,9 @@ func (s *server) toCopy(ctx context.Context, f store.Filter) (long *store.Op, er
 		if err != nil {
 			return nil, err
 		}
-		if len(full) == 0 {
-			continue
-		}
-		if len(full[0].UserOp) < maxCommand {
+		if len(full) > 0 && len(full[0].UserOp) < maxCommand {
 			return &full[0], nil
 		}
-		if long == nil {
-			long = &full[0]
-		}
 	}
-	return long, nil
+	return nil, nil
 }

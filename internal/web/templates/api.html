@@ -7,19 +7,24 @@
   <header class="sec"><h2>Bundler</h2><p>POST /rpc</p>
     <dl class="terms"><div><dt>Address</dt><dd>{{address .Data.Bundler "bundler"}}</dd></div><div><dt>Batch</dt><dd>Up to {{index $l "calls"}} calls</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
   <details class="method" id="eth_sendUserOperation" open>
-    <summary><h3>eth_sendUserOperation</h3><p>Checks a user operation by the rules of ERC-7562, sends it in a bundle and returns its hash.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>It waits up to {{index $l "minutes"}} minutes for a block.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed user operation, version 0.7</dd></div>{{template "entry point"}}</dl></div>
+    <summary><h3>eth_sendUserOperation</h3><p>Checks a user operation against ERC-7562, sends it in a bundle and returns its hash.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>The operation stays in the pool for up to {{index $l "minutes"}} minutes.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed user operation, version 0.7</dd></div>{{template "entry point"}}</dl></div>
     {{template "example" index $x "send"}}</div>
   </details>
   <details class="method" id="eth_estimateUserOperationGas">
     <summary><h3>eth_estimateUserOperationGas</h3><p>Gas limits for a user operation.</p>{{icon "next"}}</summary>
-    <div class="about"><div><dl><div><dt><code>userOperation</code></dt><dd>Gas and fee fields optional, with a <a class="lk" href="/developers#schemes">placeholder signature</a></dd></div>{{template "entry point"}}</dl></div>
+    <div class="about"><div><p>If the call reverts, the error contains its <code>revertData</code>.</p><dl><div><dt><code>userOperation</code></dt><dd>Gas and fee fields optional, with a <a class="lk" href="/developers#schemes">placeholder signature</a></dd></div>{{template "entry point"}}<div><dt><code>stateOverride</code></dt><dd>Optional, as in <code>eth_call</code></dd></div></dl></div>
     {{template "example" index $x "estimate"}}</div>
   </details>
   <details class="method" id="cupel_simulateUserOperation">
     <summary><h3>cupel_simulateUserOperation</h3><p>Outcome, reason or broken rule, suggested changes, gas and fee. Nothing is sent.</p>{{icon "next"}}</summary>
-    <div class="about"><div><dl><div><dt><code>userOperation</code></dt><dd>Signature and gas optional</dd></div>{{template "entry point"}}<div><dt><code>block</code></dt><dd>Hex number or <code>latest</code>, may be left out</dd></div></dl></div>
+    <div class="about"><div><dl><div><dt><code>userOperation</code></dt><dd>Signature and gas optional</dd></div>{{template "entry point"}}<div><dt><code>block</code></dt><dd>Optional, hex number or <code>latest</code></dd></div></dl></div>
     {{template "example" index $x "simulate"}}</div>
+  </details>
+  <details class="method" id="pimlico_getUserOperationGasPrice">
+    <summary><h3>pimlico_getUserOperationGasPrice</h3><p>Fees for an operation that pays for itself.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>A sponsored operation has the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>.</p></div>
+    {{template "example" index $x "price"}}</div>
   </details>
   <details class="method" id="pm_getPaymasterStubData">
     <summary><h3>pm_getPaymasterStubData</h3><p>Paymaster fields to estimate gas with, for a sponsored operation (ERC-7677).</p>{{icon "next"}}</summary>
@@ -28,7 +33,7 @@
   </details>
   <details class="method" id="pm_getPaymasterData">
     <summary><h3>pm_getPaymasterData</h3><p>The paymaster's approval, in the fields of <code>pm_getPaymasterStubData</code>.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>With it the paymaster pays for the operation. It holds for {{index $l "approval"}} minutes and covers every field but the signature.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and fees, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    <div class="about"><div><p>The approval is valid for {{index $l "approval"}} minutes and covers every field except the signature.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and fees, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
     {{template "example" index $x "approval"}}</div>
   </details>
 </section>{{end}}
@@ -39,12 +44,12 @@
 
   <details class="method" id="eth_getUserOperationReceipt"{{if not .Bundler}} open{{end}}>
     <summary><h3>eth_getUserOperationReceipt</h3><p>Success, reason, fee, gas used and logs of an included user operation, with the receipt of its transaction.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p><code>null</code> when it was never included.</p><dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    <div class="about"><div><p><code>null</code> until the operation is in a block.{{if .Bundler}} An error with the reason if the bundler dropped it.{{end}}</p><dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
     {{template "example" index $x "receipt"}}</div>
   </details>
   <details class="method" id="eth_getUserOperationByHash">
     <summary><h3>eth_getUserOperationByHash</h3><p>The user operation with its EntryPoint, block and transaction.</p>{{icon "next"}}</summary>
-    <div class="about"><div>{{if .Bundler}}<p><code>null</code> until the operation is sent in a bundle. Until then <code>GET /api/v1/operations/{hash}</code> tells its state. The block is <code>null</code> while a sent operation waits for it.</p>{{end}}<dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    <div class="about"><div>{{if .Bundler}}<p><code>null</code> until the operation is sent in a bundle. Until then <code>GET /api/v1/operations/{hash}</code> returns its state. The block is <code>null</code> until a sent operation is included.</p>{{end}}<dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
     {{template "example" index $x "byHash"}}</div>
   </details>
   <details class="method" id="eth_supportedEntryPoints">
@@ -65,7 +70,7 @@
     <summary><h3><span class="verb">GET</span>/operations</h3><p>User operations, newest first.</p>{{icon "next"}}</summary>
     <div class="about"><div><p>Filters can be combined.</p><dl>
         <div><dt><code>outcome</code></dt><dd><code>success</code> <code>failed</code> <code>reverted</code> <code>not_executed</code> <code>included</code></dd></div>
-        <div><dt><code>sender</code></dt><dd>Address, as <code>entryPoint</code> <code>paymaster</code> <code>bundler</code> <code>factory</code></dd></div>
+        <div><dt><code>sender</code></dt><dd>Address, also for <code>entryPoint</code> <code>paymaster</code> <code>bundler</code> <code>factory</code></dd></div>
         <div><dt><code>target</code></dt><dd>Address the operation calls</dd></div>
         <div><dt><code>call</code></dt><dd>Selector of the function called</dd></div>
         <div><dt><code>validationCall</code></dt><dd>Address called during validation</dd></div>
@@ -83,7 +88,7 @@
   </details>
   <details class="method" id="operation">
     <summary><h3><span class="verb">GET</span>/operations/{userOpHash}</h3><p>One user operation with its fields, gas and validation calls.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>One record for every bundle that carried it.</p><dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
+    <div class="about"><div><p>One record for each bundle that contained it.</p><dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
     {{template "example" index $x "operation"}}</div>
   </details>
   <details class="method" id="bundle">
@@ -94,7 +99,8 @@
   <details class="method" id="account">
     <summary><h3><span class="verb">GET</span>/accounts/{address}</h3><p>Contract, EntryPoint, scheme, placeholder signature, nonce, funds and sponsorship of an account.</p>{{icon "next"}}</summary>
     <div class="about"><div><p>A call counts as one estimate.</p><dl><div><dt><code>address</code></dt><dd>Address of the account</dd></div>
-        <div><dt><code>wrongSignature</code></dt><dd><code>refused</code> <code>reverted</code> <code>accepted</code></dd></div></dl></div>
+        <div><dt><code>wrongSignature</code></dt><dd><code>rejected</code> <code>reverted</code> <code>accepted</code></dd></div>
+        <div><dt><code>role</code></dt><dd>For other contracts: <code>entrypoint</code> <code>paymaster</code> <code>bundler</code> <code>factory</code> <code>verifier</code> <code>contract</code></dd></div></dl></div>
     {{template "example" index $x "account"}}</div>
   </details>
   {{if .Bundler}}<details class="method" id="key">
@@ -105,7 +111,7 @@
   </details>{{end}}
   <details class="method" id="validation">
     <summary><h3><span class="verb">GET</span>/validation</h3><p>Validation gas of included operations by signature size and verifier.</p>{{icon "next"}}</summary>
-    <div class="about"><div><dl><div><dt><code>by</code></dt><dd><code>scheme</code> for signature schemes, with placeholder signatures</dd></div></dl></div>
+    <div class="about"><div><dl><div><dt><code>by</code></dt><dd><code>scheme</code> for signature schemes, with placeholder signatures. Without it: <code>sizes</code>, each with its <code>verifiers</code></dd></div></dl></div>
     {{template "example" index $x "validation"}}</div>
   </details>
   <details class="method" id="lists">
@@ -125,8 +131,8 @@
     {{template "example" index $x "blocks"}}</div>
   </details>
   {{if .Bundler}}<details class="method" id="limits">
-    <summary><h3><span class="verb">GET</span>/bundler</h3><p>Limits of the bundler, the fees it takes now and what is sponsored.</p>{{icon "next"}}</summary>
-    <div class="about"><div><dl><div><dt><code>sender</code></dt><dd>Account address, to learn whether it is sponsored</dd></div>
+    <summary><h3><span class="verb">GET</span>/bundler</h3><p>Limits of the bundler, its current minimum fees and sponsorship.</p>{{icon "next"}}</summary>
+    <div class="about"><div><dl><div><dt><code>sender</code></dt><dd>Account address, to see whether it is sponsored</dd></div>
         <div><dt><code>factory</code></dt><dd>With <code>sender</code>, for an account that does not exist yet</dd></div></dl></div>
     {{template "example" index $x "bundler"}}</div>
   </details>{{end}}
@@ -137,16 +143,20 @@
 </section>
 
 <section class="sheet group" id="fields">
-  <header class="sec"><h2>Fields</h2><p>In responses of REST</p></header>
+  <header class="sec"><h2>Fields</h2><p>In REST responses</p></header>
   <div class="codes"><h3>Outcomes</h3><dl>
-    <div><dt><code>success</code></dt><dd>Validated and executed</dd></div><div><dt><code>failed</code></dt><dd>Included, the call reverted</dd></div>
+    <div><dt><code>success</code></dt><dd>Validated and executed</dd></div><div><dt><code>failed</code></dt><dd>Included, execution reverted</dd></div>
     <div><dt><code>reverted</code></dt><dd>Bundle reverted, changes rolled back</dd></div><div><dt><code>not_executed</code></dt><dd>No result was recorded</dd></div>
   </dl></div>
   <div class="codes fields"><h3>Fields</h3><dl>
-    <div><dt><code>call.kind</code></dt><dd><code>send</code> value alone, <code>call</code>, <code>batch</code>, <code>own</code> function of the account, <code>none</code></dd></div>
+    <div><dt><code>call.kind</code></dt><dd><code>send</code> value only, <code>call</code>, <code>batch</code>, <code>own</code> function of the account, <code>none</code></dd></div>
     <div><dt><code>call.count</code></dt><dd>Calls in a batch</dd></div>
+    <div><dt><code>call.main</code></dt><dd>Target of a batch's last call that is not a token approval, with its function in <code>call.selector</code></dd></div>
     <div><dt><code>factory</code></dt><dd>Contract that created the account in this operation</dd></div>
     <div><dt><code>failedOperation</code></dt><dd>Index of the operation that reverted the bundle</dd></div>
+    <div><dt><code>tokenTransfers</code></dt><dd>In <code>/operations/{hash}</code>: ERC-20 and ERC-721, the first 25 of <code>tokenTransferCount</code>. <code>value</code> is in the smallest unit of the token</dd></div>
+    <div><dt><code>keyLocation</code></dt><dd>In <code>/validation</code>: where the public key is, <code>call</code> or <code>stored</code></dd></div>
+    <div><dt><code>medianVerifierGas</code></dt><dd>Median gas inside the verifier contract, <code>medianAccountGas</code> for the rest of validateUserOp</dd></div>
     {{if .Bundler}}<div><dt><code>pool</code></dt><dd>State of an operation that is not in a block: <code>pending</code>, <code>sent</code>, <code>included</code>, and with a reason <code>failed</code> or <code>dropped</code></dd></div>{{end}}
   </dl></div>
 </section>
@@ -155,7 +165,8 @@
   <header class="sec"><h2>Errors</h2></header>
   <div class="codes"><h3>REST</h3><dl>
     <div><dt><code>400</code></dt><dd>Invalid parameter or hash</dd></div><div><dt><code>404</code></dt><dd>Not found</dd></div>
-    <div><dt><code>429</code></dt><dd>Too many requests</dd></div><div><dt><code>503</code></dt><dd>Temporarily unavailable</dd></div>
+    <div><dt><code>405</code></dt><dd>Method not allowed</dd></div><div><dt><code>429</code></dt><dd>Too many requests</dd></div>
+    <div><dt><code>503</code></dt><dd>Temporarily unavailable</dd></div>
   </dl></div>
   <div class="codes"><h3>Endpoint</h3><dl>
     <div><dt><code>-32700</code></dt><dd>Not valid JSON</dd></div><div><dt><code>-32600</code></dt><dd>Invalid request or batch too large</dd></div>
@@ -163,19 +174,19 @@
     <div><dt><code>-32603</code></dt><dd>Internal error</dd></div><div><dt><code>-32002</code></dt><dd>Receipt too large to serve</dd></div>
   </dl></div>
   {{if .Bundler}}<div class="codes"><h3>Bundler</h3><dl>
-    <div><dt><code>-32500</code></dt><dd>Refused by EntryPoint or account</dd></div><div><dt><code>-32501</code></dt><dd>Refused by the paymaster</dd></div>
-    <div><dt><code>-32502</code></dt><dd>Breaks a rule of ERC-7562</dd></div><div><dt><code>-32503</code></dt><dd>Outside its valid time</dd></div>
+    <div><dt><code>-32500</code></dt><dd>Rejected by EntryPoint or account</dd></div><div><dt><code>-32501</code></dt><dd>Rejected by the paymaster</dd></div>
+    <div><dt><code>-32502</code></dt><dd>Breaks a rule of ERC-7562</dd></div><div><dt><code>-32503</code></dt><dd>Expired or not yet valid</dd></div>
     <div><dt><code>-32504</code></dt><dd>Limit of an address or of sponsorship</dd></div><div><dt><code>-32505</code></dt><dd>Stake too low</dd></div>
     <div><dt><code>-32506</code></dt><dd>Aggregators are not supported</dd></div><div><dt><code>-32507</code></dt><dd>Invalid signature</dd></div>
     <div><dt><code>-32508</code></dt><dd>Paymaster deposit too low</dd></div><div><dt><code>-32521</code></dt><dd>The call reverted, estimates only</dd></div>
-    <div><dt><code>-32005</code></dt><dd>Too many requests</dd></div>
+    <div><dt><code>-32005</code></dt><dd>Too many requests</dd></div><div><dt><code>-32001</code></dt><dd>Operation dropped, with the reason</dd></div>
   </dl></div>{{end}}
 </section>
 </div>
 </div>
 {{end}}
 
-{{define "limit"}}<div><dt><code>limit</code></dt><dd>1 to 100, 25 when left out</dd></div>{{end}}
+{{define "limit"}}<div><dt><code>limit</code></dt><dd>1 to 100, default 25</dd></div>{{end}}
 {{define "after"}}<div><dt><code>after</code></dt><dd><code>next</code> of the previous response</dd></div>{{end}}
 {{define "entry point"}}<div><dt><code>entryPoint</code></dt><dd>Address of EntryPoint v0.7</dd></div>{{end}}
 {{define "chain and context"}}<div><dt><code>chainId</code></dt><dd>In hex</dd></div><div><dt><code>context</code></dt><dd>Empty object</dd></div>{{end}}

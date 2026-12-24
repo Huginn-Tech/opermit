@@ -21,18 +21,18 @@ const (
 
 var (
 	validateUserOp = map[string]bool{
-		selector("validateUserOp(" + op07 + ",bytes32,uint256)"): true,
-		selector("validateUserOp(" + op06 + ",bytes32,uint256)"): true,
+		Selector("validateUserOp(" + op07 + ",bytes32,uint256)"): true,
+		Selector("validateUserOp(" + op06 + ",bytes32,uint256)"): true,
 	}
 	validatePaymaster = map[string]bool{
-		selector("validatePaymasterUserOp(" + op07 + ",bytes32,uint256)"): true,
-		selector("validatePaymasterUserOp(" + op06 + ",bytes32,uint256)"): true,
+		Selector("validatePaymasterUserOp(" + op07 + ",bytes32,uint256)"): true,
+		Selector("validatePaymasterUserOp(" + op06 + ",bytes32,uint256)"): true,
 	}
 
-	errFailedOp           = selector("FailedOp(uint256,string)")
-	errFailedOpWithRevert = selector("FailedOpWithRevert(uint256,string,bytes)")
-	errString             = selector("Error(string)")
-	errPanic              = selector("Panic(uint256)")
+	errFailedOp           = Selector("FailedOp(uint256,string)")
+	errFailedOpWithRevert = Selector("FailedOpWithRevert(uint256,string,bytes)")
+	errString             = Selector("Error(string)")
+	errPanic              = Selector("Panic(uint256)")
 
 	evUserOperation   = topic("UserOperationEvent(bytes32,address,address,uint256,bool,uint256,uint256)")
 	evRevertReason    = topic("UserOperationRevertReason(bytes32,address,uint256,bytes)")
@@ -300,6 +300,14 @@ func callSelector(c *eth.Call) string {
 	return c.Input[:10]
 }
 
+// shownSelector is the selector of a call, or "" for a contract without them.
+func shownSelector(c *eth.Call) string {
+	if DataOnly(c.To) {
+		return ""
+	}
+	return callSelector(c)
+}
+
 // hashIn returns the hash that a call of validateUserOp or validateSignature
 // carries as its second argument, or "".
 func hashIn(c *eth.Call) string {
@@ -376,7 +384,7 @@ func callStats(c *eth.Call) []CallStat {
 	walk(c, func(x *eth.Call) bool {
 		s := CallStat{To: x.To, Name: precompiles[x.To]}
 		if s.Name == "" {
-			s.Selector = callSelector(x)
+			s.Selector = shownSelector(x)
 		}
 		i, ok := seen[s.To+s.Selector]
 		if !ok && len(stats) >= maxCallStats {
@@ -395,7 +403,8 @@ func callStats(c *eth.Call) []CallStat {
 	return stats
 }
 
-// firstError describes the outermost failing call under c.
+// firstError describes the outermost failing call under c. A revert without
+// data may hand up that the last call beneath it ran out of gas.
 func firstError(c *eth.Call) string {
 	var reason string
 	walk(c, func(x *eth.Call) bool {
@@ -405,6 +414,13 @@ func firstError(c *eth.Call) string {
 		reason = text([]byte(x.Error))
 		if _, why := DecodeRevert(eth.Bytes(x.Output)); why != "" {
 			reason = why
+			return false
+		}
+		for x.Error == "execution reverted" && len(x.Output) <= 2 && len(x.Calls) > 0 {
+			x = &x.Calls[len(x.Calls)-1]
+		}
+		if strings.HasPrefix(x.Error, OutOfGas) {
+			reason = OutOfGas
 		}
 		return false
 	})

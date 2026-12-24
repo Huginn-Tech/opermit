@@ -1,6 +1,7 @@
 package aa
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/Huginn-Tech/cupel/internal/eth"
@@ -71,7 +72,7 @@ func Arguments(call []byte) []Argument {
 				a.Values = append(a.Values, d.target(list+32+32*j))
 			}
 			a.More = n - len(a.Values)
-		case t == "uint256", t == "uint128":
+		case slices.Contains([]string{"uint256", "uint192", "uint128", "uint48", "uint32"}, t):
 			a.Values = []string{d.big(at).String()}
 		case t == "bytes32":
 			a.Values = []string{eth.Hex(d.word(at))}

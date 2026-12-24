@@ -1,9 +1,11 @@
 package bundle
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -27,7 +29,10 @@ func simulateNode(t *testing.T) (*Bundler, *walletNode, aa.Op) {
 	b, n, _ := newBundler(t)
 	op, _, trace := recorded(t, "valid-paymaster")
 	n.tip = 90_000_000
-	n.trace = edit(t, trace, func(top *eth.Call) { verifier(t, top).Output = yes })
+	n.trace = edit(t, trace, func(top *eth.Call) { // recorded without the message and the answer
+		c := verifier(t, top)
+		c.Input, c.Output = fmt.Sprintf("0x5ade6633%064x%064x%064x%064x%s", 0, 96, 160, 32, b.hash(op)[2:]), yes
+	})
 	n.bundle = edit(t, n.trace, func(top *eth.Call) {
 		top.Error, top.Output, top.GasUsed = "", "0x", 1_500_000
 		top.Calls = append(top.Calls, eth.Call{To: b.wallet.Address, Value: "0x71afd498d0000"}) // 0.002 QMS
@@ -96,6 +101,7 @@ func TestSimulateOp(t *testing.T) {
 	const signature = "AA24 signature error"
 	cases := []struct {
 		name    string
+		block   string // past, unless it is named
 		change  func(op *aa.Op, n *walletNode)
 		without []string
 		want    Simulation // but for what every answer has
@@ -111,7 +117,7 @@ func TestSimulateOp(t *testing.T) {
 					top.Calls[0].Output, verifier(t, top).Output = yes, "0x"+strings.Repeat("0", 64)
 				})
 			},
-			want:    Simulation{Outcome: Refused, Step: stepValidation, Code: -32507, Reason: signature, Field: "signature", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepValidation, Code: -32507, Reason: signature, Field: "signature", Execution: &Execution{Success: true}},
 			stopped: mldsa44 + " 0x5ade6633 answered false",
 		},
 		{
@@ -123,12 +129,12 @@ func TestSimulateOp(t *testing.T) {
 					top.Calls[0].Output, top.Calls[0].GasUsed, top.Calls[0].Calls = yes, 20_000, nil
 				})
 			},
-			want: Simulation{Outcome: Refused, Step: stepValidation, Code: -32507, Reason: signature, Field: "signature", Execution: &Execution{Success: true}},
+			want: Simulation{Outcome: Rejected, Step: StepValidation, Code: -32507, Reason: signature, Field: "signature", Execution: &Execution{Success: true}},
 		},
 		{
 			name:   "too large",
 			change: func(op *aa.Op, _ *walletNode) { op.CallData = make([]byte, MaxOpSize) },
-			want:   Simulation{Outcome: Refused, Step: stepFields, Code: -32602, Reason: "the operation is larger than 28672 bytes"},
+			want:   Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "the operation is larger than 28672 bytes"},
 		},
 		{
 			name: "no account",
@@ -138,14 +144,14 @@ func TestSimulateOp(t *testing.T) {
 					top.Calls = nil
 				})
 			},
-			want: Simulation{Outcome: Refused, Step: stepValidation, Code: -32500, Reason: "AA20 account not deployed", Field: "factory"},
+			want: Simulation{Outcome: Rejected, Step: StepValidation, Code: -32500, Reason: "AA20 account not deployed", Field: "factory"},
 		},
 		{
 			name: "expired approval",
 			change: func(_ *aa.Op, n *walletNode) {
 				n.trace = edit(t, n.trace, func(top *eth.Call) { refuseWith(top, "AA32 paymaster expired or not due") })
 			},
-			want: Simulation{Outcome: Refused, Step: stepValidation, Code: -32503, Reason: "AA32 paymaster expired or not due", Field: "paymasterData"},
+			want: Simulation{Outcome: Rejected, Step: StepValidation, Code: -32503, Reason: "AA32 paymaster expired or not due", Field: "paymasterData"},
 		},
 		{
 			name: "verifier out of gas",
@@ -156,7 +162,7 @@ func TestSimulateOp(t *testing.T) {
 					top.Calls[0].Output, verifier(t, top).Output, verifier(t, top).Error = yes, "", "out of gas"
 				})
 			},
-			want:    Simulation{Outcome: Refused, Step: stepValidation, Code: -32507, Reason: signature, Field: "verificationGasLimit", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepValidation, Code: -32507, Reason: signature, Field: "verificationGasLimit", Execution: &Execution{Success: true}},
 			stopped: mldsa44 + " 0x5ade6633 out of gas",
 			changed: "verificationGasLimit=1475691",
 		},
@@ -169,7 +175,7 @@ func TestSimulateOp(t *testing.T) {
 					top.Calls[0].Calls[0].Error, top.Calls[0].Calls[0].Output = "execution reverted", "0x08c379a0"
 				})
 			},
-			want:    Simulation{Outcome: Refused, Step: stepValidation, Code: -32500, Reason: "AA23 reverted: no key"},
+			want:    Simulation{Outcome: Rejected, Step: StepValidation, Code: -32500, Reason: "AA23 reverted: no key"},
 			stopped: "0x492263885c6134b307bb8469948e6cdcc5ac3e19 0xf596d10a reverted",
 		},
 		{
@@ -178,32 +184,54 @@ func TestSimulateOp(t *testing.T) {
 				n.nonce = 7
 				n.trace = edit(t, n.trace, func(top *eth.Call) { refuseWith(top, "AA25 invalid account nonce") })
 			},
-			want:    Simulation{Outcome: Refused, Step: stepValidation, Code: -32500, Reason: "AA25 invalid account nonce", Field: "nonce"},
+			want:    Simulation{Outcome: Rejected, Step: StepValidation, Code: -32500, Reason: "AA25 invalid account nonce", Field: "nonce"},
 			changed: "nonce=7",
 		},
 		{
 			name:    "low fees",
+			block:   "latest",
 			change:  func(op *aa.Op, _ *walletNode) { op.MaxPriorityFeePerGas = big.NewInt(1) },
-			want:    Simulation{Outcome: Refused, Step: stepFields, Code: -32602, Reason: "maxFeePerGas must be at least 90000009 and maxPriorityFeePerGas at least 90000000", Field: "maxPriorityFeePerGas", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 90000009 and maxPriorityFeePerGas at least 90000000", Field: "maxPriorityFeePerGas", Execution: &Execution{Success: true}},
 			changed: "maxPriorityFeePerGas=90000000",
+		},
+		{
+			name: "low fees on an earlier block",
+			change: func(op *aa.Op, _ *walletNode) {
+				op.MaxFeePerGas, op.MaxPriorityFeePerGas = big.NewInt(8), big.NewInt(1)
+			},
+			want: Simulation{Outcome: Accepted, Execution: &Execution{Success: true}},
+		},
+		{
+			name: "less than the base fee of an earlier block",
+			change: func(op *aa.Op, _ *walletNode) {
+				op.MaxFeePerGas, op.MaxPriorityFeePerGas = big.NewInt(6), big.NewInt(1)
+			},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 7 and maxPriorityFeePerGas at least 0", Field: "maxFeePerGas", Execution: &Execution{Success: true}},
+			changed: "maxFeePerGas=7",
 		},
 		{
 			name:    "no gas limits",
 			without: []string{"callGasLimit", "verificationGasLimit", "preVerificationGas"},
-			want:    Simulation{Outcome: Refused, Step: stepFields, Code: -32602, Reason: "missing field callGasLimit", Field: "callGasLimit", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field callGasLimit", Field: "callGasLimit", Execution: &Execution{Success: true}},
 			changed: "verificationGasLimit=1458235 callGasLimit=14035 preVerificationGas=96452",
+		},
+		{
+			name:    "no fees",
+			without: []string{"maxFeePerGas", "maxPriorityFeePerGas"},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field maxFeePerGas", Field: "maxFeePerGas", Execution: &Execution{Success: true}},
+			changed: "maxFeePerGas=90000009 maxPriorityFeePerGas=90000000",
 		},
 		{
 			name:    "no signature",
 			without: []string{"signature", "verificationGasLimit"},
-			want:    Simulation{Outcome: Refused, Step: stepFields, Code: -32602, Reason: "missing field verificationGasLimit", Field: "verificationGasLimit", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field verificationGasLimit", Field: "verificationGasLimit", Execution: &Execution{Success: true}},
 		},
 		{
 			name: "broken rule",
 			change: func(op *aa.Op, n *walletNode) {
 				n.rules = strings.ReplaceAll(ruleTrace(`{"type":"CALL","to":"`+carol+`","usedOpcodes":{"0x42":1}}`), alice, op.Sender)
 			},
-			want:    Simulation{Outcome: Refused, Step: stepRules, Code: -32502, Reason: "account uses banned opcode: TIMESTAMP at " + carol + " (ERC-7562 OP-011)", Rule: "OP-011", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepRules, Code: -32502, Reason: "account uses banned opcode: TIMESTAMP at " + carol + " (ERC-7562 OP-011)", Rule: "OP-011", Execution: &Execution{Success: true}},
 			stopped: carol,
 		},
 		{
@@ -215,7 +243,7 @@ func TestSimulateOp(t *testing.T) {
 				})
 				n.executed = `"result":[{"calls":[{"maxUsedGas":"0x93f4","error":{"message":"execution reverted"}}]}]`
 			},
-			want:    Simulation{Outcome: Reverts, Step: stepExecution, Reason: "panic 0x11", Execution: &Execution{Reason: "panic 0x11"}},
+			want:    Simulation{Outcome: Reverts, Step: StepExecution, Reason: "panic 0x11", Execution: &Execution{Reason: "panic 0x11"}},
 			stopped: "0x492263885c6134b307bb8469948e6cdcc5ac3e19 0xb61d27f6 reverted",
 		},
 		{
@@ -224,16 +252,27 @@ func TestSimulateOp(t *testing.T) {
 				*op = op.WithGas(aa.Gas{Verification: op.VerificationGasLimit.Uint64(), PreVerification: 250_000, PaymasterVerification: 100_000, PostOp: 50_000, Call: 5_000})
 				n.bundle = edit(t, n.bundle, func(top *eth.Call) { top.Calls[2].Calls[0].Error = "out of gas" })
 			},
-			want:    Simulation{Outcome: Reverts, Step: stepExecution, Reason: "out of gas", Field: "callGasLimit", Execution: &Execution{Reason: "out of gas"}},
+			want:    Simulation{Outcome: Reverts, Step: StepExecution, Reason: "out of gas", Field: "callGasLimit", Execution: &Execution{Reason: "out of gas"}},
 			stopped: "0x492263885c6134b307bb8469948e6cdcc5ac3e19 0xb61d27f6 out of gas",
 			changed: "callGasLimit=14035",
+		},
+		{
+			name: "call reverts after another ran out of gas",
+			change: func(_ *aa.Op, n *walletNode) {
+				n.bundle = edit(t, n.bundle, func(top *eth.Call) {
+					c := &top.Calls[2].Calls[0]
+					c.Error, c.Output, c.Calls = "execution reverted", "0x", []eth.Call{{To: carol, Input: "0xa9059cbb", Error: "out of gas"}}
+				})
+			},
+			want:    Simulation{Outcome: Reverts, Step: StepExecution, Reason: "out of gas", Execution: &Execution{Reason: "out of gas"}},
+			stopped: carol + " 0xa9059cbb out of gas",
 		},
 		{
 			name: "unprofitable bundle",
 			change: func(_ *aa.Op, n *walletNode) {
 				n.bundle = edit(t, n.bundle, func(top *eth.Call) { top.Calls = top.Calls[:3] })
 			},
-			want: Simulation{Outcome: Refused, Step: stepExecution, Reason: "the operation pays less than its bundle costs", Execution: &Execution{Success: true}},
+			want: Simulation{Outcome: Rejected, Step: StepExecution, Reason: "the operation pays less than its bundle costs", Execution: &Execution{Success: true}},
 		},
 	}
 	for _, c := range cases {
@@ -242,7 +281,7 @@ func TestSimulateOp(t *testing.T) {
 			if c.change != nil {
 				c.change(&op, n)
 			}
-			s := simulate(t, b, op, past, c.without...)
+			s := simulate(t, b, op, cmp.Or(c.block, past), c.without...)
 			if s.Outcome != c.want.Outcome || s.Step != c.want.Step || s.Code != c.want.Code || s.Reason != c.want.Reason || s.Rule != c.want.Rule || s.Field != c.want.Field {
 				t.Errorf("got %+v", *s)
 			}
@@ -320,7 +359,7 @@ func TestSimulateLikeAdd(t *testing.T) {
 			}
 			_, err := b.Add(context.Background(), op)
 			var r *aa.Rejection
-			if errors.As(err, &r) != (s.Outcome == Refused) || r != nil && (r.Code != s.Code || !strings.HasPrefix(r.Message, s.Reason)) {
+			if errors.As(err, &r) != (s.Outcome == Rejected) || r != nil && (r.Code != s.Code || !strings.HasPrefix(r.Message, s.Reason)) {
 				t.Errorf("simulated %s %d %q, added with %v", s.Outcome, s.Code, s.Reason, err)
 			}
 		})
@@ -348,9 +387,9 @@ func TestSimulateCallErrors(t *testing.T) {
 	fields["nonce"] = "12"
 	for want, err := range map[string]error{
 		"invalid field nonce": call(fields, EntryPoint),
-		"expected a user operation, an entry point and at most a block": call(fields),
-		"the only supported entry point is " + EntryPoint:               call(fields, bob),
-		`the block must be a hex number or "latest"`:                    call(fields, EntryPoint, "pending"),
+		"expected a user operation, an EntryPoint and at most a block": call(fields),
+		"the only supported EntryPoint is " + EntryPoint:               call(fields, bob),
+		`the block must be a hex number or "latest"`:                   call(fields, EntryPoint, "pending"),
 	} {
 		var r *aa.Rejection
 		if !errors.As(err, &r) || r.Message != want || r.Code != aa.InvalidFields {

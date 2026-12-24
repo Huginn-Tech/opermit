@@ -23,15 +23,15 @@
     <div id="states" data-live="{{.Block}}">{{states .Op $.Status.Finalized}}</div>
     <div class="figs">
       <div><h2 data-tip="Gas of the account's validateUserOp call, the calls inside it included">Validation gas{{if and .Charged .ValidationGas}} <em>{{.ValidationShare}} of gas</em>{{end}}</h2><p class="fig{{if not .ValidationGas}} word{{end}}">{{if .ValidationGas}}{{num .ValidationGas}}{{else}}–{{end}}</p></div>
-      <div><h2>Fee payer</h2><p class="fig word">{{if eq .Payer "paymaster"}}<a class="lk" href="/address/{{.Paymaster}}" data-tip="{{.Paymaster}}">Paymaster</a>{{else if eq .Payer "account"}}Account{{else if eq .Payer "none"}}Not charged{{else}}Unknown{{end}}</p></div>
-      <div><h2>Fee</h2><p class="fig word">{{if .Charged}}{{qms .GasCost}}<small>QMS</small>{{else}}–{{end}}</p></div>
+      <div><h2>Fee payer</h2><p class="fig word">{{if eq .Payer "paymaster"}}{{address .Paymaster "paymaster"}}{{else if eq .Payer "account"}}Account{{else if eq .Payer "none"}}Not charged{{else}}Unknown{{end}}</p></div>
+      <div><h2>Fee</h2><p class="fig word">{{if .Charged}}{{coin .GasCost}}{{else}}–{{end}}</p></div>
     </div>
   </div>
 </section>
 
 <div id="attempts" data-live="ops">{{if .Attempts}}<section class="sheet">
   <header class="sec"><h2>Attempts</h2></header>
-  <div class="tw"><table class="attempts">
+  <div class="tw"><table class="attempts" aria-label="Attempts">
     <thead><tr><th>Attempt</th><th>Block</th><th>Status</th><th>Reason</th><th>Bundle transaction</th><th class="e">Time</th></tr></thead>
     <tbody>{{range $i, $a := .Attempts}}{{$here := eq (path .) (path $p.Op)}}
       <tr data-id="{{.TxHash}}-{{.Index}}"{{if $here}} class="current" aria-current="true"{{else}} data-go{{end}}>
@@ -40,6 +40,16 @@
     </tbody>
   </table></div>
 </section>{{end}}</div>
+
+{{with .Moved}}{{if .List}}<section class="sheet">
+  <header class="sec"><h2>Token transfers</h2>{{if gt .Total (len .List)}}<p class="nest">{{len .List}} of {{num .Total}}</p>{{end}}</header>
+  <div class="tw"><table class="transfers" aria-label="Token transfers">
+    <thead><tr><th class="token">Token</th><th class="amount e">Amount</th><th>From</th><th>To</th></tr></thead>
+    <tbody>{{range .List}}
+      <tr><td>{{with .Symbol}}<b>{{.}}</b> {{end}}{{.Contract}}</td><td class="amount e">{{.Amount}}</td><td>{{$p.Party .From "Mint"}}</td><td>{{$p.Party .To "Burn"}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+</section>{{end}}{{end}}
 
 <section class="sheet parts t3 over">
   <header class="sec"><h2>Overview</h2></header>
@@ -60,14 +70,14 @@
 
 {{with .GasRows}}<section class="sheet">
   <header class="sec"><h2>Gas</h2>{{if gt (len $p.ValidationCalls) 1}}<p class="nest">Inner calls included</p>{{end}}</header>
-  <div class="tw"><table class="gas">
-    <thead><tr><th class="phase">Phase</th>{{if $p.Charged}}<th class="share">Of gas used</th>{{end}}<th class="used e">Used</th>{{if $p.Limited}}<th class="limit e">Limit</th><th class="of e">Of limit</th>{{end}}{{if not $p.Charged}}<td></td>{{end}}</tr></thead>
+  <div class="tw"><table class="gas{{if not $p.Charged}} uncharged{{end}}" aria-label="Gas">
+    <thead><tr><th class="phase">Phase</th><th class="share">Share of {{if $p.Charged}}gas{{else}}validation{{end}}</th><th class="used e">Used</th>{{if $p.Limited}}<th class="limit e">Limit</th><th class="of e">Share of limit</th>{{end}}</tr></thead>
     <tbody>{{range .}}
       <tr{{with .Class}} class="{{.}}"{{end}}>
-        <td>{{if .Call}}<span class="in"><span>{{.Who}}</span><span class="dim">{{.What}}{{if gt .Call.Count 1}} <span class="n">{{plural .Call.Count "call"}}</span>{{end}}</span></span>{{else}}{{.Name}}{{if .Median}}<span class="usual">Median {{num .Median}} of <a class="lk" href="/operations?size={{$p.SignatureBytes}}&amp;outcome=included">{{num $p.SizeOps}} included operations</a>, <a class="lk" href="/validation#{{$p.SignatureBytes}}">{{num $p.SignatureBytes}} bytes</a></span>{{end}}{{end}}</td>
-        {{- if $p.Charged}}<td class="share">{{if .Call}}{{.Bar}}{{else if ne .Class "sum"}}<span class="track">{{.Bar}}</span>{{end}}</td>{{end -}}
+        <td>{{if .Call}}<span class="in"><span>{{.Who}}</span><span class="dim">{{.What}}{{if gt .Call.Count 1}} <span class="n">{{plural .Call.Count "call"}}</span>{{end}}</span></span>{{else}}{{.Name}}{{if .Median}}<span class="usual" id="median" data-live="ops">Median {{num .Median}} of <a class="lk" href="/operations?size={{$p.SignatureBytes}}&amp;outcome=included">{{num $p.SizeOps}} included operations</a>, <a class="lk" href="/validation#{{$p.SignatureBytes}}">{{num $p.SignatureBytes}} bytes</a></span>{{end}}{{end}}</td>
+        <td class="share"{{if ne .Class "sum"}} data-tip="{{.Share}}"{{end}}>{{if .Call}}{{.Bar}}{{else if ne .Class "sum"}}<span class="track">{{.Bar}}</span>{{end}}</td>
         <td class="e">{{if .Call}}<span data-tip="Includes the calls made inside it">{{num .Used}}</span>{{else}}{{num .Used}}{{end}}</td>
-        {{- if $p.Limited}}<td class="limit e">{{if .Limit}}{{num .Limit}}{{end}}</td><td class="of e">{{if .Limit}}<span class="mid">{{.OfLimit}}</span>{{.Dial}}{{end}}</td>{{end}}{{if not $p.Charged}}<td></td>{{end}}</tr>{{end}}
+        {{- if $p.Limited}}<td class="limit e">{{if .Limit}}{{num .Limit}}{{end}}</td><td class="of e">{{if .Limit}}<span class="mid">{{.OfLimit}}</span>{{.Dial}}{{end}}</td>{{end}}</tr>{{end}}
     </tbody>
   </table></div>
 </section>{{end}}

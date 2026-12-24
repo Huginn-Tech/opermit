@@ -20,19 +20,36 @@ type costs struct {
 	Lowest     int64   `json:"lowestValidationGas,omitempty"`
 	Median     int64   `json:"medianValidationGas"`
 	Highest    int64   `json:"highestValidationGas,omitempty"`
-	Gas        float64 `json:"validationGas"`   // sum
-	Share      float64 `json:"share,omitempty"` // of all validation gas, percent
+	InVerifier int64   `json:"medianVerifierGas,omitempty"` // inside the verifier contract
+	InAccount  int64   `json:"medianAccountGas,omitempty"`  // outside of it
+	Key        string  `json:"keyLocation,omitempty"`       // "call" or "stored"
+	Gas        float64 `json:"validationGas"`               // sum
+	Share      float64 `json:"share,omitempty"`             // of all validation gas, percent
 }
 
-func toCosts(c store.Cost) costs {
-	return costs{c.Verifier, c.Scheme, c.Ops, c.Accounts, c.Low, c.Median, c.High, c.Gas, c.Share}
+func toCosts(c store.Cost, parts ...store.Cost) costs {
+	return costs{c.Verifier, c.Scheme, c.Ops, c.Accounts, c.Low, c.Median, c.High, c.InVerifier, c.InAccount, keyOf(parts...), c.Gas, c.Share}
 }
 
 func (s *server) apiValidation(w http.ResponseWriter, r *http.Request) {
+	by := r.URL.Query().Get("by")
+	if by != "" && by != "scheme" {
+		s.invalid(w, "by")
+		return
+	}
 	ctx := r.Context()
 	status, err := s.status(ctx)
 	if err != nil {
 		s.apiFail(w, err)
+		return
+	}
+	if by == "scheme" {
+		rows, err := s.schemes(ctx, status)
+		if err != nil {
+			s.apiFail(w, err)
+			return
+		}
+		s.json(w, http.StatusOK, map[string]any{"schemes": rows})
 		return
 	}
 	sizes, err := s.sizes(ctx, status)
@@ -43,20 +60,6 @@ func (s *server) apiValidation(w http.ResponseWriter, r *http.Request) {
 	totals, err := s.totals(ctx, status)
 	if err != nil {
 		s.apiFail(w, err)
-		return
-	}
-	by := r.URL.Query().Get("by")
-	if by != "" && by != "scheme" {
-		s.invalid(w, "by")
-		return
-	}
-	if by == "scheme" {
-		rows, err := s.schemes(ctx, status)
-		if err != nil {
-			s.apiFail(w, err)
-			return
-		}
-		s.json(w, http.StatusOK, map[string]any{"schemes": rows})
 		return
 	}
 	schemes, err := kept(ctx, &s.cache, status, "schemes", s.db.Schemes)
@@ -71,9 +74,9 @@ func (s *server) apiValidation(w http.ResponseWriter, r *http.Request) {
 	}
 	bySize := make([]size, len(sizes))
 	for i, x := range sizes {
-		bySize[i] = size{x.Bytes, toCosts(x.Cost), make([]costs, len(x.Parts))}
+		bySize[i] = size{x.Bytes, toCosts(x.Cost, x.Parts...), make([]costs, len(x.Parts))}
 		for j, p := range x.Parts {
-			bySize[i].Verifiers[j] = toCosts(p)
+			bySize[i].Verifiers[j] = toCosts(p, p)
 		}
 	}
 	postQuantum, byScheme := costs{}, []costs{}
@@ -201,17 +204,11 @@ func (s *server) apiReasons(w http.ResponseWriter, r *http.Request) {
 		Accounts   int       `json:"accounts"`
 		Last       time.Time `json:"lastOperation"`
 	}
-	key := func(f store.Failure) string {
-		if f.Raw == "" {
-			return store.None
-		}
-		return f.Raw
-	}
-	rows, next := cut(all, key, q.Get("after"), limit)
+	rows, next := cut(all, store.Failure.Key, q.Get("after"), limit)
 	out := make([]reason, len(rows))
 	for i, f := range rows {
 		why := f.Why()
-		out[i] = reason{key(f), why.Label, why.Meaning, f.Outcomes, f.Ops, f.Accounts, f.Last.UTC()}
+		out[i] = reason{f.Key(), why.Label, why.Meaning, f.Outcomes, f.Ops, f.Accounts, f.Last.UTC()}
 	}
 	res := map[string]any{"reasons": out}
 	if next != "" {

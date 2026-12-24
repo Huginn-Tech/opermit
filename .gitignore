@@ -2,3 +2,5 @@ compose.override.yaml
 .env
 node_modules
 key.json
+key.pem
+hash.bin

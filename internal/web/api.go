@@ -2,8 +2,10 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/cupel/internal/eth"
 	"github.com/Huginn-Tech/cupel/internal/store"
 )
 
@@ -52,12 +55,13 @@ func (s *server) api(mux *http.ServeMux) {
 }
 
 // takes lets a route answer only requests whose parameters it knows. A misspelt
-// filter would otherwise return every operation, which looks like a result.
+// filter would otherwise return every operation, which looks like a result, and
+// of a repeated one only the first value would count.
 func (s *server) takes(handler http.HandlerFunc, names ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		for _, name := range slices.Sorted(maps.Keys(q)) {
-			if !slices.Contains(names, name) {
+			if !slices.Contains(names, name) || len(q[name]) > 1 {
 				s.invalid(w, name)
 				return
 			}
@@ -87,7 +91,9 @@ func (s *server) apiError(w http.ResponseWriter, code int, message string) {
 }
 
 func (s *server) apiFail(w http.ResponseWriter, err error) {
-	slog.Error("api", "err", err)
+	if !errors.Is(err, context.Canceled) {
+		slog.Error("api", "err", err)
+	}
 	s.apiError(w, http.StatusServiceUnavailable, "temporarily unavailable")
 }
 
@@ -112,6 +118,8 @@ type operation struct {
 	Scheme                 string          `json:"scheme,omitempty"`   // signature scheme it accepted
 	SignatureBytes         int             `json:"signatureBytes"`
 	Call                   *aa.Call        `json:"call,omitempty"`
+	TokenTransfers         []transfer      `json:"tokenTransfers,omitempty"`     // the first maxTransfers
+	TokenTransferCount     int             `json:"tokenTransferCount,omitempty"` // all of them
 	TransactionHash        string          `json:"transactionHash"`
 	Index                  int             `json:"index"`
 	BundleOperations       int             `json:"bundleOperations"`
@@ -193,7 +201,7 @@ func (s *server) apiBlocks(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	blocks, err := s.db.Blocks(r.Context(), limit)
+	blocks, err := s.db.Blocks(r.Context(), st.Head, limit)
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -267,9 +275,20 @@ func (s *server) apiOp(w http.ResponseWriter, r *http.Request) {
 	if s.apiPending(w, r) {
 		return
 	}
-	if ops, finalized := s.found(w, r, s.db.OpsByHash); len(ops) > 0 {
-		s.json(w, http.StatusOK, map[string]any{"operations": operations(ops, finalized, true)})
+	ops, finalized := s.found(w, r, s.db.OpsByHash)
+	if len(ops) == 0 {
+		return
 	}
+	out := operations(ops, finalized, true)
+	for i, o := range ops {
+		moved, err := s.transfers(r.Context(), o)
+		if err != nil {
+			s.apiFail(w, err)
+			return
+		}
+		out[i].TokenTransfers, out[i].TokenTransferCount = moved.List, moved.Total
+	}
+	s.json(w, http.StatusOK, map[string]any{"operations": out})
 }
 
 func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
@@ -292,8 +311,8 @@ func (s *server) apiBundle(w http.ResponseWriter, r *http.Request) {
 	s.json(w, http.StatusOK, res)
 }
 
-// The RPC answers the ERC-4337 methods that read, and hands the two that send
-// and estimate to the bundler if there is one.
+// The RPC answers the ERC-4337 methods that read, and hands the others to the
+// bundler if there is one.
 
 const (
 	maxBody  = maxCalls*maxCall + 64<<10 // bytes, room for a full batch
@@ -310,18 +329,13 @@ type rpcStorage interface {
 	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
 	Receipt(ctx context.Context, tx string) (json.RawMessage, error)
 	PoolOp(ctx context.Context, hash string) (*store.PoolOp, error)
+	Service(ctx context.Context, entryPoint string) (store.Service, error)
 }
 
 type rpcRequest struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params"`
-}
-
-type rpcError struct {
-	Code    int               `json:"code"`
-	Message string            `json:"message"`
-	Data    map[string]string `json:"data,omitempty"`
 }
 
 func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
@@ -336,47 +350,65 @@ func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	c := &caller{addr: clientOf(r)}
 	refuse := func(code int, message string) {
-		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{Code: code, Message: message}})
+		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": &aa.Rejection{Code: code, Message: message}})
 	}
 	switch {
 	case err != nil || !json.Valid(body):
 		refuse(-32700, "parse error")
 	case body[0] != '[':
-		s.json(w, http.StatusOK, s.answer(ctx, c, body))
+		if a := s.answer(ctx, c, body); a != nil {
+			s.json(w, http.StatusOK, a)
+		} else {
+			noAnswer(w)
+		}
 	default:
 		var batch []json.RawMessage
 		if json.Unmarshal(body, &batch); len(batch) == 0 || len(batch) > maxBatch {
 			refuse(-32600, fmt.Sprintf("expected 1 to %d requests", maxBatch))
 			return
 		}
-		out := make([]map[string]any, len(batch))
-		for i, q := range batch {
-			out[i] = s.answer(ctx, c, q)
+		var out []map[string]any
+		for _, q := range batch {
+			if a := s.answer(ctx, c, q); a != nil {
+				out = append(out, a)
+			}
+		}
+		if out == nil {
+			noAnswer(w)
+			return
 		}
 		s.json(w, http.StatusOK, out)
 	}
 }
 
+func noAnswer(w http.ResponseWriter) {
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// answer returns nil for a notification, a request without an id. It is not
+// carried out either: no method here is of use to a client that learns nothing.
 func (s *server) answer(ctx context.Context, c *caller, raw json.RawMessage) map[string]any {
 	var q rpcRequest
 	if json.Unmarshal(raw, &q) != nil || q.Method == "" {
-		return map[string]any{"jsonrpc": "2.0", "id": nil, "error": rpcError{Code: -32600, Message: "invalid request"}}
+		return map[string]any{"jsonrpc": "2.0", "id": nil, "error": &aa.Rejection{Code: -32600, Message: "invalid request"}}
+	}
+	if len(q.ID) == 0 {
+		return nil
 	}
 	res := map[string]any{"jsonrpc": "2.0", "id": q.ID}
 	result, err := s.call(ctx, c, q)
 	switch e := err.(type) {
 	case nil:
 		res["result"] = result
-	case rpcError:
+	case *aa.Rejection:
 		res["error"] = e
 	default:
 		slog.Error("rpc", "method", q.Method, "err", err)
-		res["error"] = rpcError{Code: -32603, Message: "internal error"}
+		res["error"] = &aa.Rejection{Code: -32603, Message: "internal error"}
 	}
 	return res
 }
-
-func (e rpcError) Error() string { return e.Message }
 
 func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error) {
 	methods := "eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"
@@ -386,13 +418,15 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 			return s.bundler.forward(ctx, c, q)
 		case "pm_getPaymasterData":
 			return s.bundler.approve(ctx, c, q)
+		case "pimlico_getUserOperationGasPrice":
+			return s.gasPrice(ctx)
 		case "eth_supportedEntryPoints":
 			return []string{entryPoint}, nil
 		}
 		if status, err := s.bundlerStatus(ctx); err == nil && status.Sponsorship != nil {
 			methods = "pm_getPaymasterStubData, pm_getPaymasterData, " + methods
 		}
-		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, cupel_simulateUserOperation, " + methods
+		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, cupel_simulateUserOperation, pimlico_getUserOperationGasPrice, " + methods
 	}
 	switch q.Method {
 	case "eth_chainId":
@@ -400,15 +434,18 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	case "eth_supportedEntryPoints":
 		return cached(ctx, &s.cache, "entrypoints", s.rpcDB.EntryPoints)
 	case "eth_getUserOperationByHash", "eth_getUserOperationReceipt":
-	default:
-		return nil, rpcError{Code: -32601, Message: "method not available: this endpoint serves " + methods}
+		return s.byHash(ctx, c, q)
 	}
+	return nil, &aa.Rejection{Code: -32601, Message: "method not available: this endpoint serves " + methods}
+}
 
+// byHash returns an operation or its receipt.
+func (s *server) byHash(ctx context.Context, c *caller, q rpcRequest) (any, error) {
 	var params []string
 	if json.Unmarshal(q.Params, &params) != nil || len(params) != 1 || !isHash.MatchString(strings.ToLower(params[0])) {
-		return nil, rpcError{Code: -32602, Message: "missing/invalid userOpHash: expected 32 bytes in hex"}
+		return nil, &aa.Rejection{Code: -32602, Message: "missing/invalid userOpHash: expected 32 bytes in hex"}
 	}
-	tooMuch := rpcError{Code: -32600, Message: fmt.Sprintf("the batch returns more than %d bytes, ask for the rest in another", maxRead)}
+	tooMuch := &aa.Rejection{Code: -32600, Message: fmt.Sprintf("the batch returns more than %d bytes, ask for the rest in another", maxRead)}
 	if c.read > maxRead {
 		return nil, tooMuch
 	}
@@ -426,10 +463,13 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	// formula proves nothing: any contract can emit the hash of an operation
 	// that never ran.
 	if len(ops) == 0 || !ops[0].Standard || ops[0].Outcome == aa.Reverted {
-		if s.bundler != nil && q.Method == "eth_getUserOperationByHash" {
+		if s.bundler == nil {
+			return nil, nil
+		}
+		if q.Method == "eth_getUserOperationByHash" {
 			return s.sent(ctx, hash)
 		}
-		return nil, nil
+		return nil, s.gaveUp(ctx, hash)
 	}
 	o := ops[0]
 	if q.Method == "eth_getUserOperationByHash" {
@@ -447,7 +487,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 		return nil, err
 	}
 	if string(receipt) == "null" {
-		return nil, rpcError{Code: -32002, Message: "the receipt of this transaction is too large to serve", Data: map[string]string{"transactionHash": o.TxHash}}
+		return nil, &aa.Rejection{Code: -32002, Message: "the receipt of this transaction is too large to serve", Data: map[string]string{"transactionHash": o.TxHash}}
 	}
 	var rc struct {
 		Logs []json.RawMessage `json:"logs"`
@@ -460,8 +500,10 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 		logs = rc.Logs[o.LogStart:o.LogEnd]
 	}
 	c.read += len(receipt)
-	for _, l := range logs { // returned on their own as well
+	entries := make([]eth.Log, len(logs))
+	for i, l := range logs { // returned on their own as well
 		c.read += len(l)
+		json.Unmarshal(l, &entries[i])
 	}
 	if c.read > maxRead && !first { // one reply alone may be a little larger
 		return nil, tooMuch
@@ -477,8 +519,8 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	if o.Paymaster != "" {
 		res["paymaster"] = o.Paymaster
 	}
-	if o.Reason != "" {
-		res["reason"] = o.Reason
+	if revert := aa.RevertData(o.EntryPoint, o.Hash, entries); len(revert) > 0 {
+		res["reason"] = eth.Hex(revert)
 	}
 	return res, nil
 }
@@ -495,6 +537,18 @@ func (s *server) sent(ctx context.Context, hash string) (any, error) {
 		"userOperation": o.UserOp, "entryPoint": entryPoint,
 		"blockNumber": nil, "blockHash": nil, "transactionHash": nil,
 	}, nil
+}
+
+// gaveUp returns the error for the receipt of an operation that the bundler
+// dropped, or nil. With null a client would wait for it until its own timeout.
+// At first it is null: another bundle may have included the operation, and the
+// index has yet to see it.
+func (s *server) gaveUp(ctx context.Context, hash string) error {
+	o, err := s.rpcDB.PoolOp(ctx, hash)
+	if err != nil || o == nil || o.State != store.Dropped && o.State != store.Failed || time.Since(o.Updated) < 10*time.Second {
+		return err
+	}
+	return &aa.Rejection{Code: -32001, Message: "the bundler dropped the operation: " + cmp.Or(o.Reason, "its bundle reverted")}
 }
 
 func quantity(n int64) string { return "0x" + strconv.FormatInt(n, 16) }

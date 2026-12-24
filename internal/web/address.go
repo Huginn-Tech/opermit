@@ -116,7 +116,7 @@ type addressPage struct {
 	Figures  store.AddressFigures
 	Sizes    []store.Size // of its included operations, in the order of the page
 	Everyone []store.Size // of all addresses
-	Called   int          // operations that call it, when these are others
+	Called   int          // operations that call it, 0 for an account that only calls itself
 	Drawn    store.Op     // the one whose signature an account shows
 	Activity *activityChart
 }
@@ -129,12 +129,10 @@ func (s *server) loadAddress(ctx context.Context, status store.Status, a, role s
 		return p, err
 	}
 	if role != "contract" {
-		called, err := s.db.Count(ctx, store.Filter{Target: a})
-		if err != nil {
+		if p.Called, err = s.called(ctx, a, role); err != nil {
 			return p, err
 		}
-		p.Called = called.Of("")
-	} else if p.Total() == 0 {
+	} else if p.Called = p.Total(); p.Called == 0 {
 		p.Validates, field, f = true, "validationCall", store.Filter{ValidationCall: a}
 		if p.Counts, err = s.db.Count(ctx, f); err != nil {
 			return p, err
@@ -187,20 +185,18 @@ func (s *server) loadAddress(ctx context.Context, status store.Status, a, role s
 	return p, err
 }
 
-// activityMark is an operation as a dot of the chart.
-func activityMark(o store.Op) activityOp {
-	says := word(o.Outcome)
-	if r := o.Why(); r != nil {
-		says += ": " + r.Label
+// called counts the operations that call an address. The account of the live
+// demo calls itself, which says nothing about it.
+func (s *server) called(ctx context.Context, a, role string) (int, error) {
+	all, err := s.db.Count(ctx, store.Filter{Target: a})
+	if err != nil || role != "account" || all.Of("") == 0 {
+		return all.Of(""), err
 	}
-	gas := "No validation gas recorded"
-	if o.ValidationGas > 0 {
-		gas = num(o.ValidationGas) + " validation gas"
+	own, err := s.db.Count(ctx, store.Filter{Target: a, Sender: a})
+	if err != nil || own.Of("") == all.Of("") {
+		return 0, err
 	}
-	return activityOp{
-		ID: fmt.Sprintf("%s-%d", o.TxHash[:12], o.Index), Time: o.Time, Gas: o.ValidationGas, Outcome: o.Outcome, Link: path(o),
-		Tip: fmt.Sprintf("%s, %s\n%s\n%s-byte signature\n%s", short(o.Hash), utc(o.Time), says, num(o.SignatureBytes), gas),
-	}
+	return all.Of(""), nil
 }
 
 // addressActivity draws the operations of the last days. A few are seen better
@@ -432,6 +428,8 @@ func (p *addressPage) Overview() []addressFact {
 	case "account":
 		if made := p.Figures.Common["factory"].Top; len(made) > 0 {
 			factory.Value, factory.Ops = address(made[0].Value, "factory"), 0 // one operation creates the account
+		} else {
+			factory.Value = `<span class="dim" data-tip="Not created by a user operation">–</span>`
 		}
 		called := p.parties("target", "Call target", "Call target")
 		if self := p.Figures.Common["self"]; called.Value == "" && self.All > 0 {
@@ -528,10 +526,10 @@ func (p *addressPage) Same(bytes int) *store.Size {
 	return &p.Everyone[i]
 }
 
-// SizeCell is a size and what checked it, for the narrow table. The page of a
-// verifier does not repeat its own name.
+// SizeCell is a size and its scheme, or what checked it, for the narrow table.
+// The page of a verifier does not repeat its own name.
 func (p *addressPage) SizeCell(z store.Size) template.HTML {
-	by, name := checker(z.Latest), verifierName(z.Cost)
+	by, name := signedWith(z.Scheme, z.Latest), verifierName(z.Cost)
 	switch {
 	case p.Role == "verifier":
 		by, name = "", ""
@@ -540,16 +538,27 @@ func (p *addressPage) SizeCell(z store.Size) template.HTML {
 		for _, c := range z.Parts {
 			lines = append(lines, verifierName(c)+", "+plural(c.Ops, "operation"))
 		}
+		list := strings.Join(lines, "\n")
 		name = plural(len(z.Parts), "verifier")
-		by = template.HTML(`<span data-tip="` + escaped(strings.Join(lines, "\n")) + `">` + name + "</span>")
+		by = template.HTML(`<span data-tip="` + escaped(list) + `">` + name + "</span>")
+		if z.Scheme != "" {
+			by = scheme(z.Scheme, list)
+		}
 	}
 	return `<span class="sig"><span>` + sizeLink(z.Bytes, "", name) + `</span> <span class="by">` + by + "</span></span>"
 }
 
+// verifierName names what checked the signatures, with their scheme, as text.
 func verifierName(c store.Cost) string {
+	name := ""
+	if c.Scheme != "" {
+		name = c.Scheme + ", "
+	}
 	switch {
 	case c.Verifier != "":
-		return label(c.Verifier, "contract")
+		return name + label(c.Verifier, "contract")
+	case c.OwnCode && name != "":
+		return name + "account code"
 	case c.OwnCode:
 		return "Account code"
 	}
@@ -569,7 +578,7 @@ func sizeLink(bytes int, unit, also string) template.HTML {
 // only one there is. The median stands in the head of the page, so beside
 // facts it comes again only with that of all accounts.
 func (p *addressPage) SizeFacts() []addressFact {
-	drawn := store.Cost{Verifier: p.Drawn.Verifier, Latest: p.Drawn}
+	drawn := store.Cost{Verifier: p.Drawn.Verifier, Scheme: p.Drawn.Scheme, Latest: p.Drawn}
 	z := store.Size{Bytes: p.Drawn.SignatureBytes, Cost: drawn, Parts: []store.Cost{drawn}}
 	values := []addressValue{{Value: sizeLink(z.Bytes, " bytes", "")}}
 	if len(p.Sizes) > 0 {
@@ -578,9 +587,13 @@ func (p *addressPage) SizeFacts() []addressFact {
 	for _, x := range p.Sizes {
 		values = append(values, addressValue{sizeLink(x.Bytes, " bytes", ""), num(x.Bytes) + " bytes", x.Ops, p.SizeList(x)})
 	}
-	facts := []addressFact{p.most("Signature size", "Signature size", values, len(values), p.Total())}
-
+	size := p.most("Signature size", "Signature size", values, len(values), p.Total())
 	own := p.Role == "verifier"
+	if !own && z.Scheme != "" {
+		size.Value += `<span class="by">` + scheme(z.Scheme, "") + "</span>"
+	}
+	facts := []addressFact{size}
+
 	if !own {
 		var by []addressValue
 		for _, c := range z.Parts {
@@ -625,15 +638,12 @@ func gasAmount(gas int64) template.HTML {
 	return "<span>" + od(gasTone(gas)) + template.HTML(num(gas)) + "</span>"
 }
 
-// verifierFact is what checked the signatures, for a fact.
+// verifierFact is checkedBy for a fact, which explains account code.
 func verifierFact(c store.Cost) template.HTML {
-	switch {
-	case c.Verifier != "":
-		return address(c.Verifier, "contract", "mark")
-	case c.OwnCode:
-		return `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
+	if c.OwnCode {
+		return accountCode
 	}
-	return dash
+	return checkedBy(c)
 }
 
 // precompileList names those that validation called. Many calls of one are what

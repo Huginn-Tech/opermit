@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Huginn-Tech/cupel/account"
 	"github.com/Huginn-Tech/cupel/internal/aa"
 	"github.com/Huginn-Tech/cupel/internal/eth"
 	"github.com/Huginn-Tech/cupel/internal/store"
@@ -56,15 +57,14 @@ const (
 )
 
 // Sponsor approves operations for a SponsorPaymaster, see contracts/src, which
-// then pays for them.
+// then pays for them. It does so for any account.
 type Sponsor struct {
 	Paymaster string
-	Factories []string // whose accounts are sponsored; the first is our own
 	key       *secp256k1.PrivateKey
 }
 
-// LoadSponsor reads SPONSOR_KEY, SPONSOR_PAYMASTER and SPONSOR_FACTORIES. It
-// returns nil when the first two are not set.
+// LoadSponsor reads SPONSOR_KEY and SPONSOR_PAYMASTER. It returns nil when
+// neither is set.
 func LoadSponsor() (*Sponsor, error) {
 	s := &Sponsor{Paymaster: strings.ToLower(os.Getenv("SPONSOR_PAYMASTER"))}
 	if os.Getenv("SPONSOR_KEY") == "" && s.Paymaster == "" {
@@ -74,11 +74,8 @@ func LoadSponsor() (*Sponsor, error) {
 	if s.key, err = loadKey("SPONSOR_KEY"); err != nil {
 		return nil, err
 	}
-	s.Factories = strings.Split(strings.ToLower(os.Getenv("SPONSOR_FACTORIES")), ",")
-	for _, a := range append([]string{s.Paymaster}, s.Factories...) {
-		if !isAddress.MatchString(a) {
-			return nil, errors.New("SPONSOR_PAYMASTER must be an address, and SPONSOR_FACTORIES addresses with commas between them")
-		}
+	if !isAddress.MatchString(s.Paymaster) {
+		return nil, errors.New("SPONSOR_PAYMASTER must be an address")
 	}
 	return s, nil
 }
@@ -87,7 +84,7 @@ func LoadSponsor() (*Sponsor, error) {
 func (s *Sponsor) pays(paymaster string) bool { return s != nil && paymaster == s.Paymaster }
 
 // owns reports whether a factory is our own.
-func (s *Sponsor) owns(factory string) bool { return s != nil && factory == s.Factories[0] }
+func (s *Sponsor) owns(factory string) bool { return s != nil && factory == account.Factory }
 
 // price returns the least fees an operation has to offer, at which its bundle
 // is sent.
@@ -98,7 +95,8 @@ func (b *Bundler) price(quote *eth.Quote, paymaster string) eth.Fees {
 	return quote.Fees
 }
 
-// sponsorMax is the highest maxFeePerGas of a sponsored operation.
+// sponsorMax is the maxFeePerGas proposed for a sponsored operation. A higher
+// one is taken too, since the base fee may fall before the operation arrives.
 func sponsorMax(quote *eth.Quote) uint64 { return min(2*quote.Base+sponsorTip, maxSponsorFee) }
 
 // sponsorData answers the ERC-7677 methods: the paymaster fields for an
@@ -122,7 +120,7 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 	if err != nil {
 		return nil, err
 	}
-	fees, least, most := feesOf(op), b.price(quote, b.sponsor.Paymaster), sponsorMax(quote)
+	fees, least, most := feesOf(op), b.price(quote, b.sponsor.Paymaster), min(3*quote.Base+sponsorTip, maxSponsorFee)
 	if least.Max > most {
 		return nil, &aa.Rejection{Code: aa.Throttled, Message: "the network's price is above what is sponsored"}
 	}
@@ -160,6 +158,9 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 	all, fields := op.Fields("0.7"), map[string]any{}
 	for _, name := range []string{"paymaster", "paymasterData", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit"} {
 		fields[name] = all[name]
+	}
+	if !final {
+		fields["sponsor"] = map[string]string{"name": "Cupel"} // for a wallet to show
 	}
 	return fields, nil
 }
@@ -211,15 +212,18 @@ func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (l
 	if banned != "" {
 		return 0, refused("sender %s is banned for a day after reverted bundles", sender)
 	}
-	created, ops, err := b.db.SponsoredSender(ctx, EntryPoint, b.sponsor.Paymaster, sender)
+	if factory == "" {
+		var code string
+		if err := b.node.Call(ctx, &code, "eth_getCode", sender, "latest"); err != nil {
+			return 0, err
+		}
+		if code == "0x" {
+			return 0, refuse("there is no account at %s yet: its first operation needs factory and factoryData", sender)
+		}
+	}
+	ops, err := b.db.SponsoredOps(ctx, EntryPoint, b.sponsor.Paymaster, sender)
 	if err != nil {
 		return 0, err
-	}
-	if factory == "" {
-		factory = created
-	}
-	if !slices.Contains(b.sponsor.Factories, factory) {
-		return 0, refuse("sponsorship is for accounts created by an operation with one of these factories: %s", strings.Join(b.sponsor.Factories, ", "))
 	}
 	live, err := b.db.LivePool(ctx)
 	if err != nil {
@@ -231,7 +235,7 @@ func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (l
 		}
 	}
 	if ops >= SponsorOps {
-		return 0, refused("sender %s has had its %d sponsored operations of the day", sender, SponsorOps)
+		return 0, refused("sender %s has used its %d sponsored operations for today", sender, SponsorOps)
 	}
 	if left, err = b.sponsorLeft(ctx, live); err == nil && left == 0 {
 		err = budgetSpent
@@ -302,11 +306,10 @@ type Fees struct {
 
 // Sponsorship is what the paymaster offers now.
 type Sponsorship struct {
-	Paymaster string   `json:"paymaster"`
-	Factories []string `json:"factories"`
-	Fees      Fees     `json:"fees"` // for a sponsored operation to have, at most
-	Budget    string   `json:"dailyBudget"`
-	Left      string   `json:"remainingToday"`
+	Paymaster string `json:"paymaster"`
+	Fees      Fees   `json:"fees"` // proposed for a sponsored operation
+	Budget    string `json:"dailyBudget"`
+	Left      string `json:"remainingToday"`
 }
 
 // SponsorDecision says whether an account is sponsored now.
@@ -343,7 +346,7 @@ func (b *Bundler) status(ctx context.Context) (*Status, error) {
 		return nil, err
 	}
 	s.Sponsorship = &Sponsorship{
-		Paymaster: b.sponsor.Paymaster, Factories: b.sponsor.Factories, Fees: fees(sponsorMax(quote), sponsorTip),
+		Paymaster: b.sponsor.Paymaster, Fees: fees(sponsorMax(quote), sponsorTip),
 		Budget: strconv.FormatUint(SponsorBudget, 10), Left: strconv.FormatUint(left, 10),
 	}
 	return s, nil

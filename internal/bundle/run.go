@@ -32,11 +32,11 @@ const (
 
 	maxChecks = 10 // of operations in one round
 
-	// MaxBundle is how many operations one bundle holds. A shared one stays
-	// below what a single operation may use, so that sharing does not raise the
-	// most a bundle can lose, and well below the 128 KB a node takes.
+	// MaxBundle is how many operations one bundle holds. A shared one may ask
+	// for as much gas as a single operation, so that sharing does not raise the
+	// most a bundle can lose. Two that create an ML-DSA-44 account take 16.4M of
+	// the 16.8M. It stays well below the 128 KB a node takes.
 	MaxBundle     = 10
-	maxSharedGas  = 10_000_000
 	maxSharedSize = 100_000 // bytes of calldata
 
 	// apartTime is how long every operation is sent alone after a shared bundle
@@ -58,6 +58,7 @@ func (b *Bundler) Run(ctx context.Context, addr string) error {
 	mux.HandleFunc("GET /account/{address}", b.account)
 	mux.HandleFunc("POST /contract/{address}", b.contract)
 	mux.HandleFunc("POST /contract/{address}/key", b.compareKey)
+	mux.HandleFunc("GET /token/{address}", b.token)
 	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
 		s, err := b.status(r.Context())
 		reply(w, s, err)
@@ -169,6 +170,13 @@ func (b *Bundler) sendNext(ctx context.Context) (again bool, err error) {
 	// The floor is the most one bundle can cost, about 0.034 QMS.
 	b.broke.Store(hexInt(balance).Cmp(big.NewInt(MaxTransactionGas*maxFee)) < 0)
 	if err := b.checkFunds(ctx); err != nil {
+		if errors.Is(err, bundlerPaused) { // the cause is for the log only
+			cause := "losses of the last day"
+			if b.broke.Load() {
+				cause = "wallet balance too low"
+			}
+			err = fmt.Errorf("%w: %s", err, cause)
+		}
 		return false, err
 	}
 	oldest, err := b.db.LivePool(ctx)
@@ -264,8 +272,8 @@ func (c *ready) shares(bundle []ready) bool {
 
 // hasRoom reports whether an operation fits into a bundle that has others.
 func (b *Bundler) hasRoom(c ready, bundle []ready) bool {
-	input, gas, err := b.encode(append(slices.Clone(bundle), c))
-	return err == nil && gas <= maxSharedGas && len(input)/2 <= maxSharedSize
+	input, _, err := b.encode(append(slices.Clone(bundle), c))
+	return err == nil && len(input)/2 <= maxSharedSize
 }
 
 // encode returns the calldata and the gas limit of a bundle.
@@ -455,7 +463,7 @@ func (b *Bundler) includedElsewhere(ctx context.Context, hash, reason string) (b
 	}
 	ops, err := b.db.OpsByHash(ctx, hash)
 	return slices.ContainsFunc(ops, func(o store.Op) bool {
-		return o.EntryPoint == EntryPoint && (o.Outcome == aa.Success || o.Outcome == aa.Failed)
+		return o.EntryPoint == EntryPoint && o.Included()
 	}), err
 }
 
@@ -597,7 +605,7 @@ func (b *Bundler) send(ctx context.Context, bundle []ready, quote *eth.Quote) (a
 		return false, nil
 	}
 	if len(bundle) == 1 {
-		to, reason = store.Dropped, "the node refused its transaction"
+		to, reason = store.Dropped, "the node rejected its transaction"
 	}
 	for _, c := range bundle[:n] {
 		b.alone[c.Hash] = true
@@ -677,7 +685,7 @@ func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, from sen
 		"gas":                  hexGas(gas),
 		"maxFeePerGas":         hexGas(fees.Max),
 		"maxPriorityFeePerGas": hexGas(fees.Tip),
-	}, block, traceOptions(eth.Tracer, from.borrower()))
+	}, block, traceOptions(eth.Tracer, from.borrower(), nil))
 	if err != nil {
 		return nil, "", err
 	}
