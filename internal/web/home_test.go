@@ -201,7 +201,7 @@ func TestTotals(t *testing.T) {
 			}
 		}
 	}
-	if all[3].Note != "75.0%" {
+	if all[3].Note != "75.0% of all" {
 		t.Errorf("share: %s", all[3].Note)
 	}
 }

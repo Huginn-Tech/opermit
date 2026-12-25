@@ -165,7 +165,7 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 // the figure itself.
 func totals(v store.Overview) []total {
 	const n = 7 // over more days the first ones are too low to see
-	share := func(part int) string { return pct(float64(part), float64(v.Ops)) }
+	share := func(part int) string { return pct(float64(part), float64(max(v.Ops, 1))) + " of all" }
 	draw := func(now int, noun string, added func(store.DayFigures) int) template.HTML {
 		values, tips, label := make([]float64, n), make([]string, n), make([]string, n)
 		at := now
