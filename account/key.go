@@ -1,5 +1,17 @@
-// Package account creates and uses ERC-4337 accounts that an ML-DSA-44 key
-// controls (FIPS 204), for the contracts in contracts/src.
+// Package account creates and uses ERC-4337 accounts on QMS that an ML-DSA-44
+// key (FIPS 204) controls. The contracts are in contracts/src.
+//
+// NewKey and New make an account, and Save keeps it in a file. A Client
+// prepares and sends its operations; the first one creates the account:
+//
+//	key, err := account.NewKey(false)
+//	a, err := account.New(19480, account.Factory, key, [32]byte{})
+//	err = a.Save("key.json")
+//
+//	client := account.NewClient(node, bundler)
+//	op, err := client.Prepare(ctx, a, account.Call{To: to})
+//	err = client.Send(ctx, op)
+//	receipt, err := client.Wait(ctx, op)
 package account
 
 import (
@@ -15,7 +27,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )

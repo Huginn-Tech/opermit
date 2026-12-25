@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
@@ -38,9 +38,9 @@ const (
 	// approved operations oneself.
 	sponsorTip = 1
 
-	// maxSponsorFee is the highest price sponsored, in wei. What an operation
-	// pays for and does not use is some of that sender's profit still, and with
-	// the base fee at its usual 7 wei worth nothing.
+	// maxSponsorFee is the highest price sponsored, in wei. Whoever sends an
+	// approved operation himself gains what it pays for gas it does not use. At
+	// the usual base fee of 7 wei that is worth nothing.
 	maxSponsorFee = 1_000_000_000
 
 	// MaxOwn is how many operations with our own factory or paymaster the pool
@@ -52,7 +52,8 @@ const (
 	sponsorGas = 100_000
 
 	// sponsorPause is how long no sponsored operation is sent after the network
-	// left one waiting, which holds up all the others.
+	// left one waiting, which holds up all the others, or the node had no room
+	// for one.
 	sponsorPause = 10 * time.Minute
 )
 
@@ -129,7 +130,7 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 	}
 	// Clients ask for the stub with a placeholder of 1 as well.
 	if (final || fees != eth.Fees{}) && (fees.Tip != sponsorTip || final && fees.Max < least.Max || fees.Max > most) {
-		return nil, refuse("a sponsored operation must have maxPriorityFeePerGas %d and maxFeePerGas from %d to %d", sponsorTip, least.Max, most)
+		return nil, refuse("a sponsored operation must have maxPriorityFeePerGas %d wei and maxFeePerGas from %d to %d wei", sponsorTip, least.Max, most)
 	}
 	until := uint64(1<<48 - 1)
 	if final {
@@ -153,7 +154,7 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 		if most := padded.MinPreVerificationGas(0, 0) * 3 / 2; op.PreVerificationGas.Cmp(new(big.Int).SetUint64(most)) > 0 {
 			return nil, refuse("preVerificationGas of a sponsored operation must be at most %d", most)
 		}
-		if gas*fees.Max > left {
+		if sponsorCost(fees) > left { // what the pool asks for
 			return nil, budgetSpent
 		}
 		until = uint64(time.Now().Add(SponsorLife).Unix())
@@ -164,7 +165,7 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 		fields[name] = all[name]
 	}
 	if !final {
-		fields["sponsor"] = map[string]string{"name": "Cupel"} // for a wallet to show
+		fields["sponsor"] = map[string]string{"name": "Opermit"} // for a wallet to show
 	}
 	return fields, nil
 }
@@ -206,15 +207,12 @@ var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for to
 // left of the day's budget. factory is the one that creates the account, or
 // empty when it exists.
 func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (left uint64, err error) {
-	refused := func(format string, args ...any) error {
-		return &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf(format, args...), Data: map[string]string{"sender": sender}}
-	}
 	banned, err := b.db.Banned(ctx, EntryPoint, sender, "", "")
 	if err != nil {
 		return 0, err
 	}
 	if banned != "" {
-		return 0, refused("sender %s is banned for a day after reverted bundles", sender)
+		return 0, throttled("sender", sender, afterReverts)
 	}
 	if factory == "" {
 		var code string
@@ -225,11 +223,18 @@ func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (l
 			return 0, refuse("there is no account at %s yet: its first operation needs factory and factoryData", sender)
 		}
 	}
-	ops, err := b.db.SponsoredOps(ctx, EntryPoint, b.sponsor.Paymaster, sender)
+	live, err := b.db.LivePool(ctx)
 	if err != nil {
 		return 0, err
 	}
-	live, err := b.db.LivePool(ctx)
+	return b.sponsorToday(ctx, sender, live)
+}
+
+// sponsorToday returns what is left of the day's budget, and refuses when that is
+// nothing or the account has used its operations for today, those that wait
+// included.
+func (b *Bundler) sponsorToday(ctx context.Context, sender string, live []store.PoolOp) (left uint64, err error) {
+	ops, err := b.db.SponsoredOps(ctx, EntryPoint, b.sponsor.Paymaster, sender)
 	if err != nil {
 		return 0, err
 	}
@@ -239,7 +244,7 @@ func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (l
 		}
 	}
 	if ops >= SponsorOps {
-		return 0, refused("sender %s has used its %d sponsored operations for today", sender, SponsorOps)
+		return 0, throttled("sender", sender, fmt.Sprintf("has used its %d sponsored operations for today", SponsorOps))
 	}
 	if left, err = b.sponsorLeft(ctx, live); err == nil && left == 0 {
 		err = budgetSpent
@@ -257,14 +262,14 @@ func (b *Bundler) sponsorLeft(ctx context.Context, live []store.PoolOp) (uint64,
 	}
 	for _, o := range live {
 		if b.sponsor.pays(o.Paymaster) {
-			spent = min(spent, SponsorBudget) + sponsorCost(o)
+			spent = min(spent, SponsorBudget) + sponsorCost(o.Fees)
 		}
 	}
 	return SponsorBudget - min(spent, SponsorBudget), nil
 }
 
 // sponsorCost is the most a sponsored operation can cost.
-func sponsorCost(o store.PoolOp) uint64 { return MaxSponsorGas * min(o.Max, maxSponsorFee) }
+func sponsorCost(fees eth.Fees) uint64 { return MaxSponsorGas * min(fees.Max, maxSponsorFee) }
 
 // approve appends the expiry and the signature to an operation's paymaster and
 // gas limits. The signature is over what SponsorPaymaster.approvalHash returns.

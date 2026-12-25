@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const refusedAnswer = `"result":{"outcome":"rejected","step":"validation","code":-32507,"reason":"AA24 signature error","field":"verificationGasLimit",
@@ -71,7 +71,7 @@ func TestSimulatePage(t *testing.T) {
 		t.Error("an inline style, which the policy refuses")
 	}
 	calls := got.all()
-	if len(calls) != 1 || !strings.HasSuffix(calls[0], `"0x30fa1"]`) || !strings.Contains(calls[0], "cupel_simulateUserOperation") {
+	if len(calls) != 1 || !strings.HasSuffix(calls[0], `"0x30fa1"]`) || !strings.Contains(calls[0], "opermit_simulateUserOperation") {
 		t.Fatalf("the bundler got %d calls", len(calls))
 	}
 	// Everybody gets the same answer to a template, and to an operation.
@@ -88,6 +88,15 @@ func TestSimulatePage(t *testing.T) {
 	// The call itself succeeds when the postOp of its paymaster reverts.
 	h, _ = simulateServer(t, `"result":{"outcome":"reverts","step":"execution","reason":"custom error 0xad7954bc"}`)
 	has(t, visit(h, "/simulate?h="+sampled), "</svg>Reverts</span>", "but its call would have no effect.")
+
+	// Without a signature no value is proposed for these fields.
+	for _, field := range []string{"verificationGasLimit", "preVerificationGas"} {
+		h, _ = simulateServer(t, `"result":{"outcome":"rejected","step":"fields","reason":"missing field `+field+`","field":"`+field+`"}`)
+		has(t, submit(h, url.Values{"op": {`{"sender":"0x12"}`}}), "<p>This value depends on the signature.")
+		if strings.Contains(submit(h, url.Values{"op": {`{"sender":"0x12","signature":"0xab"}`}}), "depends on the signature") {
+			t.Error("asks for a signature that is there")
+		}
+	}
 
 	h, _ = simulateServer(t, `"result":{"outcome":"accepted","scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
 		"validationCalls":[{"to":"0x0000000000000000000000000000000000000001","name":"ecrecover"}]}`)
@@ -173,15 +182,15 @@ func TestSimulateNeedsBundler(t *testing.T) {
 func TestSimulateCurl(t *testing.T) {
 	a := simulated{Op: opPage{Fields: map[string]string{"sender": "0x'; rm x"}}}
 	a.Block = 194959
-	for command, method := range map[string]string{a.SendCurl("https://example.org"): "eth_sendUserOperation", a.SimulateCurl("https://example.org"): "cupel_simulateUserOperation"} {
-		if strings.Count(command, "'") != 4 || !strings.Contains(command, method) || strings.Contains(command, `"0x2f98f"`) != (method == "cupel_simulateUserOperation") {
+	for command, method := range map[string]string{a.SendCurl("https://example.org"): "eth_sendUserOperation", a.SimulateCurl("https://example.org"): "opermit_simulateUserOperation"} {
+		if strings.Count(command, "'") != 4 || !strings.Contains(command, method) || strings.Contains(command, `"0x2f98f"`) != (method == "opermit_simulateUserOperation") {
 			t.Error(command)
 		}
 	}
 	h, _ := simulateServer(t, `"result":{"outcome":"accepted","changes":[],"block":194959,"blockTime":1797512925,"prefund":"1"}`)
 	past, now := visit(h, "/simulate"), submit(h, url.Values{"op": {`{"sender":"0x12"}`}, "block": {"latest"}, "at": {"194959"}, "time": {"1797512925"}})
 	for _, page := range []string{past, now} {
-		has(t, page, "Simulate curl", "cupel_simulateUserOperation", "17 Dec 2026, 13:08:45 UTC", "Block 194,959, 17 Dec 13:08</option>")
+		has(t, page, "Simulate curl", "opermit_simulateUserOperation", "17 Dec 2026, 13:08:45 UTC", "Block 194,959, 17 Dec 13:08</option>")
 	}
 	if strings.Contains(past, "Send curl") || !strings.Contains(now, "Send curl") {
 		t.Error("Send curl belongs to an operation that the latest block accepts")

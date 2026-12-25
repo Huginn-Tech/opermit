@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 func seeded(t *testing.T, seed []byte) *Key {
@@ -41,7 +41,7 @@ func TestExpand(t *testing.T) {
 	seeds := [][]byte{seed}
 	want := []string{"82471dd36b224304267a561d4e07e431ec75a505c90309904a17f1705db0c209"}
 	for i, hash := range strings.Fields(string(file)) {
-		s := sha256.Sum256(fmt.Appendf(nil, "cupel key %d", i))
+		s := sha256.Sum256(fmt.Appendf(nil, "key %d", i))
 		seeds, want = append(seeds, s[:]), append(want, hash)
 	}
 	for i, s := range seeds {

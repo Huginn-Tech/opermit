@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 var validOps = []string{"simulations/valid", "simulations/valid-factory-paymaster", "simulations/valid-paymaster"}
@@ -110,23 +110,23 @@ func TestParseOpRefuses(t *testing.T) {
 		message string
 	}{
 		{"sender", nil, "missing field sender"},
-		{"sender", "0xaa", "invalid field sender"},
+		{"sender", "0xaa", "invalid field sender: expected an address"},
 		{"signature", nil, "missing field signature"},
-		{"callData", "", "invalid field callData"},
-		{"callData", "0xabc", "invalid field callData"},
-		{"nonce", 1, "invalid field nonce"},
-		{"nonce", "0x", "invalid field nonce"},
-		{"nonce", "0x-1", "invalid field nonce"},
+		{"callData", "", `invalid field callData: expected bytes in hex, "0x" for none`},
+		{"callData", "0xabc", `invalid field callData: expected bytes in hex, "0x" for none`},
+		{"nonce", 1, "invalid field nonce: expected a number in hex, as a string"},
+		{"nonce", "0x", "invalid field nonce: expected a number in hex, as a string"},
+		{"nonce", "0x-1", "invalid field nonce: expected a number in hex, as a string"},
 		{"nonce", "0x1" + address[2:] + address[2:], "field nonce is too large"},
 		{"callGasLimit", "0x1" + address[2:32], "field callGasLimit is too large"},
 		{"maxFeePerGas", "0x1", "maxPriorityFeePerGas is higher than maxFeePerGas"},
 		{"factory", nil, "field factoryData without factory"},
 		{"factoryData", nil, "missing field factoryData"},
-		{"factory", "0x7702", "invalid field factory"},
+		{"factory", "0x7702", "invalid field factory: expected an address"},
 		{"paymaster", nil, "field paymasterVerificationGasLimit without paymaster"},
 		{"factory", "0x", "field factoryData without factory"},
 		{"paymaster", "0x", "field paymasterVerificationGasLimit without paymaster"},
-		{"paymasterPostOpGasLimit", "0x", "invalid field paymasterPostOpGasLimit"},
+		{"paymasterPostOpGasLimit", "0x", "invalid field paymasterPostOpGasLimit: expected a number in hex, as a string"},
 		{"callGasLimit", nil, "missing field callGasLimit"},
 		{"paymasterAndData", address, "field paymasterAndData is not supported"},
 		{"eip7702Auth", map[string]any{}, "field eip7702Auth is not supported"},

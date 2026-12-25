@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
@@ -191,7 +191,7 @@ func TestSimulateOp(t *testing.T) {
 			name:    "low fees",
 			block:   "latest",
 			change:  func(op *aa.Op, _ *walletNode) { op.MaxPriorityFeePerGas = big.NewInt(1) },
-			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 90000009 and maxPriorityFeePerGas at least 90000000", Field: "maxPriorityFeePerGas", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 90000009 wei and maxPriorityFeePerGas at least 90000000 wei", Field: "maxPriorityFeePerGas", Execution: &Execution{Success: true}},
 			changed: "maxPriorityFeePerGas=90000000",
 		},
 		{
@@ -206,7 +206,7 @@ func TestSimulateOp(t *testing.T) {
 			change: func(op *aa.Op, _ *walletNode) {
 				op.MaxFeePerGas, op.MaxPriorityFeePerGas = big.NewInt(6), big.NewInt(1)
 			},
-			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 7 and maxPriorityFeePerGas at least 0", Field: "maxFeePerGas", Execution: &Execution{Success: true}},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "maxFeePerGas must be at least 7 wei and maxPriorityFeePerGas at least 0 wei", Field: "maxFeePerGas", Execution: &Execution{Success: true}},
 			changed: "maxFeePerGas=7",
 		},
 		{
@@ -388,7 +388,7 @@ func TestSimulateCallErrors(t *testing.T) {
 	fields := op.Fields("0.7")
 	call := func(params ...any) error {
 		raw, _ := json.Marshal(params)
-		_, err := b.call(context.Background(), "cupel_simulateUserOperation", raw)
+		_, err := b.call(context.Background(), "opermit_simulateUserOperation", raw)
 		return err
 	}
 	if err := call(fields, EntryPoint, past); err != nil {
@@ -396,7 +396,7 @@ func TestSimulateCallErrors(t *testing.T) {
 	}
 	fields["nonce"] = "12"
 	for want, err := range map[string]error{
-		"invalid field nonce": call(fields, EntryPoint),
+		"invalid field nonce: expected a number in hex, as a string":   call(fields, EntryPoint),
 		"expected a user operation, an EntryPoint and at most a block": call(fields),
 		"the only supported EntryPoint is " + EntryPoint:               call(fields, bob),
 		`the block must be a hex number or "latest"`:                   call(fields, EntryPoint, "pending"),

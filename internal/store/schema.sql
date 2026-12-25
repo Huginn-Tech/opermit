@@ -56,17 +56,21 @@ create table if not exists ops (
   scheme                   text,  -- signature scheme it accepted
   primary key (tx_hash, op_index)
 );
-create index if not exists ops_hash on ops (hash);
-create index if not exists ops_sender on ops (sender);
-create index if not exists ops_paymaster on ops (paymaster);
+drop index if exists ops_hash, ops_sender, ops_paymaster, ops_factory;
+create index if not exists ops_hash_first on ops (hash, standard desc, (outcome = 'reverted'));
+-- With the outcome: anybody can name an address in a hundred thousand operations
+-- that revert, and its role is that of those that did not.
+create index if not exists ops_sender_outcome on ops (sender, outcome);
+create index if not exists ops_paymaster_outcome on ops (paymaster, outcome);
 create index if not exists ops_outcome on ops (outcome);
-create index if not exists ops_factory on ops (factory);
+create index if not exists ops_factory_outcome on ops (factory, outcome);
 create index if not exists ops_reason on ops (reason);
 create index if not exists ops_size on ops (signature_bytes);
 create index if not exists ops_verifier on ops (verifier);
 create index if not exists ops_scheme on ops (scheme);
 create index if not exists ops_function on ops ((call->>'selector'));
 create index if not exists ops_target on ops using gin ((call->'to'));
+create index if not exists ops_target_included on ops using gin ((case when outcome in ('success', 'failed') then call->'to' end));
 create index if not exists ops_validation on ops using gin (validation_calls jsonb_path_ops);
 create index if not exists bundles_time on bundles (block_time);
 create index if not exists bundles_bundler on bundles (bundler);
@@ -119,9 +123,9 @@ create unique index if not exists pool_live on pool (sender, nonce) where state 
 -- The login of the public web process. It can only read, and not the wallet's
 -- transactions.
 do $$ begin
-  if not exists (select from pg_roles where rolname = 'cupel_web') then
-    create role cupel_web login password 'cupel_web';
+  if not exists (select from pg_roles where rolname = 'opermit_web') then
+    create role opermit_web login password 'opermit_web';
   end if;
 exception when duplicate_object or unique_violation then null; -- made for another database just now
 end $$;
-grant select on meta, blocks, bundles, ops, pool to cupel_web;
+grant select on meta, blocks, bundles, ops, pool to opermit_web;

@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The API page describes every endpoint in api.html and shows a request for
@@ -142,8 +142,8 @@ func (s *server) apiPage(w http.ResponseWriter, r *http.Request) {
 		examples[name] = q
 	}
 	s.render(w, r, http.StatusOK, "api", page{
-		Title: "API · Cupel", Heading: "Developers", Menu: "Developers", Tab: "API", Bare: true, Status: status,
-		Description: "Bundler, read RPC and REST methods of Cupel with parameters and example responses.",
+		Title: "API · Opermit", Heading: "Developers", Menu: "Developers", Tab: "API", Bare: true, Status: status,
+		Description: "Bundler, read RPC and REST methods of Opermit with parameters and example responses.",
 		Data:        apiData{examples, limits(), s.bundlerAddress(ctx)},
 	})
 }
@@ -155,7 +155,7 @@ func (s *server) bundlerAddress(ctx context.Context) string {
 			return status.Address
 		}
 	}
-	return aa.Cupel
+	return aa.Opermit
 }
 
 type apiData struct {
@@ -173,7 +173,7 @@ type apiGroup struct {
 func apiGroups(bundler bool) []apiGroup {
 	groups := []apiGroup{
 		{"bundler", "Bundler", [][2]string{
-			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"cupel_simulateUserOperation"}, {"pimlico_getUserOperationGasPrice"},
+			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"opermit_simulateUserOperation"}, {"pimlico_getUserOperationGasPrice"},
 			{"pm_getPaymasterStubData"}, {"pm_getPaymasterData"},
 		}},
 		{"rpc", "Read RPC", [][2]string{
@@ -325,7 +325,7 @@ func (s *server) starter(ctx context.Context) (*starter, error) {
 			return nil, err
 		}
 		if len(ops) > 0 {
-			if ops, err = s.db.List(ctx, store.Filter{Sender: ops[0].Sender, EntryPoint: bundle.EntryPoint}, 1); err != nil {
+			if ops, err = s.db.List(ctx, store.Filter{Sender: ops[0].Sender, EntryPoint: bundle.EntryPoint, Outcome: store.Included}, 1); err != nil {
 				return nil, err
 			}
 		}
@@ -378,7 +378,7 @@ func (s *server) run(ctx context.Context) (map[string]apiRequest, error) {
 	}
 	if sent != nil {
 		// On the block before its own the nonce is still free.
-		out["simulate"] = s.ask(ctx, call4337("cupel_simulateUserOperation", sent.UserOp, entryPoint, quantity(sent.Block-1)))
+		out["simulate"] = s.ask(ctx, call4337("opermit_simulateUserOperation", sent.UserOp, entryPoint, quantity(sent.Block-1)))
 	}
 	return out, nil
 }

@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // match is something that fits what was typed into the search field.
@@ -33,7 +33,7 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	p := page{Title: "Search · Cupel", Heading: "Search", Data: found}
+	p := page{Title: "Search · Opermit", Heading: "Search", Data: found}
 	if len(found) > 0 { // a title with any text could be put into a link
 		p.Title = brief(typed) + " · " + p.Title
 	}
@@ -118,9 +118,11 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 			continue
 		}
 		m := match{Kind: "Operation", Text: short(o.Hash), Href: path(o), Code: true, Whole: o.Hash == start}
-		again := slices.IndexFunc(ops[i:], func(x store.Op) bool { return x.Hash != o.Hash })
-		if again < 0 {
-			again = len(ops) - i
+		again := 0
+		for _, x := range ops[i:] {
+			if x.Hash == o.Hash && x.EntryPoint == o.EntryPoint {
+				again++
+			}
 		}
 		if m.Note = word(o.Outcome) + ", " + ago(o.Time) + " ago"; again > 1 {
 			m.Note, m.Href = plural(again, "attempt"), "/op/"+o.Hash
@@ -144,9 +146,13 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 		if !strings.HasSuffix(n.Hash, end) || slices.ContainsFunc(names[:i], func(x store.Named) bool { return x.Hash == n.Hash }) {
 			continue
 		}
-		m := match{Kind: roles[n.Role], Text: short(n.Hash), Note: aa.Name(n.Hash, n.Role), Href: "/address/" + n.Hash, Code: true, Whole: n.Hash == start}
-		if n.Role == "transaction" {
-			m.Href = "/tx/" + n.Hash
+		m := match{Kind: "Bundle", Text: short(n.Hash), Href: "/tx/" + n.Hash, Code: true, Whole: n.Hash == start}
+		if n.Role != "transaction" {
+			role, err := s.db.Role(ctx, n.Hash) // a reverted bundle can name anybody
+			if err != nil {
+				return nil, err
+			}
+			m.Kind, m.Note, m.Href = cmp.Or(addressRoles[role].Word, "Address"), aa.Name(n.Hash, role), "/address/"+n.Hash
 		}
 		found = append(found, m)
 	}
@@ -156,16 +162,14 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 	return found, nil
 }
 
-var roles = map[string]string{
-	"transaction": "Bundle", "entrypoint": "EntryPoint", "paymaster": "Paymaster", "bundler": "Bundler", "factory": "Factory", "verifier": "Verifier", "account": "Account",
-}
-
-// pages are the lists that a word leads to.
+// pages are found by their name and by these words.
 var pages = []struct{ text, href, words string }{
 	{"Failed operations", "/operations?outcome=failed", "failed"},
 	{"Reverted operations", "/operations?outcome=reverted", "reverted"},
 	{"Successful operations", "/operations?outcome=success", "successful"},
 	{"Sponsored operations", "/operations?payer=paymaster", "sponsored"},
+	{"Post-quantum operations", "/operations?scheme=any", "postquantum"},
+	{"Gas sponsorship", "/developers#sponsorship", "sponsorship"},
 	{"User operations", "/operations", "user operations"},
 	{"Blocks", "/blocks", "blocks"},
 	{"Accounts", "/accounts", "accounts smart"},
@@ -175,8 +179,11 @@ var pages = []struct{ text, href, words string }{
 	{"EntryPoints", "/entrypoints", "entrypoints"},
 	{"Factories", "/factories", "factories factory"},
 	{"Failure reasons", "/reasons", "failure reasons errors"},
-	{"REST API", "/api#rest", "api rest developers"},
+	{"REST API", "/api#rest", "api rest"},
 	{"Read RPC", "/api#rpc", "rpc"},
+	{"Guide", "/developers", "guide developers"},
+	{"Simulate", "/simulate", "simulate simulation"},
+	{"Live demo", "/try", "demo"},
 }
 
 // flat makes one word of ML-DSA, ml_dsa and MLDSA.
@@ -190,7 +197,7 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 	word := len(typed) > 2 && !strings.HasPrefix(q, "0x") && !isBytes.MatchString(q)
 	has := func(name string) bool { return word && strings.Contains(flat.Replace(strings.ToLower(name)), typed) }
 	for _, p := range pages {
-		words := strings.Fields(p.words)
+		words := append(strings.Fields(p.words), flat.Replace(strings.ToLower(p.text)))
 		if word && slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, typed) }) {
 			whole := slices.ContainsFunc(words, func(w string) bool { return w == typed || w == typed+"s" })
 			found = append(found, match{Kind: "Page", Text: p.text, Href: p.href, Whole: whole})
@@ -210,7 +217,7 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 			found = append(found, match{Kind: kind, Text: name, Note: short(a), Href: "/address/" + a})
 		}
 	}
-	for _, a := range []string{aa.Cupel, aa.Cupel2} {
+	for _, a := range []string{aa.Opermit, aa.Opermit2} {
 		if name := aa.Name(a, "bundler"); has(name) {
 			found = append(found, match{Kind: "Bundler", Text: name, Note: short(a), Href: "/address/" + a})
 		}

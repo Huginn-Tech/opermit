@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // askAccount requests an address from a bundler whose node has the given code

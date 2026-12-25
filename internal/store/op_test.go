@@ -3,7 +3,7 @@ package store
 import (
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 )
 
 func TestStates(t *testing.T) {

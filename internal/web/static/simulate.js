@@ -15,14 +15,17 @@
     if (hit && (top < text.scrollTop || top > text.scrollTop + text.clientHeight - 40)) text.scrollTop = top - 80;
   }
 
+  function parsed() {
+    try {
+      const op = JSON.parse(text.value), of = op.params ?? op;
+      return of[0] ?? of;
+    } catch { return null; }
+  }
+  const sender = () => parsed()?.sender?.toLowerCase?.(), first = sender();
+
   // measure counts the bytes that the bundler's limit is about.
   function measure() {
-    let op;
-    try {
-      op = JSON.parse(text.value);
-      op = op.params ?? op;
-      op = op[0] ?? op;
-    } catch { op = null; }
+    const op = parsed();
     const bytes = (name) => typeof op[name] == "string" ? Math.max(0, op[name].length - 2 >> 1) : 0;
     const names = ["factory", "factoryData", "callData", "paymaster", "paymasterData", "signature"];
     for (const el of all("#size [data-size]")) {
@@ -75,7 +78,11 @@
     e.preventDefault();
     if (e.submitter != run || !run.ariaDisabled) ask(e.submitter);
   });
-  text.addEventListener("input", edited);
+  text.addEventListener("input", () => {
+    // The block that is offered is that of the first operation, not of another account's.
+    if ((sender() ?? first) != first) block.value = "latest";
+    edited();
+  });
   block.addEventListener("change", () => ask());
   text.addEventListener("keydown", (e) => {
     if (e.key == "Enter" && (e.ctrlKey || e.metaKey)) ask();

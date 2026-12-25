@@ -32,8 +32,8 @@
   <div class="even" id="sizes" data-live="ops">
     <header class="sec"><h2>Validation gas by signature size</h2><a class="lk" href="/validation">All {{.SizeCount}}</a></header>
     <div class="tw"><table class="by-size" aria-label="Validation gas by signature size">
-      <thead><tr><th><span data-tip="Size of the signature, and its scheme or what checked it">Signature, bytes</span></th>
-        <th class="e"><span data-tip="Median validation gas of one included operation">Median</span></th>
+      <thead><tr><th><span data-tip="Size of the signature, with its scheme or verifier">Signature, bytes</span></th>
+        <th class="e"><span data-tip="Median validation gas of the included operations">Median</span></th>
         <th class="e"><span data-tip="Share of the validation gas of all included operations">Share</span></th>
         <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>
       <tbody>{{range .Sizes}}

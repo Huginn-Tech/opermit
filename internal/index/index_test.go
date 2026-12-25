@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 	"github.com/jackc/pgx/v5"
 )
 

@@ -29,5 +29,5 @@ test('the live demo knows the words of the bundler', () => {
   const go = ['', '../bundle/'].flatMap(dir => readdirSync(new URL(dir, web))
     .filter(name => /(?<!_test)\.go$/.test(name)).map(name => read(dir + name))).join('\n');
   assert.ok(words.length > 3);
-  for (const w of words) assert.match(go, new RegExp(w));
+  for (const w of words.flatMap(w => w.split('|'))) assert.match(go, new RegExp(w.replace('$', '"')));
 });

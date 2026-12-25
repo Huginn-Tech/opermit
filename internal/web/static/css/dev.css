@@ -76,7 +76,7 @@
 .dev .strip .note { padding-right: 8px; }
 .dev .code i { font-style: normal; color: var(--ink3); }
 
-/* ---------- API ---------- */
+/* API */
 
 .dev .group .sec { gap: 14px; margin-bottom: 0; }
 .dev .group { padding-bottom: 0; }
@@ -130,7 +130,7 @@
 .dev .codes dd code { font-size: 12px; }
 
 
-/* ---------- guide ---------- */
+/* guide */
 
 .dev .langs > * { display: none; }
 .dev .first:has([value="typescript"]:checked) .langs > .typescript,
@@ -193,7 +193,7 @@
 .dev .parts:has(.whole) > .facts:not(.whole) > :last-child { border-bottom-color: var(--line); }
 
 
-/* ---------- narrower windows ---------- */
+/* narrower windows */
 
 @media (min-width: 1101px) {
   .dev .side { position: sticky; top: 56px; max-height: calc(100vh - 56px); }

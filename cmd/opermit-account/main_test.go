@@ -20,9 +20,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // fake is a node and a bundler in one. It includes each operation at once and
@@ -397,6 +397,8 @@ func TestFirstUse(t *testing.T) {
 	// The file is read whole or not at all.
 	os.WriteFile("bad.json", bytes.Replace(before, []byte(`"factoryData": "0x`), []byte(`"factoryData": "0x00`), 1), 0o600)
 	refused(t, "damaged", "show", "bad.json")
+	os.WriteFile("bad.json", bytes.Replace(before, []byte("mldsaSeed"), []byte("noSeed"), 1), 0o600)
+	refused(t, "holds no private key", "show", "bad.json")
 }
 
 func TestRotate(t *testing.T) {
@@ -465,6 +467,108 @@ func TestRecover(t *testing.T) {
 	refused(t, "does not say how to create it", "send", "newer.json")
 }
 
+// The recovery key is the one of the key file or of --recovery, also when the
+// first run did not get through.
+func TestRotateRecovery(t *testing.T) {
+	f := newFake(t)
+	must(t, "", "new", "recovery.json")
+	must(t, "", "new", "third.json")
+	must(t, "", "new", "key.json")
+	must(t, "", "send", "key.json")
+	a, _ := account.Load("key.json")
+	f.answer = func(method string) (any, bool) {
+		return &eth.Error{Code: -32504, Message: "too many"}, method == "eth_sendUserOperation"
+	}
+	refused(t, "too many", "rotate", "--recovery", "recovery.json", "key.json", "new.json")
+	f.answer = nil
+	refused(t, "was made for another recovery key", "rotate", "--recovery", "third.json", "key.json", "new.json")
+	must(t, "new.json signs", "rotate", "key.json", "new.json")
+	r, _ := account.Load("recovery.json")
+	s, _ := r.Key.Signer(r.Factory)
+	want := s.Hash()
+	if !bytes.Equal(f.account(a.Address).recovery, want[:]) {
+		t.Error("the second run lost the recovery key")
+	}
+	must(t, "new.json signs", "rotate", "--recovery", "recovery.json", "key.json", "new.json")
+	must(t, "newer.json signs", "rotate", "new.json", "newer.json")
+	if !bytes.Equal(f.account(a.Address).recovery, want[:]) {
+		t.Error("the next key has no recovery key")
+	}
+	refused(t, "does not sign for", "rotate", "key.json", "fourth.json")
+	if _, err := os.Stat("fourth.json"); err == nil {
+		t.Error("a replaced key left a file for the next one")
+	}
+}
+
+// states runs do before the nth reading of an account's state.
+func states(f *fake, do func(n int)) {
+	asked := 0
+	f.answer = func(method string) (any, bool) {
+		if method == "eth_chainId" { // twice a state: node and bundler
+			if asked++; asked%2 == 1 {
+				do(asked/2 + 1)
+			}
+		}
+		return nil, false
+	}
+}
+
+// What a key signs about the next one follows the key files, not the node.
+func TestRotateFollowsFile(t *testing.T) {
+	f := newFake(t)
+	must(t, "", "new", "--ecdsa", "key.json")
+	must(t, "", "send", "key.json")
+	a, _ := account.Load("key.json")
+	s := f.account(a.Address)
+	none := s.recovery
+	s.recovery = bytes.Repeat([]byte{0xee}, 32)
+	refused(t, "names another recovery key", "rotate", "key.json", "new.json")
+	if len(f.ops) != 1 {
+		t.Error("the replacement was sent")
+	}
+	s.recovery = none
+
+	both := s.signer
+	states(f, func(n int) {
+		s.signer = both
+		if n == 1 {
+			s.signer = append(bytes.Clone(both[:96]), make([]byte, 32)...)
+		}
+	})
+	refused(t, "does not sign for", "rotate", "key.json", "new.json")
+	f.answer, s.signer = nil, both
+	must(t, "new.json signs", "rotate", "key.json", "new.json")
+	if bytes.Equal(s.signer[96:], make([]byte, 32)) {
+		t.Error("the account lost its ECDSA key")
+	}
+	must(t, "", "new", "--ecdsa", "recovery.json")
+	must(t, "newer.json signs", "rotate", "--recovery", "recovery.json", "new.json", "newer.json")
+}
+
+func TestRecoverFollowsFile(t *testing.T) {
+	f := newFake(t)
+	must(t, "", "new", "recovery.json")
+	must(t, "", "new", "--recovery", "recovery.json", "key.json")
+	must(t, "", "send", "key.json")
+	lost, _ := account.Load("key.json")
+	s := f.account(lost.Address)
+	own, other := s.recovery, bytes.Repeat([]byte{0xee}, 32)
+	states(f, func(n int) {
+		s.recovery = own
+		if n == 2 {
+			s.recovery = other
+		}
+	})
+	must(t, "The recovery has started", "recover", lost.Address, "recovery.json", "new.json")
+	last := f.ops[len(f.ops)-1].CallData
+	if !bytes.Contains(last, eth.Bytes(selector("startRecovery("+signerType+",bytes,"+signerType+",bytes32,bytes)"))) {
+		t.Fatal("the last operation starts no recovery")
+	}
+	if bytes.Contains(last, other) {
+		t.Error("the recovery key approved a recovery that only the node named")
+	}
+}
+
 func TestUnfunded(t *testing.T) {
 	f := newFake(t)
 	f.sponsor = false
@@ -484,6 +588,7 @@ func TestUnfunded(t *testing.T) {
 		return &eth.Error{Code: -32504, Message: "sponsorship for today is used up"}, method == "pm_getPaymasterStubData"
 	}
 	refused(t, "sponsorship for today is used up", "send", "key.json", beef, "0")
+	must(t, "not sponsored: sponsorship for today is used up", "doctor", "key.json")
 	if len(f.ops) != 0 {
 		t.Error("an operation was sent that nobody pays for")
 	}

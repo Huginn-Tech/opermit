@@ -4,14 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func round(t *testing.T, b *Bundler) {
@@ -123,14 +124,16 @@ func TestRoundUnderpaid(t *testing.T) {
 	const least = 99_000 * 100_000_013
 	b, n, db := newBundler(t)
 	n.paid = least - 1
-	hash := add(t, b, testOp(t, alice, 0, 2e8))
+	op := testOp(t, alice, 0, firstFees.Max)
+	op.MaxPriorityFeePerGas = new(big.Int).SetUint64(firstFees.Tip) // no lower price helps
+	hash := add(t, b, op)
 	round(t, b)
-	db.checkState(t, hash, store.Dropped, "the operation pays less than its bundle costs")
+	db.checkState(t, hash, store.Dropped, underpaid)
 	if len(n.got) != 0 || len(db.blamed) != 0 {
 		t.Errorf("%d broadcasts, blamed %v", len(n.got), db.blamed)
 	}
 	n.paid = least
-	add(t, b, testOp(t, alice, 0, 2e8))
+	add(t, b, op)
 	round(t, b)
 	db.checkState(t, hash, store.Sent, "")
 }
@@ -398,5 +401,124 @@ func TestRoundStopsAfterLosses(t *testing.T) {
 	db.checkState(t, hash, store.Pending, "")
 	if len(n.got) != 0 {
 		t.Error("sent an operation")
+	}
+}
+
+// Once ten operations were dropped the next are looked at in the same block.
+func TestTickAgain(t *testing.T) {
+	b, n, db := newBundler(t)
+	for i := range maxChecks + 1 {
+		sender := fmt.Sprintf("0xbad%037x", i)
+		n.invalid[sender] = "AA23 reverted"
+		add(t, b, testOp(t, sender, 0, 2e8))
+	}
+	good := add(t, b, testOp(t, alice, 0, 2e8))
+	tick(t, b)
+	db.checkState(t, good, store.Pending, "")
+	tick(t, b)
+	db.checkState(t, good, store.Sent, "")
+}
+
+// The payment is among the calls a trace leaves out.
+func TestRoundTraceCut(t *testing.T) {
+	b, n, db := newBundler(t)
+	hash := add(t, b, testOp(t, alice, 0, 2e8))
+	n.bundle = []byte(`{"output":"0x","gasUsed":"0x1","truncated":true}`)
+	round(t, b)
+	db.checkState(t, hash, store.Dropped, tooManyCalls.Message)
+}
+
+// A node that fails before it gets the transaction has refused nothing.
+func TestRoundSendFails(t *testing.T) {
+	b, n, db := newBundler(t)
+	hash := add(t, b, testOp(t, alice, 0, 2e8))
+	n.broken = "eth_getTransactionCount"
+	round(t, b)
+	db.checkState(t, hash, store.Pending, "")
+	n.broken = ""
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+}
+
+// The loop learns of a reorg when it sends the next bundle. It follows the old
+// one first.
+func TestRoundReorg(t *testing.T) {
+	b, n, db := newBundler(t)
+	first := add(t, b, testOp(t, alice, 0, 2e8))
+	round(t, b)
+	old := b.wallet.last().Hash
+	settled(t, b, n, "0x1")
+	db.checkState(t, first, store.Included, "")
+
+	n.latest--
+	n.receipts[old] = ""
+	next := add(t, b, testOp(t, bob, 0, 2e8))
+	if _, err := b.round(context.Background()); err == nil || !b.wallet.Outstanding() {
+		t.Fatalf("got %v", err)
+	}
+	db.checkState(t, next, store.Pending, "")
+	n.broadcasts(1)
+
+	settled(t, b, n, "0x1")
+	db.checkState(t, first, store.Included, "")
+	db.checkState(t, next, store.Sent, "")
+	if tx := n.broadcasts(2); tx.Nonce != testNonce+1 {
+		t.Errorf("nonce %d", tx.Nonce)
+	}
+}
+
+// Once raised, a transaction can cost more than its operation pays.
+func TestRoundRaisedUnderpaid(t *testing.T) {
+	b, n, db := newBundler(t)
+	n.paid = 100_000 * (firstFees.Tip + 7)
+	hash := add(t, b, testOp(t, alice, 0, 3e8))
+	round(t, b)
+	n.block += replaceAfter
+	round(t, b)
+	if tx := n.broadcasts(3); !tx.Cancel {
+		t.Fatalf("left at %+v", tx.Fees)
+	}
+	settled(t, b, n, "0x1")
+	db.checkState(t, hash, store.Sent, "") // at the network's price again
+}
+
+// An operation whose price made up for low preVerificationGas waits when the
+// network's price rises, as any other does.
+func TestRoundPriceMakesUp(t *testing.T) {
+	b, n, db := newBundler(t)
+	op := testOp(t, alice, 0, firstFees.Max*5/4)
+	op.PreVerificationGas = big.NewInt(60_000)
+	hash := add(t, b, op)
+	n.paid = 90_000 * op.MaxFeePerGas.Uint64() // of the 100,000 used
+	n.tip = 120_000_000
+	round(t, b)
+	db.checkState(t, hash, store.Pending, "")
+	n.tip = firstFees.Tip
+	n.block++
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
+}
+
+// What the node refuses because its own pool is full is no fault of the
+// operations.
+func TestRoundNodeFull(t *testing.T) {
+	for _, refusal := range []string{"txpool is full", "transaction underpriced"} {
+		b, n, db := newSponsor(t)
+		cheap := add(t, b, sponsored(t, b, alice, 0))
+		n.refuse = refusal
+		if again, err := b.round(context.Background()); !again || err != nil || !b.sponsorFrom.After(time.Now()) {
+			t.Errorf("%s: again %t, %v", refusal, again, err)
+		}
+		paying := add(t, b, testOp(t, bob, 0, 2e8))
+		if err := b.tick(context.Background()); err == nil || b.failing.Load() == 0 {
+			t.Errorf("%s: the loop does not count as failing", refusal)
+		}
+		db.checkState(t, cheap, store.Pending, "")
+		db.checkState(t, paying, store.Pending, "")
+		n.refuse = ""
+		n.block++
+		round(t, b)
+		db.checkState(t, cheap, store.Pending, "")
+		db.checkState(t, paying, store.Sent, "")
 	}
 }

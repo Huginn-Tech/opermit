@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // The code of the first operation, as the page shows and copies it. A line has
@@ -38,17 +38,17 @@ OP="$OP$(rpc eth_estimateUserOperationGas \
 const curlApproval = `OP="$OP$(rpc pm_getPaymasterData "{$OP},$EP,\"{chainHex}\",{}" |
   sed 's/,"paymaster[PV][^,]*//g')"`
 
-const curlHash = `HASH=$(rpc cupel_simulateUserOperation \
+const curlHash = `HASH=$(rpc opermit_simulateUserOperation \
   "{$OP,\"signature\":\"$SIG\"},$EP" |
   sed -n 's/.*"userOpHash":"\([^"]*\).*/\1/p'); echo "$HASH"`
 
 // curlSign is for a key file, and for any other key the line to fill in.
 const curlSign = `cat > sign.mjs <<'END'
 import { readFileSync } from 'node:fs'
-import * as cupel from './mldsa44.mjs'
-const file = cupel.readKeyFile(readFileSync('key.json', 'utf8'))
+import * as opermit from './mldsa44.mjs'
+const file = opermit.readKeyFile(readFileSync('key.json', 'utf8'))
 const seed = Buffer.from(file.mldsaSeed, 'hex')
-console.log(cupel.sign(seed, process.argv[2]))
+console.log(opermit.sign(seed, process.argv[2]))
 END
 SIG=$(node sign.mjs "$HASH")`
 
@@ -56,12 +56,12 @@ const curlSend = `rpc eth_sendUserOperation "{$OP,\"signature\":\"$SIG\"},$EP"`
 
 const curlReceipt = `rpc eth_getUserOperationReceipt "\"$HASH\"" >/dev/null`
 
-const goCommand = `go install github.com/Huginn-Tech/cupel/cmd/cupel-account@latest
-cupel-account new key.json
-cupel-account send --wait key.json`
+const goCommand = `go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest
+opermit-account new key.json
+opermit-account send --wait key.json`
 
 const goInstall = `go mod init first
-go get github.com/Huginn-Tech/cupel/account@latest`
+go get github.com/Huginn-Tech/opermit/account@latest`
 
 const goProgram = `package main
 
@@ -71,7 +71,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/Huginn-Tech/cupel/account"
+	"github.com/Huginn-Tech/opermit/account"
 )
 
 func main() {
@@ -103,19 +103,25 @@ const typescriptInstall = `curl -O {site}/sdk/mldsa44.mjs
 curl -O {site}/sdk/mldsa44.d.mts
 npm install viem@2.58.15 @noble/post-quantum@0.8.1 @noble/hashes@2.5.1`
 
+// Notes of the install steps. curl is another command in Windows PowerShell.
+const (
+	powershell   = "<br>In Windows PowerShell write <code>curl.exe</code> for <code>curl</code>."
+	nodePackages = "Node.js 20.19 or later" + powershell
+)
+
 const typescriptProgram = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createClient, http } from 'viem'
 import { createBundlerClient } from 'viem/account-abstraction'
-import * as cupel from './mldsa44.mjs'
+import * as opermit from './mldsa44.mjs'
 
 if (!existsSync('key.json')) { // the only copy of the key
-  const made = cupel.keyFile({ key: cupel.generate() })
+  const made = opermit.keyFile({ key: opermit.generate() })
   writeFileSync('key.json', JSON.stringify(made), { mode: 0o600 })
 }
-const file = cupel.readKeyFile(readFileSync('key.json', 'utf8'))
+const file = opermit.readKeyFile(readFileSync('key.json', 'utf8'))
 
-const client = createClient({ chain: cupel.qms, transport: http() })
-const account = await cupel.toAccount(client, file)`
+const client = createClient({ chain: opermit.qms, transport: http() })
+const account = await opermit.toAccount(client, file)`
 
 // bundlerClient ends a program that has made its client and its account.
 func bundlerClient(fees, operation string) string {
@@ -238,15 +244,15 @@ func (p developersPage) Languages() []language {
 		"{endpoint}", p.Endpoint, "{entryPoint}", entryPoint, "{node}", nodeRPC,
 		"{chain}", strconv.Itoa(chainID), "{chainHex}", quantity(chainID), "{site}", strings.TrimSuffix(p.Endpoint, "/rpc"),
 	}
-	typescript := typescriptProgram + bundlerClient("cupel.sponsoredFees", "calls: [{ to: account.address }]")
+	typescript := typescriptProgram + bundlerClient("opermit.sponsoredFees", "calls: [{ to: account.address }]")
 	all := []language{
 		{"typescript", "TypeScript", []step{
-			{"Install", "Node.js", typescriptInstall},
-			{"Program", `<code>first.mjs</code><br>With the key file of the <a class="lk" href="/try">Live demo</a> as <code>key.json</code>, or a new one.`, typescript},
+			{"Install", nodePackages, typescriptInstall},
+			{"Program", `<code>first.mjs</code><br>Sends a call from an ML-DSA-44 account. The first call creates the account, and the paymaster pays the gas.<br>With the key file of the <a class="lk" href="/try">Live demo</a> as <code>key.json</code>, or a new one.`, typescript},
 			{"Run", "", "node first.mjs"},
 		}, false},
 		{"go", "Go", []step{
-			{"Command", "Go 1.27<br>Creates a key, then the account with its first call.", goCommand},
+			{"Command", "Go 1.27<br>Creates a key, then the account with its first call. The paymaster pays the gas.", goCommand},
 			{"Package", "", goInstall},
 			{"Program", "<code>main.go</code><br>With the key file of the command, or a new one.", goProgram},
 			{"Run", "", "go run ."},
@@ -271,7 +277,7 @@ func (p developersPage) Languages() []language {
 			sign = step{"Signature", "For <code>key.json</code>, with the packages of TypeScript. A SimpleAccount signs the hash as an Ethereum message.", curlSign}
 		}
 		all = append(all, language{"curl", "curl", []step{
-			{"Operation", "Your account as sender and an unused nonce key." + check + " An account of <code>key.json</code> is created by <code>cupel-account</code> or the TypeScript program.", curlStart},
+			{"Operation", "Your account as sender and an unused nonce key." + check + " An account of <code>key.json</code> is created by <code>opermit-account</code> or the TypeScript program.", curlStart},
 			{"Gas", "With the paymaster's stub and a <a class=\"lk\" href=\"#schemes\">placeholder signature</a>.", curlGas},
 			{"Approval", "For exactly these fields. Any change needs a new one.", curlApproval},
 			{"Hash", "The outcome is <code>rejected</code> until the operation is signed.", curlHash},
@@ -280,7 +286,7 @@ func (p developersPage) Languages() []language {
 			{"Receipt", "<code>null</code> until the operation is in a block.", curlReceipt},
 		}, false})
 	}
-	own := language{"own", "Own account", p.own(typescript), p.Fills() || p.Check != nil && p.Check.State != nil && p.Check.State.Code == 0}
+	own := language{"own", "Your account", p.own(typescript), p.Fills() || p.Check != nil && p.Check.State != nil && p.Check.State.Code == 0}
 	all[0].Open = !own.Open
 	all = append(all, own)
 	filled := strings.NewReplacer(fill...)
@@ -294,20 +300,20 @@ func (p developersPage) Languages() []language {
 
 // own are the steps for the account that was checked. Without one they are for
 // a new SimpleAccount.
-func (p developersPage) own(cupel string) []step {
+func (p developersPage) own(opermit string) []step {
 	c := p.Check
-	install := step{"Install", "Node.js", ownInstall}
+	install := step{"Install", "Node.js" + powershell, ownInstall}
 	run := step{"Run", "", "node own.mjs"}
 	calls := bundlerClient("sponsoredFees", "calls: [{ to: account.address }]")
 	switch {
 	case !p.Fills():
 		install.Code += " permissionless@0.5.2"
-		return []step{install, {"Program", `<code>own.mjs</code><br>For a new SimpleAccount. After an <a class="lk" href="#account">account check</a> it is for the checked account.`, simpleNew + calls}, run}
+		return []step{install, {"Program", `<code>own.mjs</code><br>For a new SimpleAccount, with the gas paid by the paymaster. After an <a class="lk" href="#account">account check</a> it is for the checked account.`, simpleNew + calls}, run}
 	case c.Contract.Key != "" && c.Contract.Size == len(account.PlaceholderFor(true)):
-		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>.", "go install github.com/Huginn-Tech/cupel/cmd/cupel-account@latest\ncupel-account send --wait key.json"}}
+		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
 	case c.Contract.Key != "":
-		install.Code = typescriptInstall
-		return []step{install, {"Program", "<code>own.mjs</code><br>With the key file of " + address(c.Address, "account") + " as <code>key.json</code>.", cupel}, run}
+		install.Note, install.Code = nodePackages, typescriptInstall
+		return []step{install, {"Program", "<code>own.mjs</code><br>With the key file of " + address(c.Address, "account") + " as <code>key.json</code>.", opermit}, run}
 	}
 	known := []string{"{account}", aa.Checksum(c.Address)}
 	if c.Factory == aa.SimpleFactory {

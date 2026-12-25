@@ -47,7 +47,7 @@
 </section>{{end}}
 
 <section class="sheet parts" id="contract">
-  <header class="sec"><h2>ML-DSA-44 account</h2><p>ERC-4337 v0.7</p></header>
+  <header class="sec"><h2>ML-DSA-44 account</h2><p>EntryPoint v0.7</p></header>
   <dl class="facts">
     <div><dt>Signature</dt><dd><span data-tip="Pure mode, empty context, over the 32-byte hash">ML-DSA-44 (FIPS 204), 2,420 bytes</span></dd></div>
     <div><dt>Second key</dt><dd>Optional ECDSA, both keys sign</dd></div>
@@ -55,17 +55,17 @@
   </dl>
   <dl class="facts">
     <div><dt>Key replacement</dt><dd>Signed by the current and the new key</dd></div>
-    <div><dt>Recovery</dt><dd>Optional recovery key, after 2 days</dd></div>
+    <div><dt>Recovery</dt><dd>Optional recovery key, 2-day delay</dd></div>
     <div><dt>Cancellation</dt><dd>By the current key, before it takes effect</dd></div>
   </dl>
   <dl class="facts whole">
     <div><dt>Factory</dt><dd>{{address .Data.Factory "factory" "copy"}}</dd></div>
-    <div><dt>Modules</dt><dd><span><a class="lk mono" href="/sdk/mldsa44.mjs">mldsa44.mjs</a> <span class="dim">viem</span></span><span><span class="mono">cupel/account</span> <span class="dim">Go</span></span><span><span class="mono">cupel-account</span> <span class="dim">command line</span></span></dd></div>
+    <div><dt>Modules</dt><dd><span><a class="lk mono" href="/sdk/mldsa44.mjs">mldsa44.mjs</a> <span class="dim">viem</span></span><span><span class="mono">opermit/account</span> <span class="dim">Go</span></span><span><span class="mono">opermit-account</span> <span class="dim">command line</span></span></dd></div>
   </dl>
 </section>
 
 {{with .Data.Bundler}}<section class="sheet parts" id="sponsorship">
-  <header class="sec"><h2>Sponsorship</h2><p>ERC-7677</p></header>
+  <header class="sec"><h2>Sponsorship</h2><p><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7677">ERC-7677</a></p></header>
   {{with .Sponsorship}}<dl class="facts">
     <div><dt>Paymaster</dt><dd>{{address .Paymaster "paymaster" "copy"}}</dd></div>
     <div><dt>Remaining today</dt><dd><span>{{coin .Left}} <span class="dim">of {{coinText .Budget}}</span></span></dd></div>
@@ -78,13 +78,13 @@
   </dl>
   <dl class="facts whole">
     <div><dt>Accounts</dt><dd>Any account on EntryPoint v0.7</dd></div>
-    <div><dt>Price</dt><dd><span><span class="mono">sponsoredFees</span> of <a class="lk mono" href="/sdk/fees.mjs">fees.mjs</a> sets it in viem and permissionless</span></dd></div>
+    <div><dt>Fees</dt><dd><span><span class="mono">sponsoredFees</span> of <a class="lk mono" href="/sdk/fees.mjs">fees.mjs</a>, in viem and permissionless</span></dd></div>
     <div><dt>Methods</dt><dd><a class="lk mono" href="/api#pm_getPaymasterStubData">pm_getPaymasterStubData</a><a class="lk mono" href="/api#pm_getPaymasterData">pm_getPaymasterData</a></dd></div>
   </dl>{{else}}<div class="whole">{{empty "Sponsorship not available"}}</div>{{end}}
 </section>{{end}}
 
 <section class="sheet parts" id="limits">
-  <header class="sec"><h2>Limits</h2><p>Validation rules of ERC-7562</p></header>
+  <header class="sec"><h2>Limits</h2></header>
   <dl class="facts">
     {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">sponsored: {{.Fees.Max}} wei</span>{{end}}</dd></div>
     <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
@@ -92,15 +92,16 @@
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>
-    <div><dt>Operation size</dt><dd>Up to {{num (index $l "bytes")}} bytes</dd></div>
+    <div><dt>Operation size</dt><dd>Up to {{num (index $l "bytes")}} bytes <span class="dim" data-tip="Shared mempool&#10;Packed and ABI-encoded">ERC-7562: 8,192</span></dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Per IP address</dt><dd>{{index $l "sends"}} sends or {{index $l "estimates"}} estimates a minute</dd></div>
     <div><dt>Concurrent calls</dt><dd>{{index $l "atOnce"}} per IP address</dd></div>
     <div><dt>Batch</dt><dd>{{index $l "calls"}} bundler calls, {{index $l "batch"}} reads</dd></div>
     <div><dt>Reads</dt><dd>20 a second, 20 concurrent</dd></div>
-    <div><dt>Per sender</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} pending operations</span></dd></div>
-    <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} pending each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Cupel's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
+    <div><dt>Per account</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} pending operations</span></dd></div>
+    <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} pending each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Opermit's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
+    <div><dt>Validation rules</dt><dd><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562">ERC-7562</a></dd></div>
   </dl>
 </section>
 

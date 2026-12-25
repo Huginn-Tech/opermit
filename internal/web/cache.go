@@ -6,24 +6,26 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"reflect"
 	"sync"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
-	keepTime = 5 * time.Second        // for a result; the chain makes a block about every nine
+	keepTime = 5 * time.Second        // for a result; the chain makes a block about every ten
 	liveTime = 500 * time.Millisecond // for where the index stands
 	failTime = 1 * time.Second        // for an error
 	loadTime = 10 * time.Second       // to get either
 	patience = 300 * time.Millisecond // of a visitor, when there is an earlier result
 	tooOld   = 2 * time.Minute        // past its end such a result shows only when no newer one can be had
 
-	maxKept  = 256      // results in a cache
-	maxBytes = 32 << 20 // of the results under names that visitors choose
-	maxLoads = 2        // of those at a time, so that the rest finds a connection
+	maxKept     = 256      // results in a cache
+	maxBytes    = 32 << 20 // of the results under names that visitors choose
+	maxLoads    = 2        // of those at a time, so that the rest finds a connection
+	clientLoads = 20       // of one client, running or waiting: the concurrent reads that the Developers page allows
 )
 
 // cache holds the results of queries that read many rows, so a flood of
@@ -32,22 +34,48 @@ const (
 type cache struct {
 	mu      sync.Mutex
 	entries map[string]*entry
-	apart   *cache        // see visitors
-	slots   chan struct{} // taken by the loads of visitors
+	apart   *cache               // see visitors
+	slots   chan struct{}        // taken by the loads of visitors
+	loads   map[netip.Prefix]int // of each of them, running or waiting for a slot
+}
+
+// from marks a request's context with its client.
+type from struct{}
+
+// enter counts a load of a visitor. One who has clientLoads of them waits for
+// himself, and not everybody for him.
+func (c *cache) enter(ctx context.Context) (leave func(), err error) {
+	client, known := ctx.Value(from{}).(netip.Prefix)
+	if !known { // no request
+		return func() {}, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.loads[client] == clientLoads {
+		return nil, errLoads
+	}
+	c.loads[client]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.loads[client]--; c.loads[client] == 0 {
+			delete(c.loads, client)
+		}
+	}, nil
 }
 
 // visitors is the cache for names that a visitor can choose, such as an
 // address or a filter. It is apart, so that a flood of names neither throws
 // out what all pages share nor takes its connections.
 //
-// A name that such a load asks for in turn must not be asked for outside of
-// one: the loads could hold all slots and wait for it, while it waits for a
-// slot.
+// When such a load needs another name of this cache, nothing outside of a load
+// may ask for that name: its load would wait for a slot while the loads in all
+// slots wait for it.
 func (c *cache) visitors() *cache {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.apart == nil {
-		c.apart = &cache{slots: make(chan struct{}, maxLoads)}
+		c.apart = &cache{slots: make(chan struct{}, maxLoads), loads: map[netip.Prefix]int{}}
 	}
 	return c.apart
 }
@@ -172,6 +200,12 @@ func fill[T any](ctx context.Context, c *cache, e *entry, l *loading, keep time.
 	defer cancel()
 	value, err := guarded(ctx, func(ctx context.Context) (T, error) {
 		if e.lasting && c.slots != nil && !inside {
+			leave, err := c.enter(ctx)
+			if err != nil {
+				var none T
+				return none, err
+			}
+			defer leave()
 			select {
 			case c.slots <- struct{}{}:
 				defer func() { <-c.slots }()
@@ -207,7 +241,9 @@ func fill[T any](ctx context.Context, c *cache, e *entry, l *loading, keep time.
 }
 
 // refused reports an error that belongs to the client whose request ran the load.
-func refused(err error) bool { return errors.Is(err, errCalls) || errors.Is(err, errSpent) }
+func refused(err error) bool {
+	return errors.Is(err, errCalls) || errors.Is(err, errLoads) || errors.Is(err, errSpent)
+}
 
 // guarded turns a panic into an error: a load runs outside of the request,
 // where a panic would end the process.

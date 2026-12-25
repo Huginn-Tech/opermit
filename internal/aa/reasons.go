@@ -2,6 +2,7 @@ package aa
 
 import (
 	"regexp"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -38,17 +39,17 @@ var reverts = map[string]struct{ label, meaning string }{
 	"AA14": {"Wrong account address", "The factory returned a different address than the sender."},
 	"AA15": {"Account not created", "No contract at the sender address after account creation."},
 	"AA20": {"No account contract", "No contract at the sender address."},
-	"AA21": {"No prefund", "The account did not provide the required prefund."},
+	"AA21": {"No prefund", "The account did not cover the operation's highest fee."},
 	"AA22": {"Expired or not yet valid", "The signature has expired or is not valid yet."},
-	"AA23": {"Validation reverted", "The account's validation reverted."},
+	"AA23": {"Validation reverted", "The account's validation reverted or ran out of gas."},
 	"AA24": {"Invalid signature", "The account did not accept the signature."},
 	"AA25": {"Invalid nonce", "The nonce was already used or is out of order."},
 	"AA26": {"Over the validation limit", "Validation used more gas than its limit."},
 	"AA30": {"No paymaster contract", "No contract at the paymaster address."},
 	"AA31": {"Paymaster deposit too low", "The paymaster's deposit is too low."},
 	"AA32": {"Paymaster approval not valid now", "The paymaster's approval has expired or is not valid yet."},
-	"AA33": {"Paymaster validation reverted", "The paymaster's validation reverted."},
-	"AA34": {"Invalid paymaster signature", "The paymaster did not accept its signature."},
+	"AA33": {"Paymaster validation reverted", "The paymaster's validation reverted or ran out of gas."},
+	"AA34": {"Invalid paymaster signature", "The paymaster did not accept the signature of its approval."},
 	"AA36": {"Over the paymaster limit", "Paymaster validation used more gas than its limit."},
 	"AA40": {"Over the validation limit", "Validation used more gas than its limit."},
 	"AA50": {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
@@ -64,8 +65,9 @@ var reverts = map[string]struct{ label, meaning string }{
 
 // failures explains the reasons of a call that reverted.
 var failures = map[string]struct{ label, meaning string }{
-	"out of gas":         {"Out of gas", "The call ran out of gas."},
-	"execution reverted": {"Call reverted", "The call reverted."},
+	"out of gas":              {"Out of gas", "The call ran out of gas."},
+	"execution reverted":      {"Call reverted", "The call reverted."},
+	"custom error 0xdeadaa51": {"Fee above the prefund", "The fee was higher than the prefund, so the call was rolled back."},
 	"custom error " + Selector("PostOpReverted(bytes)"): {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
 }
 
@@ -91,7 +93,7 @@ func ReasonOf(outcome, raw string) *Reason {
 		if k, ok := reverts[r.Code]; ok {
 			r.Label, r.Meaning = r.Code+" "+k.label, k.meaning
 			if m := inner.FindStringSubmatch(raw); m != nil {
-				r.Label = r.Code + " " + capital(m[1])
+				r.Label, r.Meaning = r.Code+" "+capital(m[1]), strings.Replace(k.meaning, " or ran out of gas", "", 1)
 			}
 		} else if k, ok := reverts[raw]; ok {
 			r.Label, r.Meaning = k.label, k.meaning

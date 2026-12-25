@@ -1,5 +1,12 @@
 // ERC-4337 accounts controlled by an ML-DSA-44 key (FIPS 204) on QMS, for viem.
 // The contracts are in contracts/src, the same in Go is in account/. Apache-2.0.
+//
+//   const file = keyFile({ key: generate() }); // to be saved: it holds the secret
+//   const account = await toAccount(client, file);
+//   const hash = await bundler.sendUserOperation({ account, calls: [{ to }] });
+//
+// client and bundler are viem's, made with createClient and createBundlerClient. The account pays its gas,
+// unless the bundler client has `paymaster: true` and sponsoredFees.
 import { shake128, shake256 } from '@noble/hashes/sha3.js';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import {
@@ -136,14 +143,16 @@ export function accountAddress({ chainId, factory, factoryData }) {
 }
 
 /**
- * The key file of a new account, as cupel-account writes it. Save it before anything is sent: it holds the
+ * The key file of a new account, as opermit-account writes it. Save it before anything is sent: it holds the
  * secret, and the address, which does not follow from the key once that has been replaced. `recovery` is the
- * hash of the signer that may replace a lost key. Of a key without a seed the file holds no secret.
+ * public key of the recovery key, which can put a new key in place of a lost one. Of a key without a seed the
+ * file holds no secret.
  */
-export function keyFile({ key, chainId = qms.id, factory = accountFactory, recovery = zeroHash }) {
+export function keyFile({ key, chainId = qms.id, factory = accountFactory, recovery }) {
   const { key: at, keyHash } = signer(factory, expandKey(key.publicKey));
+  const by = recovery ? keccak256(encode([signerType], [signer(factory, expandKey(recovery))])) : zeroHash;
   const factoryData = encodeFunctionData({
-    abi, functionName: 'createAccount', args: [at, keyHash, zeroAddress, recovery, 0n],
+    abi, functionName: 'createAccount', args: [at, keyHash, zeroAddress, by, 0n],
   });
   return {
     chainId, account: accountAddress({ chainId, factory, factoryData }), factory: getAddress(factory), factoryData,
@@ -153,7 +162,7 @@ export function keyFile({ key, chainId = qms.id, factory = accountFactory, recov
 
 /**
  * Reads the text of a key file and checks that its account is the one its factory data creates. A file that
- * `cupel-account recover` wrote has no factory data, the file of a key in an HSM or a KMS no seed.
+ * `opermit-account recover` wrote has no factory data, the file of a key in an HSM or a KMS no seed.
  */
 export function readKeyFile(text) {
   let file, good;
@@ -164,7 +173,7 @@ export function readKeyFile(text) {
       && (!file.factoryData || accountAddress(file) === getAddress(file.account));
   } catch {} // the parser's message could quote the secret
   if (!good) throw new Error('This is not a key file, or it is damaged');
-  if (file.ecdsaKey) throw new Error('This account needs an ECDSA signature as well: use cupel-account');
+  if (file.ecdsaKey) throw new Error('This account needs an ECDSA signature as well: use opermit-account');
   return file;
 }
 
@@ -192,7 +201,7 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
       const code = expandKey(key.publicKey);
       const [at, , ecdsa, recovery, salt] =
         file.factoryData ? decodeFunctionData({ abi, data: file.factoryData }).args : [];
-      // An account with an ECDSA key as well is made by cupel-account, which checks that its recovery has two keys too.
+      // An account with an ECDSA key as well is made by opermit-account, which checks that its recovery has two keys too.
       if (at !== signer(factory, code).key || ecdsa !== zeroAddress)
         throw new Error('The account does not exist, and this key file cannot create it');
       return {
@@ -209,10 +218,17 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
         : encodeFunctionData({ abi, functionName: 'executeBatch', args: [args] });
     },
     getStubSignature: async () => placeholder,
-    signUserOperation: async op => signWith(key, getUserOperationHash({
-      chainId, entryPointAddress: entryPoint07Address, entryPointVersion: '0.7',
-      userOperation: { ...op, sender: address },
-    })),
+    signUserOperation: async op => {
+      // The same limits as in account/client.go.
+      const gas = ['preVerificationGas', 'verificationGasLimit', 'callGasLimit', 'paymasterVerificationGasLimit',
+        'paymasterPostOpGasLimit'].reduce((sum, name) => sum + (op[name] ?? 0n), 0n);
+      if (gas > 1n << 24n || op.maxFeePerGas > 100_000_000_000n)
+        throw new Error('The operation would cost far more than usual: check the bundler and the RPC');
+      return signWith(key, getUserOperationHash({
+        chainId, entryPointAddress: entryPoint07Address, entryPointVersion: '0.7',
+        userOperation: { ...op, sender: address },
+      }));
+    },
     sign: ({ hash }) => signHash(hash),
     signMessage: ({ message }) => signHash(hashMessage(message)),
     signTypedData: data => signHash(hashTypedData(data)),
@@ -221,13 +237,17 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
 
 /**
  * Hands an account over to another key. Returns the key file for the new key, to be saved first, and the
- * calls for sendUserOperation, which the present key signs.
+ * calls for sendUserOperation, which the present key signs. The recovery key stays the one the key file names:
+ * an endpoint that names another could take the account over with it.
  */
 export async function replaceKey(client, file, key) {
   const { mldsaSeed, ...rest } = file, { account: address, chainId, factory } = file;
   const code = expandKey(key.publicKey), next = signer(factory, code);
   const [epoch, recovery] = await Promise.all(
     ['epoch', 'recovery'].map(functionName => readContract(client, { abi, address, functionName })));
+  const known = file.recovery ?? (file.factoryData ? decodeFunctionData({ abi, data: file.factoryData }).args[3] : zeroHash);
+  if (recovery !== known)
+    throw new Error('The chain names another recovery key than the key file: use opermit-account rotate --recovery');
   // The new key proves itself, so that a wrong one cannot lock the account.
   const proof = await signWith(key, keccak256(encode(['bytes32', 'uint256', 'address', 'uint64', signerType, 'bytes32'],
     [keccak256(toHex('MLDSA44Account.proof')), BigInt(chainId), address, epoch, next, recovery])));
@@ -240,7 +260,7 @@ export async function replaceKey(client, file, key) {
   };
 }
 
-/** The price Cupel's paymaster pays, for `userOperation.estimateFeesPerGas` of a bundler client. */
+/** The price Opermit's paymaster pays, for `userOperation.estimateFeesPerGas` of a bundler client. */
 export async function sponsoredFees({ bundlerClient }) {
   const { baseFeePerGas } = await getBlock(bundlerClient.client);
   return { maxFeePerGas: baseFeePerGas * 3n / 2n + 1n, maxPriorityFeePerGas: 1n };

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 func TestInnerCalls(t *testing.T) {

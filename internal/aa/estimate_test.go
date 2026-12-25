@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 func TestReadUsage(t *testing.T) {
@@ -176,7 +176,7 @@ func TestParseOpToEstimate(t *testing.T) {
 	}
 
 	m["callGasLimit"] = "1"
-	if _, err := parse(); err == nil || err.Error() != "invalid field callGasLimit" {
+	if _, err := parse(); err == nil || err.Error() != "invalid field callGasLimit: expected a number in hex, as a string" {
 		t.Errorf("got %v", err)
 	}
 	delete(m, "callGasLimit")

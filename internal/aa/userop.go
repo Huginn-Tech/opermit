@@ -5,7 +5,7 @@ import (
 	"errors"
 	"math/big"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 const (

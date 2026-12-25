@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // The contracts gave the expected values, compiled to the code in account.hex.
@@ -86,5 +86,21 @@ func TestParse(t *testing.T) {
 		if n, err := ParseAmount(s); err == nil {
 			t.Errorf("%q gives %s", s, n)
 		}
+	}
+}
+
+// With a malformed factory the address would be one that nobody can create.
+func TestNewRefusesFactory(t *testing.T) {
+	key, err := NewKey(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, factory := range []string{"", "alice", Factory[:41]} {
+		if a, err := New(19480, factory, key, [32]byte{}); err == nil {
+			t.Errorf("factory %q: account %s", factory, a.Address)
+		}
+	}
+	if a, err := New(19480, Checksum(Factory), key, [32]byte{}); err != nil || a.Factory != Factory {
+		t.Errorf("a proper factory: %v, %v", a, err)
 	}
 }

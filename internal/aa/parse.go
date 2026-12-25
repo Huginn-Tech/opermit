@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // ERC-7769 error codes.
@@ -96,6 +96,12 @@ var (
 	isBytes   = regexp.MustCompile(`^0x([0-9a-fA-F]{2})*$`)
 	isNumber  = regexp.MustCompile(`^0x[0-9a-fA-F]+$`)
 	isEmpty   = regexp.MustCompile(`^"0x0*"$`) // as it stands in the JSON
+
+	expected = map[*regexp.Regexp]string{
+		isAddress: "expected an address",
+		isBytes:   `expected bytes in hex, "0x" for none`,
+		isNumber:  "expected a number in hex, as a string",
+	}
 )
 
 // fields reads the members of an operation. The first bad one sets err and
@@ -143,7 +149,7 @@ func (f *fields) hex(name string, form *regexp.Regexp) string {
 	}
 	var s string
 	if json.Unmarshal(f.m[name], &s) != nil || !form.MatchString(s) {
-		f.fail("invalid field %s", name)
+		f.fail("invalid field %s: "+expected[form], name)
 		return ""
 	}
 	return s

@@ -18,11 +18,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -42,7 +42,7 @@ func drawPage(t *testing.T, name string, bundler bool, data any) string {
 
 // Every route, every method and every filter of the code is on the API page.
 func TestAPIPageIsComplete(t *testing.T) {
-	text := drawPage(t, "api", true, apiData{nil, limits(), aa.Cupel})
+	text := drawPage(t, "api", true, apiData{nil, limits(), aa.Opermit})
 	var code strings.Builder
 	for _, name := range []string{"api.go", "bundler.go"} {
 		b, err := os.ReadFile(name)
@@ -62,7 +62,7 @@ func TestAPIPageIsComplete(t *testing.T) {
 			t.Errorf("%s is not described", m[1])
 		}
 	}
-	for _, m := range regexp.MustCompile(`"((?:eth|pm|cupel)_\w+)"`).FindAllStringSubmatch(code.String(), -1) {
+	for _, m := range regexp.MustCompile(`"((?:eth|pm|opermit)_\w+)"`).FindAllStringSubmatch(code.String(), -1) {
 		if !strings.Contains(text, `id="`+m[1]+`"`) {
 			t.Errorf("%s is not described", m[1])
 		}
@@ -79,7 +79,7 @@ func TestAPIPageIsComplete(t *testing.T) {
 			t.Errorf("the filter %s is not described", p.name)
 		}
 	}
-	if plain := drawPage(t, "api", false, apiData{nil, limits(), aa.Cupel}); strings.Contains(plain, "eth_sendUserOperation") || strings.Contains(plain, "pm_") {
+	if plain := drawPage(t, "api", false, apiData{nil, limits(), aa.Opermit}); strings.Contains(plain, "eth_sendUserOperation") || strings.Contains(plain, "pm_") {
 		t.Error("methods of the bundler without a bundler")
 	}
 }
@@ -158,8 +158,8 @@ func TestLanguages(t *testing.T) {
 	}
 }
 
-// Whoever uses the nonce of the page finds another one there.
-func TestStarter(t *testing.T) {
+// openTest returns an empty database of its own.
+func openTest(t *testing.T) *store.DB {
 	address, err := url.Parse(os.Getenv("TEST_DATABASE_URL"))
 	if err != nil || address.Path == "" {
 		t.Skip("TEST_DATABASE_URL is not set")
@@ -169,7 +169,7 @@ func TestStarter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	name := fmt.Sprintf("test_starter_%d", rand.Uint64()) // checks can share a server
+	name := fmt.Sprintf("test_web_%d", rand.Uint64()) // checks can share a server
 	if _, err := admin.Exec(ctx, "create database "+name); err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +183,12 @@ func TestStarter(t *testing.T) {
 		admin.Exec(ctx, "drop database "+name)
 		admin.Close(ctx)
 	})
+	return db
+}
+
+// Whoever uses the nonce of the page finds another one there.
+func TestStarter(t *testing.T) {
+	ctx, db := context.Background(), openTest(t)
 	s := &server{db: db}
 	for i, factory := range []string{account.Factory, ""} {
 		op := aa.OpResult{Op: aa.Op{Sender: someone, Nonce: big.NewInt(int64(i)), InitCode: eth.Bytes(factory), Signature: account.Placeholder}, Outcome: aa.Success}
@@ -197,6 +203,23 @@ func TestStarter(t *testing.T) {
 		if want := fmt.Sprintf("0x%d%031d", i+1, 0); err != nil || got == nil || got.Sender != someone || got.Nonce != want {
 			t.Errorf("%+v, %v, want the nonce %s", got, err, want)
 		}
+	}
+
+	// Anybody can name the account in an operation that reverts.
+	named := aa.OpResult{Op: aa.Op{Sender: someone, Nonce: new(big.Int), CallData: make([]byte, bundle.MaxOpSize), Signature: make([]byte, 65)}, Outcome: aa.Reverted}
+	named.Hash = fmt.Sprintf("0x%064d", 3)
+	if err := db.Save(ctx, []store.Block{{Number: 2, Bundles: []store.Bundle{{
+		TxHash: named.Hash, EntryPoint: bundle.EntryPoint, GasPrice: new(big.Int), Receipt: json.RawMessage("null"),
+		Result: &aa.Result{FailedOp: -1, Ops: []aa.OpResult{named}},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.starter(ctx); err != nil || got == nil {
+		t.Errorf("no starter: %v", err)
+	}
+	c, err := s.indexedAccount(ctx, someone)
+	if err != nil || c.Factory != account.Factory || c.Largest > bundle.MaxOpSize || c.last().Signature != eth.Hex(account.Placeholder) {
+		t.Errorf("the check reads an operation that the account did not sign: %+v, %v", c, err)
 	}
 }
 
@@ -275,7 +298,7 @@ func TestOwnAccount(t *testing.T) {
 		{"nothing sent", func(c *accountCheck) { c.Ops, c.Sizes = 0, nil }, "own", []string{eth.Hex(bundle.Placeholder(65)), "for ECDSA", "key: 0n"}},
 		{"nothing sent, reverts", func(c *accountCheck) { c.Ops, c.Sizes, c.Contract.Mismatch = 0, nil, "" }, "own", []string{"'0x...'", "form and length of yours"}},
 		{"our own", func(c *accountCheck) { c.Contract.Key, c.Contract.Size = someone, 2420 }, "own", []string{"mldsa44.mjs"}},
-		{"our own with two keys", func(c *accountCheck) { c.Contract.Key, c.Contract.Size = someone, 2485 }, "own", []string{"cupel-account send"}},
+		{"our own with two keys", func(c *accountCheck) { c.Contract.Key, c.Contract.Size = someone, 2485 }, "own", []string{"opermit-account send"}},
 		{"no contract", func(c *accountCheck) { c.State.Code, c.Contract = 0, nil }, "own", []string{"generatePrivateKey()", "{ client, owner }"}},
 		{"other EntryPoint", func(c *accountCheck) { c.EntryPoint = someone }, "typescript", []string{"generatePrivateKey()"}},
 	} {
@@ -310,8 +333,8 @@ func TestOwnAccount(t *testing.T) {
 }
 
 func TestDevelopersPage(t *testing.T) {
-	attack := `"><script>x`
-	p := developersPage{Limits: limits(), Asked: attack, Schemes: []schemeRow{{Name: "LMS", Sizes: []int{2508}, Placeholder: "0x55"}}}
+	markup := `"><script>x`
+	p := developersPage{Limits: limits(), Asked: markup, Schemes: []schemeRow{{Name: "LMS", Sizes: []int{2508}, Placeholder: "0x55"}}}
 	page := drawPage(t, "developers", true, p)
 	for _, size := range []int{65, 2420, 2485, 2508} {
 		if hex := eth.Hex(bundle.Placeholder(size)); len(hex) != 2+2*size || !strings.Contains(page, `data-copy="`+hex+`"`) {

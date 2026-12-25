@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func opOf(o store.Op, fields map[string]string) opPage {
@@ -130,7 +130,7 @@ func TestChecked(t *testing.T) {
 		want       string
 	}{
 		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "ecrecover", `">ML-DSA-44</a> with ECDSA</span>`},
-		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "p256verify", `scheme=ML-DSA-44">ML-DSA-44</a>, </span>`},
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "p256verify", `">ML-DSA-44</a> with ECDSA</span>`},
 		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "", `scheme=ML-DSA-44">ML-DSA-44</a>, </span>`},
 		{store.Op{Scheme: aa.WOTS, Verifier: someone}, "ecrecover", `">WOTS</a> with ECDSA</span>`},
 		{store.Op{Scheme: aa.WOTS}, "ecrecover", `scheme=WOTS">WOTS</a>, </span>account code`},
@@ -219,12 +219,22 @@ func TestDescription(t *testing.T) {
 			Outcome: aa.Failed, Reason: `Vault: "low" <b>ratio.`, Call: none, Scheme: aa.WOTS, SignatureBytes: 1, GasUsed: 9, GasCost: "7"},
 		"Reverted: AA25 Invalid nonce. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.": {
 			Outcome: aa.Reverted, Reason: "AA25 invalid account nonce", Call: none, Factory: router, Index: 1, BundleOps: 2, SignatureBytes: 65},
+		"Reverted: Another operation failed. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.": {
+			Outcome: aa.Reverted, Call: none, Index: 1, BundleOps: 2, SignatureBytes: 65},
 		"Not executed. No call, signature of 0 bytes.": {Outcome: aa.NotExecuted, Call: none},
 		"": {Outcome: aa.Success, Call: none, Block: 6},
 	} {
 		o.Sender = someone
 		if got := (opPage{Op: o, finalized: 5}).Description(); got != want {
 			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+}
+
+func TestGasShare(t *testing.T) {
+	for used, want := range map[int64]string{0: "0.0%", 216: "<0.1%", 500: "0.1%", 250_000: "25.0%"} {
+		if got := (gasRow{Used: used, Of: 1_000_000}).Share(); got != want {
+			t.Errorf("%d: %s, want %s", used, got, want)
 		}
 	}
 }

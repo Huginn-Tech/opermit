@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // What an account pays at most, whatever its endpoints answer: the gas one
@@ -34,6 +34,7 @@ type Client struct {
 	node, bundler *eth.Client
 }
 
+// NewClient takes the URLs of a node and of a bundler.
 func NewClient(node, bundler string) *Client {
 	c := &Client{eth.New(node), eth.New(bundler)}
 	c.node.HTTP.Timeout, c.bundler.HTTP.Timeout = time.Minute, time.Minute
@@ -106,7 +107,7 @@ func (c *Client) State(ctx context.Context, a *Account) (*State, error) {
 		if by := eth.Hex(out[6][12:32]); aa.ReadsKey(by) {
 			signer.Verifier = by
 		}
-		s.Signs, s.Both = bytes.Equal(out[6], encode(signer)), number(out[6][96:]).Sign() != 0
+		s.Signs, s.Both = bytes.Equal(out[6], encode(signer)), signer.ECDSA != "" || number(out[6][96:]).Sign() != 0
 		s.Recovery, s.Pending = [32]byte(out[7]), [32]byte(out[8])
 		s.Epoch, s.ReadyAt = number(out[9]).Uint64(), number(out[10]).Int64()
 	}
@@ -173,6 +174,17 @@ func (e *Unfunded) Error() string {
 // and creates the account if it does not exist. The account pays if it can,
 // else the endpoint's paymaster.
 func (c *Client) Prepare(ctx context.Context, a *Account, calls ...Call) (*Operation, error) {
+	calls = slices.Clone(calls)
+	for i := range calls {
+		x := &calls[i]
+		var err error
+		if x.To, err = ParseAddress(x.To); err != nil {
+			return nil, fmt.Errorf("call %d: %w", i+1, err)
+		}
+		if v := x.value(); v.Sign() < 0 || v.BitLen() > 256 {
+			return nil, fmt.Errorf("call %d: %v is not an amount", i+1, v)
+		}
+	}
 	s, err := c.State(ctx, a)
 	if err != nil {
 		return nil, err
@@ -424,7 +436,7 @@ func (c *Client) Wait(ctx context.Context, o *Operation) (*Receipt, error) {
 	var dropped error
 	err := poll(ctx, func() (bool, error) {
 		err := call(ctx, c.bundler, &r, "eth_getUserOperationReceipt", o.Hash)
-		if r == nil { // Cupel answers with an error, others may not
+		if r == nil { // Opermit answers with an error, others may not
 			dropped = c.dropped(ctx, o.Hash)
 		}
 		return err == nil && r != nil || dropped != nil, err
@@ -447,7 +459,7 @@ func (c *Client) Wait(ctx context.Context, o *Operation) (*Receipt, error) {
 	})
 }
 
-// site is the address of the Cupel that the bundler belongs to, or "" for
+// site is the address of the Opermit that the bundler belongs to, or "" for
 // another bundler.
 func (c *Client) site() string {
 	site, ok := strings.CutSuffix(c.bundler.URL, "/rpc")
@@ -458,7 +470,7 @@ func (c *Client) site() string {
 }
 
 // Page returns the address of the page about an operation, or "" if the bundler
-// is not a Cupel.
+// is not an Opermit.
 func (c *Client) Page(hash string) string {
 	if site := c.site(); site != "" {
 		return site + "/op/" + hash
@@ -469,7 +481,7 @@ func (c *Client) Page(hash string) string {
 // ErrDropped is the error for an operation that the bundler gave up.
 var ErrDropped = errors.New("the bundler dropped the operation")
 
-// lookUp asks Cupel's API what became of an operation. JSON-RPC has no method
+// lookUp asks Opermit's API what became of an operation. JSON-RPC has no method
 // for that, so of other bundlers it says nothing.
 func (c *Client) lookUp(ctx context.Context, hash string) (reply struct {
 	Operations []struct{ Reason string }
@@ -542,7 +554,7 @@ func (c *Client) Check(ctx context.Context, account string, publicKey []byte) (*
 	return s, nil
 }
 
-// PublishKey stores the account's key on the chain with a transaction of an
+// PublishKey stores the account's public key on the chain with a transaction of an
 // ordinary wallet, for a bundler that does not take the 20,545 bytes in an
 // operation. It returns the transaction's hash, or "" if the key is there.
 func (c *Client) PublishKey(ctx context.Context, a *Account, walletKey string) (string, error) {

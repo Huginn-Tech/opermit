@@ -16,9 +16,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // memoryDB holds the operations a test puts in.
@@ -215,11 +215,11 @@ func TestForwardError(t *testing.T) {
 	}
 }
 
-// A bundler that is down or answers nonsense shows only as an internal error.
+// A bundler that is down or answers nonsense shows nothing of its own error.
 func TestForwardFails(t *testing.T) {
 	check := func(name string, s *server) {
 		t.Helper()
-		want := "internal error"
+		want := "temporarily unavailable, try again shortly"
 		if name == "down" {
 			want = "the bundler does not respond, try again shortly"
 		}
@@ -507,7 +507,7 @@ func TestSizeLimits(t *testing.T) {
 	}{
 		{"batch of 51", "[" + strings.Repeat(send+",", 50) + send + "]", -32600},
 		{"large call", `{"id":1,"method":"eth_sendUserOperation","params":["` + strings.Repeat("0", maxCall) + `"]}`, -32602},
-		{"large body", `{"id":1,"method":"eth_sendUserOperation","params":["` + strings.Repeat("0", maxBody) + `"]}`, -32700},
+		{"large body", `{"id":1,"method":"eth_sendUserOperation","params":["` + strings.Repeat("0", maxBody) + `"]}`, -32600},
 	} {
 		if a := ask(t, s, client, c.body); a.code() != c.code {
 			t.Errorf("%s: got %+v", c.name, a.Error)
@@ -734,6 +734,7 @@ func TestPending(t *testing.T) {
 		{store.Dropped, "expires too soon", `"reason":"expires too soon",`, "Not included within its validity period"},
 		{store.Dropped, sender + " is banned", `"reason":"` + sender + ` is banned",`, "Rejected by the bundler</b>"},
 		{store.Dropped, "the node rejected its transaction", `"reason":"the node rejected its transaction",`, "Rejected by the bundler</b>"},
+		{store.Dropped, "the node could not run its bundle", `"reason":"the node could not run its bundle",`, "Rejected by the bundler</b>"},
 		{store.Failed, "AA23 reverted: not its transaction", `"reason":"AA23 reverted: not its transaction",`, "validation reverted</b>"},
 		{store.Failed, "AA23 reverted: it is banned", `"reason":"AA23 reverted: it is banned",`, "validation reverted</b>"},
 	} {
@@ -872,6 +873,7 @@ func TestHandler(t *testing.T) {
 		"/static/site.js":                       200,
 		"/static/fonts/instrument-sans-1.woff2": 200,
 		"/static/fonts/":                        404,
+		"/robots.txt":                           200,
 		"/static/%2e%2e/templates/layout.html":  404,
 		"/static/%2e%2e/static/style.css":       404,
 	} {

@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Account is an address as the latest block has it. Deposit, stake and nonce

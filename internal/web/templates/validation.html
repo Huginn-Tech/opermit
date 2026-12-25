@@ -18,7 +18,7 @@
   <header class="sec"><h2>Validation gas by signature size</h2><p>Included operations{{with .Listed}}, the {{.}} sizes used most{{end}}, log scale</p>{{.Key}}</header>
   <div class="tw"><table class="sizes" aria-label="Validation gas by signature size">
     <thead><tr><th>Signature</th>
-      <th><span data-tip="Contract called to check the signature, and the precompiles called">Verifier</span></th>
+      <th><span data-tip="Contract or account code that checked the signature, and the precompiles called">Verifier</span></th>
       <th><span data-tip="Where the public key is: in the call to the verifier, or already stored on the chain">Key</span></th>
       <th class="plot">{{.Scale.Head}}</th>
       <th class="e"><span data-tip="Median validation gas of the included operations">Median</span></th>

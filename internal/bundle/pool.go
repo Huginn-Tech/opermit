@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
@@ -60,22 +60,26 @@ type poolStorage interface {
 type Bundler struct {
 	node    *eth.Client
 	db      poolStorage
-	wallet  *Wallet     // for the loop only, but for its address and chain
+	wallet  *Wallet     // used by the loop alone, except its address and chain
 	sponsor *Sponsor    // nil without one
 	outcome *Outcome    // returned by the wallet and not yet recorded
 	mu      sync.Mutex  // held while an operation enters the pool or is marked sent
 	broke   atomic.Bool // the wallet could not pay for a bundle when the loop last looked
 	added   atomic.Bool // an operation entered the pool since the last round
 	head    eth.Uint    // the block of that round, 0 to run another in it
+	moved   time.Time   // when that block was first seen
+	genesis string      // hash of block 0 of the chain the loop runs on
 
 	failing atomic.Int64 // unix time since when no round has succeeded, or 0
+	stands  atomic.Bool  // that is because the chain has no new block
 
-	most        int             // operations in one bundle
-	sent        int             // bundles since the start
-	alone       map[string]bool // operations of the pool that failed in company
-	apartUntil  time.Time       // no bundle is shared before
-	recalled    bool            // the outstanding bundle was cancelled because it would revert
-	sponsorFrom time.Time       // when the loop sends sponsored operations again
+	most        int               // operations in one bundle
+	sent        int               // bundles since the start
+	alone       map[string]bool   // operations of the pool that failed in company
+	apartUntil  time.Time         // no bundle is shared before
+	dear        map[string]uint64 // the price at which an operation paid less than its bundle cost
+	recalled    bool              // the outstanding bundle was cancelled because it would revert
+	sponsorFrom time.Time         // when the loop sends sponsored operations again
 
 	verifiers map[string]aa.Verifier // with the code they are known by
 	minStake  aa.Stake               // what ERC-7562 asks of staked contracts
@@ -84,7 +88,7 @@ type Bundler struct {
 func New(node *eth.Client, db poolStorage, wallet *Wallet, sponsor *Sponsor) *Bundler {
 	return &Bundler{
 		node: node, db: db, wallet: wallet, sponsor: sponsor,
-		most: MaxBundle, alone: map[string]bool{}, minStake: aa.DefaultStake,
+		most: MaxBundle, alone: map[string]bool{}, dear: map[string]uint64{}, minStake: aa.DefaultStake,
 	}
 }
 
@@ -95,8 +99,16 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if held, _, err := b.admit(ctx, entry); err != nil || held {
-		return entry.Hash, err
+	// A client that lost the answer sends the same again, and in the meantime
+	// its nonce was used, or its sender's last place. After a reorg it may not be.
+	included := func() bool {
+		known, _ := b.db.PoolOp(ctx, entry.Hash)
+		return known != nil && known.State == store.Included
+	}
+	if held, _, err := b.admit(ctx, entry); held || err != nil && included() {
+		return entry.Hash, nil
+	} else if err != nil {
+		return "", err
 	}
 	quote, err := b.node.Quote(ctx)
 	if err != nil {
@@ -104,12 +116,10 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 	}
 	c, err := b.check(ctx, op, quote, b.sender(), time.Now())
 	if err != nil {
-		// A client that lost the answer sends the same again, and in the
-		// meantime its nonce was used. After a reorg it may not be.
-		if known, _ := b.db.PoolOp(ctx, entry.Hash); known != nil && known.State == store.Included {
+		if included() {
 			return entry.Hash, nil
 		}
-		return "", b.explain(ctx, op, entry.Hash, err)
+		return "", b.explain(ctx, op, c.trace, err)
 	}
 	entry.ValidUntil, entry.Prefund = c.validation.ValidUntil, fit(c.validation.Prefund)
 	entry.Received = time.Now()
@@ -129,26 +139,45 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 }
 
 // explain adds what a client needs to find its mistake to the EntryPoint's
-// words. A simulation has the same in fields of its own.
-func (b *Bundler) explain(ctx context.Context, op aa.Op, hash string, err error) error {
+// words. A simulation has the same in fields of its own. The trace is of the
+// validation, or nil.
+func (b *Bundler) explain(ctx context.Context, op aa.Op, trace *eth.Call, err error) error {
 	var r *aa.Rejection
 	if !errors.As(err, &r) {
 		return err
 	}
-	why := ""
+	explained := *r
+	why, ranOut := "", false
+	if trace != nil {
+		s := aa.ReadReport(op, trace).Stopped
+		ranOut = s != nil && s.Error == aa.OutOfGas
+	}
 	switch code := r.Message[:min(4, len(r.Message))]; {
+	// An account can take a verifier without gas for a wrong signature.
+	case ranOut && (code == "AA13" || code == "AA23" || code == "AA24"):
+		why = ": a call ran out of gas, verificationGasLimit may be too low"
+	case ranOut && (code == "AA33" || code == "AA34"):
+		why = ": a call ran out of gas, paymasterVerificationGasLimit may be too low"
+	case code == "AA10":
+		why = ": leave out factory and factoryData"
 	case code == "AA21":
 		why = fmt.Sprintf(": %s wei from the account's balance and deposit", prefund(op))
 	case code == "AA24":
-		why = ": the account signs userOpHash " + hash
+		// Clients search the message for other codes, and hex digits can hold one.
+		why = ": the account signs the userOpHash in data"
+		explained.Data = map[string]string{"userOpHash": b.hash(op)}
 	case code == "AA25":
 		live, err := b.db.LivePool(ctx)
 		if err != nil {
 			return err
 		}
-		before := new(big.Int).Sub(op.Nonce, big.NewInt(1)).String()
-		if slices.ContainsFunc(live, func(o store.PoolOp) bool { return o.Sender == op.Sender && o.Nonce == before }) {
+		pending := func(nonce *big.Int) bool {
+			return slices.ContainsFunc(live, func(o store.PoolOp) bool { return o.Sender == op.Sender && o.Nonce == nonce.String() })
+		}
+		if pending(new(big.Int).Sub(op.Nonce, big.NewInt(1))) {
 			why = ": the nonce before it is pending, send this one after that or use another key"
+		} else if next, err := b.nextNonce(ctx, op, "latest"); err == nil && !pending(hexInt(next)) {
+			why = ": the next one with this key is " + next
 		}
 	case code == "AA32" && b.sponsor.pays(op.Paymaster()):
 		why = ": the approval has ended or is about to, call pm_getPaymasterData again"
@@ -158,9 +187,16 @@ func (b *Bundler) explain(ctx context.Context, op aa.Op, hash string, err error)
 	if why == "" {
 		return err
 	}
-	explained := *r
 	explained.Message += why
 	return &explained
+}
+
+// nextNonce asks the EntryPoint for the nonce after a block that an operation
+// needs with the key it has.
+func (b *Bundler) nextNonce(ctx context.Context, op aa.Op, block string) (string, error) {
+	var next string
+	err := b.node.Call(ctx, &next, "eth_call", map[string]string{"to": EntryPoint, "input": nonceQuery(op.Sender, op.Nonce)}, block)
+	return "0x" + hexInt(next).Text(16), err
 }
 
 // entry is an operation as the pool keeps it.
@@ -293,7 +329,7 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 		}
 	}
 	if replaces == "" && len(live) >= maxPool {
-		return false, "", &aa.Rejection{Code: internalError, Message: "the pool is full"}
+		return false, "", &aa.Rejection{Code: internalError, Message: "the pool is full, try again later"}
 	}
 
 	if op.Prefund > 0 && paymasters > 0 { // for one alone the simulation knows
@@ -327,12 +363,12 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 		perPaymaster = MaxOwn
 		live = slices.DeleteFunc(live, func(o store.PoolOp) bool { return o.Hash == replaces })
 		// Counted here again: an approval reserves nothing.
-		left, err := b.sponsorLeft(ctx, live)
+		left, err := b.sponsorToday(ctx, op.Sender, live)
+		if err == nil && left < sponsorCost(op.Fees) {
+			err = budgetSpent
+		}
 		if err != nil {
 			return false, "", err
-		}
-		if left < sponsorCost(op) {
-			return false, "", budgetSpent
 		}
 	}
 
@@ -348,14 +384,11 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 		{"factory", op.Factory, factories, perFactory},
 		{"paymaster", op.Paymaster, paymasters, perPaymaster},
 	} {
-		r := &aa.Rejection{Code: aa.Throttled, Data: map[string]string{e.role: e.address}}
 		if banned != "" && e.address == banned {
-			r.Message = fmt.Sprintf("%s %s is banned for a day after reverted bundles", e.role, e.address)
-			return false, "", r
+			return false, "", throttled(e.role, e.address, afterReverts)
 		}
 		if e.count >= e.most {
-			r.Message = fmt.Sprintf("%s %s already has %d operations in the pool", e.role, e.address, e.count)
-			return false, "", r
+			return false, "", throttled(e.role, e.address, fmt.Sprintf("already has %d operations in the pool", e.count))
 		}
 	}
 	return false, replaces, nil
@@ -459,12 +492,18 @@ func (b *Bundler) checkVerifiers(ctx context.Context) error {
 	return nil
 }
 
-var bundlerPaused = &aa.Rejection{Code: internalError, Message: "the bundler is paused, try again later"}
+var (
+	bundlerPaused = &aa.Rejection{Code: internalError, Message: "the bundler is paused, try again later"}
+	chainPaused   = &aa.Rejection{Code: internalError, Message: "the network is producing no blocks, try again later"}
+)
 
-// checkOpen returns bundlerPaused while the bundler should take no operations:
-// the wallet should not send, or the loop has failed for two minutes.
+// checkOpen returns an error while the bundler should take no operations: the
+// wallet should not send, or the loop has failed for two minutes.
 func (b *Bundler) checkOpen(ctx context.Context) error {
 	if since := b.failing.Load(); since != 0 && time.Now().Unix()-since > 120 {
+		if b.stands.Load() {
+			return chainPaused
+		}
 		return bundlerPaused
 	}
 	return b.checkFunds(ctx)
@@ -498,6 +537,13 @@ func refuse(format string, args ...any) *aa.Rejection {
 	return &aa.Rejection{Code: aa.InvalidFields, Message: fmt.Sprintf(format, args...)}
 }
 
+const afterReverts = "is banned for a day after reverted bundles"
+
+// throttled refuses an operation because of one of its addresses.
+func throttled(role, address, why string) *aa.Rejection {
+	return &aa.Rejection{Code: aa.Throttled, Message: role + " " + address + " " + why, Data: map[string]string{role: address}}
+}
+
 func checkSize(op aa.Op) error {
 	if len(op.InitCode)+len(op.CallData)+len(op.PaymasterAndData)+len(op.Signature) > MaxOpSize {
 		return refuse("the operation is larger than %d bytes", MaxOpSize)
@@ -507,7 +553,7 @@ func checkSize(op aa.Op) error {
 
 func checkFees(fees, least eth.Fees) error {
 	if !least.Within(fees) {
-		return refuse("maxFeePerGas must be at least %d and maxPriorityFeePerGas at least %d", least.Max, least.Tip)
+		return refuse("maxFeePerGas must be at least %d wei and maxPriorityFeePerGas at least %d wei", least.Max, least.Tip)
 	}
 	return nil
 }

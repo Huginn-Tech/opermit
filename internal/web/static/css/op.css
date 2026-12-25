@@ -2,7 +2,7 @@
    verdict and the table of gas, is in blocks.css. */
 
 
-/* ---------- the first card of an operation: account, call, reason, states and figures ---------- */
+/* the first card of an operation: account, call, reason, states and figures */
 
 .acts .steps { display: flex; align-items: center; gap: 8px; }
 .steps:empty { display: none; }
@@ -63,7 +63,7 @@
 .transfers b { display: inline-block; max-width: calc(100% - 100px); margin-right: 6px; overflow: hidden; text-overflow: ellipsis; font-weight: 500; vertical-align: bottom; }
 
 
-/* ---------- overview: one line for each fact ---------- */
+/* overview: one line for each fact */
 
 .over .facts dd { flex-wrap: nowrap; white-space: nowrap; }
 .over .tight { display: none; }
@@ -76,7 +76,7 @@
 .drawn .sign { height: 160px; }
 
 
-/* ---------- operation data: its parts ----------
+/* operation data: its parts.
    Each part is a <details>, so no script is needed. Where the browser can place
    the content of one apart from its summary, the summaries stand beside the
    title as tabs and the open part under them. */
@@ -132,7 +132,7 @@
 }
 
 
-/* ---------- narrower windows ---------- */
+/* narrower windows */
 
 /* room for the note of the first label, the longest name and the longest fee */
 @media (min-width: 1241px) and (max-width: 1360px) {

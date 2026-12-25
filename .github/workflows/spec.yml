@@ -1,4 +1,4 @@
-# The public ERC-4337 bundler tests (eth-infinitism/bundler-spec-tests, branch releases/v0.7) against Cupel's bundler.
+# The public ERC-4337 bundler tests (eth-infinitism/bundler-spec-tests, branch releases/v0.7) against Opermit's bundler.
 name: bundler tests
 on:
   push:
@@ -14,11 +14,11 @@ jobs:
       db:
         image: postgres:17
         env:
-          POSTGRES_USER: cupel
-          POSTGRES_PASSWORD: cupel
-          POSTGRES_DB: cupel
+          POSTGRES_USER: opermit
+          POSTGRES_PASSWORD: opermit
+          POSTGRES_DB: opermit
         ports: ["5432:5432"]
-        options: --health-cmd "pg_isready -U cupel" --health-interval 2s
+        options: --health-cmd "pg_isready -U opermit" --health-interval 2s
     env:
       SUITE: ${{ github.workspace }}/suite
     steps:
@@ -26,7 +26,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go build -o cupel ./cmd/cupel
+      - run: go build -o opermit ./cmd/opermit
       - uses: actions/checkout@v4
         with:
           repository: eth-infinitism/bundler-spec-tests
@@ -56,7 +56,7 @@ jobs:
           sudo tar -xzf reth.tgz -C /usr/local/bin
       - name: Run the tests
         env:
-          CUPEL: ${{ github.workspace }}/cupel
-          DATABASE_URL: postgres://cupel:cupel@localhost/cupel
+          OPERMIT: ${{ github.workspace }}/opermit
+          DATABASE_URL: postgres://opermit:opermit@localhost/opermit
           PYTHON: ${{ github.workspace }}/suite/.venv/bin/python
         run: .github/spec.sh

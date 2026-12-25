@@ -49,11 +49,11 @@ var names = map[string]string{
 }
 
 const (
-	// Cupel is the wallet of Cupel's bundler, Cupel2 the one of a second
+	// Opermit is the wallet of Opermit's bundler, Opermit2 the one of a second
 	// instance. They have their names only as bundlers: as the target of a call
 	// they would read as a payment to the site.
-	Cupel  = "0x676708b02232eaeb663d0de7110b97840fa1c995"
-	Cupel2 = "0x2ea82ae46b281111a50ff5334310d23ae85a069e"
+	Opermit  = "0x676708b02232eaeb663d0de7110b97840fa1c995"
+	Opermit2 = "0x2ea82ae46b281111a50ff5334310d23ae85a069e"
 
 	// SimpleFactory creates accounts that an ECDSA key signs for.
 	SimpleFactory = "0x91e60e0613810449d098b0b5ec8b51a0fe8c8985"
@@ -80,10 +80,10 @@ func init() {
 func Name(address, role string) string {
 	switch {
 	case role != "bundler":
-	case address == Cupel:
-		return "Cupel"
-	case address == Cupel2:
-		return "Cupel 2"
+	case address == Opermit:
+		return "Opermit"
+	case address == Opermit2:
+		return "Opermit 2"
 	}
 	return names[address]
 }

@@ -6,8 +6,8 @@ import (
 	"math/big"
 	"strconv"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // What the fields of an operation say, by the same rules for every page.
@@ -43,6 +43,9 @@ func (o Op) Why() *aa.Reason {
 	r := aa.ReasonOf(o.Outcome, o.Reason)
 	if o.Outcome == aa.Reverted && o.BundleOps > 1 && o.FailedOp != o.Index {
 		r.Stage = aa.StageUnknown
+		if r.Raw == "" && o.FailedOp >= 0 {
+			r.Label = "Another operation failed"
+		}
 	}
 	return r
 }

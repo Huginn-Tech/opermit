@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
@@ -24,9 +24,9 @@ const (
 
 	methodNotFound = -32601 // JSON-RPC error
 
-	// rules is raised when a change to this program reads more from a bundle, or
-	// something else. An index made by other rules is then read again.
-	rules = "8"
+	// rules is raised when this program comes to read bundles differently. An
+	// index made by other rules is then read again.
+	rules = "9"
 
 	portion = 20 // bundles read again between two looks at the chain
 

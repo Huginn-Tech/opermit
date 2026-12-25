@@ -1,4 +1,4 @@
-// Package eth is a small JSON-RPC client with the types Cupel reads from a node.
+// Package eth is a small JSON-RPC client with the types Opermit reads from a node.
 package eth
 
 import (
@@ -175,7 +175,7 @@ type Call struct {
 // Tracer is the configuration every trace is asked with. The node's own
 // callTracer keeps the whole input of every call, so a transaction that repeats
 // one large call makes the node hold gigabytes. This tracer has the same shape
-// and keeps what Cupel reads: 10,000 calls no more than 50 deep and as many
+// and keeps what Opermit reads: 10,000 calls no more than 50 deep and as many
 // that the top call makes itself, so that what the first operations of a bundle
 // do cannot hide the validation of a later one. It keeps the first 68 bytes of
 // an input (all of it for the calls the top call makes, and up to the end of

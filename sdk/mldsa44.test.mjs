@@ -11,7 +11,7 @@ import * as fees from './fees.mjs';
 import * as sdk from './mldsa44.mjs';
 
 const repository = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8').trim();
-const key = n => sdk.fromSeed(new Uint8Array(createHash('sha256').update(`cupel key ${n}`).digest()));
+const key = n => sdk.fromSeed(new Uint8Array(createHash('sha256').update(`key ${n}`).digest()));
 
 // Node's own ML-DSA-44, apart from the library that signs.
 const accepts = ({ publicKey }, hash, signature) => verify(null, hexToBytes(hash), createPublicKey({
@@ -29,7 +29,7 @@ const abi = parseAbi([
 const decode = data => decodeFunctionData({ abi, data });
 
 // A node, a bundler and a paymaster in one. It keeps every request.
-function endpoint(epoch) {
+function endpoint(epoch, replies) {
   const asked = [], base = '0x7', paymaster = '0x00000000000000000000000000000000000000bb';
   const answers = {
     eth_getCode: () => epoch === undefined ? '0x' : '0x01',
@@ -43,6 +43,7 @@ function endpoint(epoch) {
     }),
     eth_sendUserOperation: ([op]) => hashOf(op),
     eth_getUserOperationReceipt: ([hash]) => ({ userOpHash: hash, success: true, actualGasUsed: '0x9' }),
+    ...replies,
   };
   const request = async ({ method, params }) => {
     asked.push({ method, params });
@@ -109,6 +110,24 @@ test('the first operation creates the account and is sponsored', async () => {
   assert.equal(decode(op.callData).functionName, 'execute');
 });
 
+test('an operation far above the usual price is not signed', async () => {
+  const file = sdk.keyFile({ key: key(0) }), limits = { callGasLimit: '0x1', verificationGasLimit: '0x3' };
+  for (const replies of [
+    { eth_estimateUserOperationGas: () => ({ ...limits, preVerificationGas: '0x1000000' }) },
+    { eth_getBlockByNumber: () => ({ baseFeePerGas: '0x174876e800' }) },
+  ]) {
+    const node = endpoint(1, { pm_getPaymasterStubData: () => ({}), pm_getPaymasterData: () => ({}), ...replies });
+    await assert.rejects(send(node, file, [{ to: file.account }]), /far more than usual/);
+    assert.equal(node.sent('eth_sendUserOperation'), undefined);
+  }
+});
+
+test('a recovery key is named as in Go', () => {
+  const by = sdk.fromSeed(new Uint8Array(32).fill(1)).publicKey;
+  const { factoryData } = sdk.keyFile({ key: key(0), recovery: by });
+  assert.equal(factoryData.slice(202, 266), 'dd017ec1c14310168bbf59641d40050186346c036a62418ad8725fa94e59cba6');
+});
+
 test('a key outside of the program signs for the same account, and for its replacement', async () => {
   const outside = n => {
     const { publicKey, sign } = key(n);
@@ -169,6 +188,17 @@ test('an account is handed over to another key', async () => {
       'bytes32'].map(type => ({ type })),
     [keccak256(toHex('MLDSA44Account.proof')), 19480n, file.account, 3n, ...Object.values(signer), recovery],
   )), proof));
+});
+
+test('a recovery key that only the endpoint names is not signed', async () => {
+  let told = pad('0xee');
+  const request = async ({ params: [{ data }] }) => data === '0xddceafa9' ? told : pad('0x3');
+  const client = createClient({ chain: sdk.qms, transport: custom({ request }) }), file = sdk.keyFile({ key: key(0) });
+  await assert.rejects(sdk.replaceKey(client, file, key(1)), /another recovery key/);
+  assert.equal((await sdk.replaceKey(client, { ...file, recovery: told }, key(1))).file.recovery, told);
+  const named = sdk.keyFile({ key: key(0), recovery: key(2).publicKey });
+  told = `0x${named.factoryData.slice(202, 266)}`;
+  assert.ok(await sdk.replaceKey(client, named, key(1)));
 });
 
 test('a message is signed under the hash the account checks', async () => {

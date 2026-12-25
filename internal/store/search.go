@@ -9,7 +9,8 @@ import (
 // Starting returns what begins with a prefix, "0x" and hex digits: up to 20
 // operations, by hash.
 func (db *DB) Starting(ctx context.Context, prefix string) ([]Op, error) {
-	return db.ops(ctx, noFields, `where o.hash >= $1 and o.hash < $1 || 'g' order by o.hash, b.block_number limit 20`, prefix)
+	return db.ops(ctx, noFields, `where (o.tx_hash, o.op_index) in (
+		select tx_hash, op_index from ops where hash >= $1 and hash < $1 || 'g' order by hash, standard desc limit 20) order by o.hash, o.standard desc, b.block_number`, prefix)
 }
 
 // Named is an address or a transaction with its role in the index.

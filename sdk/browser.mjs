@@ -1,5 +1,5 @@
 /*!
-mldsa44.js: sdk/mldsa44.mjs of Cupel (Apache-2.0) in one file with the parts of these libraries it uses:
+mldsa44.js: sdk/mldsa44.mjs of Opermit (Apache-2.0) in one file with the parts of these libraries it uses:
 viem, copyright (c) 2023-present weth, LLC
 abitype, copyright (c) 2022-present weth, LLC
 ox, copyright (c) 2023-present wevm

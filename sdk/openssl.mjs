@@ -21,10 +21,10 @@ const account = await toAccount(client, keyFile({ key }), key);
 const bundler = createBundlerClient({
   account,
   client,
-  transport: http('https://cupel.huginn.tech/rpc'),
+  transport: http('https://opermit.huginn.tech/rpc'),
   paymaster: true,
   userOperation: { estimateFeesPerGas: sponsoredFees },
 });
 
 const hash = await bundler.sendUserOperation({ calls: [{ to: account.address }] });
-console.log(`https://cupel.huginn.tech/op/${hash}`);
+console.log(`https://opermit.huginn.tech/op/${hash}`);

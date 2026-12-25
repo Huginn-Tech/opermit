@@ -6,7 +6,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 	"github.com/jackc/pgx/v5"
 )
 

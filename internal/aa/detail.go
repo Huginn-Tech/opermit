@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // InnerCall is one of the calls an operation asks its account to make.

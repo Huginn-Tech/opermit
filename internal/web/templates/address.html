@@ -88,9 +88,9 @@
   {{- if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
 
 {{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}{{$more := and .Account .Hidden}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}" aria-label="Signature sizes">
-<thead><tr><th><span{{if not (or $wide $more)}} data-tip="Size of the signature, and its scheme or what checked it"{{end}}>Signature, bytes</span>
+<thead><tr><th><span{{if not (or $wide $more)}} data-tip="Size of the signature, with its scheme or verifier"{{end}}>Signature, bytes</span>
   {{- if $more}} <a class="of" href="{{.List}}" data-tip="{{.HiddenSizes}}">+{{num (len .Hidden)}}</a>{{end}}</th>
-  {{- if $wide}}<th><span data-tip="What checked the signature">Verifier</span></th><th>Precompiles</th>{{end}}
+  {{- if $wide}}<th><span data-tip="Contract or account code that checked the signature">Verifier</span></th><th>Precompiles</th>{{end}}
   <th class="e"><span data-tip="Validation gas, median of the included operations">{{if .Single}}Validation gas{{else}}Median gas{{end}}</span></th>
   {{- if $wide}}<th class="e every"><span data-tip="Median validation gas of all included operations with this signature size and verifier">All accounts</span></th>{{end}}
   <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>

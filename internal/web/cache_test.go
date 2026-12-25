@@ -11,8 +11,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func TestCache(t *testing.T) {
@@ -285,6 +285,40 @@ func TestVisitors(t *testing.T) {
 		}
 		if len(c.entries) != 2 {
 			t.Errorf("%d shared results", len(c.entries))
+		}
+	})
+}
+
+// A client has clientLoads at a time. One more is refused, and takes nothing from
+// the others.
+func TestClientLoads(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var c cache
+		load := func(client, name string) error {
+			ctx := context.WithValue(t.Context(), from{}, clientOf(request(client, "")))
+			_, err := kept(ctx, c.visitors(), store.Status{}, name, func(context.Context) (int, error) {
+				time.Sleep(time.Millisecond)
+				return 1, nil
+			})
+			return err
+		}
+		for i := range clientLoads {
+			go func() {
+				if err := load("192.0.2.1:1", strconv.Itoa(i)); err != nil {
+					t.Errorf("load %d: %v", i, err)
+				}
+			}()
+		}
+		synctest.Wait()
+		if err := load("192.0.2.1:1", "more"); err != errLoads {
+			t.Errorf("one more: %v", err)
+		}
+		if err := load("192.0.2.2:1", "more"); err != nil {
+			t.Errorf("another client: %v", err)
+		}
+		time.Sleep(time.Second)
+		if err := load("192.0.2.1:1", "later"); err != nil || len(c.visitors().loads) != 0 {
+			t.Errorf("after them: %v, %v", err, c.visitors().loads)
 		}
 	})
 }

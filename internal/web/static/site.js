@@ -11,7 +11,7 @@ const say = (text) => { get("#say").textContent = text; };
 const all = (selector, from = document) =>
   [...(from.matches?.(selector) ? [from] : []), ...from.querySelectorAll(selector)];
 
-// ---- Theme. No choice means that of the system. The file is loaded in the
+// Theme. No choice means that of the system. The file is loaded in the
 // head without defer, so this part runs before the first paint.
 
 const systemDark = matchMedia("(prefers-color-scheme: dark)");
@@ -37,7 +37,7 @@ readTheme();
 root.classList.add("js");
 addEventListener("storage", readTheme);
 
-// ---- Ages count on by the server's clock: that of the visitor can be wrong.
+// Ages count on by the server's clock: that of the visitor can be wrong.
 
 let skew = 0; // the server's clock minus ours
 
@@ -65,7 +65,7 @@ function setAges(from) {
   }
 }
 
-// ---- Tooltips: the text of data-tip, one line each.
+// Tooltips: the text of data-tip, one line each.
 
 // said is that text. A dot of the activity chart has only what is its own: the
 // ends of the hash, the time, the bytes of the signature, the validation gas
@@ -75,7 +75,7 @@ function said(el) {
   if (!el.matches(".stack a")) return text;
   const [, from, to, time, bytes, gas, wrong] = text.match(/^(.{4})(.{4}) (\S+) (\d+) (\d+) ?(.*)/);
   return `0x${from}…${to}, ${el.closest("[data-day]").dataset.day}, ${time} UTC\n${wrong || "Success"}\n${num(+bytes)}-byte signature\n` +
-    (gas > 0 ? num(+gas) + " validation gas" : "No validation gas recorded");
+    (gas > 0 ? num(+gas) + " validation gas" : "Validation gas not measured");
 }
 
 let tip, tipOf, tipTimer, tipLeft, tipHidden = 0, touch = false;
@@ -167,7 +167,7 @@ document.addEventListener("scroll", () => {
   else hideTip();
 }, { capture: true, passive: true });
 
-// ---- Copy
+// Copy
 
 async function copy(button) {
   let done = true;
@@ -187,14 +187,14 @@ async function copy(button) {
   }, 1200);
 }
 
-// ---- Menu of a narrow window
+// Menu of a narrow window
 
 function openMenu(open) {
   get(".top")?.classList.toggle("menu", open);
   get(".burger")?.setAttribute("aria-expanded", open);
 }
 
-// ---- Search. The form works alone; the list shows matches while typing.
+// Search. The form works alone; the list shows matches while typing.
 
 let form, field, list, asked, askTimer, marked = -1;
 
@@ -263,7 +263,7 @@ function searchKey(e) {
     options[marked].click();
   } else if (e.key == "Escape") {
     if (list.hidden) field.value = "";
-    // left with the focus, the field would take the page along to its place
+    // with the focus still in the field, the page would scroll to the field's place
     if (document.body.classList.contains("seek")) get(".look").focus({ preventScroll: true });
     closeSearch();
   }
@@ -295,7 +295,7 @@ function startSearch() {
   scrolled();
 }
 
-// ---- Signatures: a quarter disc for each byte. Its low two bits turn it, the
+// Signatures: a quarter disc for each byte. Its low two bits turn it, the
 // high two give the tone, and zero is a point. CSS gives the canvas its size.
 
 function drawSignature(canvas) {
@@ -328,7 +328,7 @@ const sized = new ResizeObserver((entries) => entries.forEach((e) => drawSignatu
 new MutationObserver(drawSignatures).observe(root, { attributeFilter: ["data-theme"] });
 systemDark.addEventListener("change", drawSignatures);
 
-// ---- Live. /live says where the chain and the index stand. When that differs
+// Live. /live says where the chain and the index stand. When that differs
 // from what the page was made from, the page is asked for again and its
 // elements with data-live are replaced by id. The server is the one source of
 // markup: nothing is built here.
@@ -532,7 +532,7 @@ function arrive(el, next) {
   }
 }
 
-// ---- Show more: the rows of the next page, under those that are here.
+// Show more: the rows of the next page, under those that are here.
 
 async function showMore(link) {
   if (extending) return;
@@ -579,7 +579,7 @@ function keepRows(el, next) {
   addRows(next, rows.slice(last + 1).map((row) => row.cloneNode(true)), el.querySelector("[data-more]"));
 }
 
-// ---- The map of a long page scrolls along, so that the place marked in it by
+// The map of a long page scrolls along, so that the place marked in it by
 // CSS is in sight. In a low window it does not fit.
 
 function startMap() {
@@ -592,7 +592,7 @@ function startMap() {
   addEventListener("scroll", () => requestAnimationFrame(along), { passive: true });
 }
 
-// ---- Start, and the listeners that cover the whole page
+// Start, and the listeners that cover the whole page
 
 function tick() {
   if (document.hidden) return;

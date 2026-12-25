@@ -1,7 +1,7 @@
 /* The parts pages are made of. view.go draws those that hold data. */
 
 
-/* ---------- cards ----------
+/* cards.
    .sheet is one card. Its first child is its head, .sec: a title, a note, and
    at the right a link (.lk) or controls (.acts).
    .split holds cards side by side, each child one card: halves, .l2 for two
@@ -91,7 +91,7 @@
 .tabs > a:hover { color: var(--ink); background: var(--over); }
 
 
-/* ---------- figures ----------
+/* figures.
    Label, number, small text beside it. On the page a cell is a small card,
    inside a card it is sunk. .wide takes two places. */
 
@@ -172,7 +172,7 @@
 .blocks a:hover { background: var(--ink3); }
 .blocks a:focus-visible { outline-offset: -2px; }
 
-/* ---------- tables ----------
+/* tables.
    A table stands in .tw. Its columns have fixed widths; one without a width
    takes the rest. */
 
@@ -293,7 +293,7 @@ tr.current, tr[data-go]:hover {
 .empty p { margin-top: 3px; font-size: 13px; }
 
 
-/* ---------- addresses, copy ---------- */
+/* addresses, copy */
 
 .adr { white-space: nowrap; }
 .glyph { display: inline-block; margin-right: 8px; vertical-align: -3px; fill: var(--g0); }
@@ -334,7 +334,7 @@ tr.current, tr[data-go]:hover {
 }
 
 
-/* ---------- one operation is one dot, in the tone of its validation gas ---------- */
+/* one operation is one dot, in the tone of its validation gas */
 
 .v0 { --c: var(--fin); }
 .v1 { --c: var(--v1); }
@@ -363,8 +363,8 @@ tr.current, tr[data-go]:hover {
 .by .lk:hover { color: var(--link); }
 
 
-/* ---------- status ----------
-   A mark says the state by its shape as well as by its colour: tick, cross,
+/* status.
+   A mark says the state by its shape as well as by its color: tick, cross,
    arrow back (the bundle was reverted), dash, ring. */
 
 .mark {
@@ -422,7 +422,7 @@ tr.current, tr[data-go]:hover {
 .states .wait i { background: none; box-shadow: inset 0 0 0 1px var(--rule); }
 
 
-/* ---------- controls ---------- */
+/* controls */
 
 .btn {
   display: inline-flex;
@@ -494,7 +494,7 @@ tr.current, tr[data-go]:hover {
 .top button:active { background: var(--bar-line); }
 
 
-/* ---------- facts, code ---------- */
+/* facts, code */
 
 .facts > div {
   display: grid;
@@ -517,7 +517,7 @@ tr.current, tr[data-go]:hover {
 .sign { display: block; width: 100%; height: 168px; }
 
 
-/* ---------- the verdict on an operation ---------- */
+/* the verdict on an operation */
 
 /* the calls of a batch, one under the other */
 .lines { flex: 1; min-width: 0; }
@@ -528,7 +528,7 @@ tr.current, tr[data-go]:hover {
 .several summary { line-height: 28px; cursor: pointer; list-style: none; }
 
 
-/* ---------- gas: the phases, and under validation its calls ---------- */
+/* gas: the phases, and under validation its calls */
 
 .gas { --min: 780px; }
 .gas .phase { width: 400px; }
@@ -562,7 +562,7 @@ tr.current, tr[data-go]:hover {
 .sec .nest { margin-left: auto; }
 
 
-/* ---------- narrower windows ---------- */
+/* narrower windows */
 
 /* A laptop. The table of operations hides the ends of names, the words
    Send and "on" and the marks of accounts. */

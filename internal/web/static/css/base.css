@@ -1,8 +1,8 @@
 /* Tokens, type and the shell: bar, band, footer.
 
-   Colour has four jobs. Green: the brand and what opens. Orange: validation
+   Color has four jobs. Green: the brand and what opens. Orange: validation
    gas, always in the tone of its amount (v1 under 100k, v2, v3 over 1M). Red:
-   failure. Greys: everything else.
+   failure. Grays: everything else.
    Three grounds: the page, a card (sheet) with an edge, and a quieter tone
    inside a card (sunk) for its head, its cells and code. */
 
@@ -56,7 +56,7 @@
   line-gap-override: 0%;
 }
 
-/* The script draws signatures in these. As colours they reach it resolved, not
+/* The script draws signatures in these. As colors they reach it resolved, not
    as the text of light-dark(). */
 @property --b0 { syntax: "<color>"; inherits: true; initial-value: #000; }
 @property --b1 { syntax: "<color>"; inherits: true; initial-value: #000; }
@@ -141,7 +141,7 @@
 [data-theme="dark"] { color-scheme: dark; }
 
 
-/* ---------- base ---------- */
+/* base */
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -195,7 +195,7 @@ main:focus { outline: 0; }
 .skip:focus { top: 10px; }
 
 
-/* ---------- type: nothing above 24 px ---------- */
+/* type: nothing above 24 px */
 
 h1 { font: 600 24px/30px var(--sans); letter-spacing: -.02em; }
 .mono, code, pre {
@@ -221,7 +221,7 @@ pre { line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-variant-numeric: tabular-nums; }
 
 
-/* ---------- top bar ---------- */
+/* top bar */
 
 .top { position: sticky; top: 0; z-index: 20; background: var(--bar); color: var(--bar-ink); }
 .top .wrap { display: flex; align-items: center; gap: 36px; height: 56px; }
@@ -310,7 +310,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
 :is(.away, body:has(.bare)) .look { visibility: visible; }
 
 
-/* ---------- the band: title at the left, search in the middle ---------- */
+/* the band: title at the left, search in the middle */
 
 .band { padding: 6px 0 18px; background: var(--bar); color: var(--bar-ink); }
 .band .wrap {
@@ -402,7 +402,7 @@ kbd {
 .sug p { padding: 8px 10px; color: var(--ink2); }
 
 
-/* ---------- tooltip ---------- */
+/* tooltip */
 
 .tip {
   position: fixed;
@@ -420,7 +420,7 @@ kbd {
 }
 
 
-/* ---------- footer ---------- */
+/* footer */
 
 .foot { margin-top: 56px; border-top: 1px solid var(--edge); background: var(--sheet); color: var(--ink2); }
 .foot .wrap {
@@ -440,7 +440,7 @@ kbd {
 .foot h2 { margin-bottom: 6px; font: 500 12px/20px var(--sans); color: var(--ink3); }
 
 
-/* ---------- narrower windows ---------- */
+/* narrower windows */
 
 @media (min-width: 768px) {
   .seek .title { position: fixed; z-index: 19; top: 62px; } /* it fits beside the field */
@@ -496,7 +496,7 @@ kbd {
 /* what does nothing without the script is not shown without it */
 html:not(.js) :is(.theme, .look, .burger, .find kbd, [data-copy], .pic, .drawn .sign) { display: none; }
 
-/* the marks keep their colours where the browser sets its own */
+/* the marks keep their colors where the browser sets its own */
 @media (forced-colors: active) {
   .od, .bar, .track, .cols, .sq, .blocks > *, .ring, .median, .range, .net::before, .mark.run::before { forced-color-adjust: none; }
   .mark.wait { border: 1px solid CanvasText; }

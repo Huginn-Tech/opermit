@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The page for developers says what an account needs to use the public endpoint
@@ -98,7 +98,7 @@ func (s *server) developers(w http.ResponseWriter, r *http.Request) {
 		p.Key, p.KeyWord = s.compareTyped(ctx, clientOf(r), p.Check, r.PostFormValue("key"))
 	}
 	s.render(w, r, http.StatusOK, "developers", page{
-		Title: "Developers · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Guide", Bare: true, Status: status, Data: p,
+		Title: "Developers · Opermit", Heading: "Developers", Menu: "Developers", Tab: "Guide", Bare: true, Status: status, Data: p,
 		Description: "Code in TypeScript, Go and curl for a user operation on QMS Testnet, with an account check, signature schemes, sponsorship and limits.",
 	})
 }
@@ -131,7 +131,7 @@ func (s *server) loadDevelopers(ctx context.Context) (*developersPage, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.Tries = append(p.Tries, example{"No contract", "/developers?account=" + aa.Cupel + "#account"}) // a wallet
+	p.Tries = append(p.Tries, example{"No contract", "/developers?account=" + aa.Opermit + "#account"}) // a wallet
 	return p, nil
 }
 
@@ -309,10 +309,14 @@ type accountCheck struct {
 // checkedOps is how many of an account's operations are read in full.
 const checkedOps = 5
 
+// signedBy are the operations that an account accepted. Anybody can name it in
+// one that reverts.
+func signedBy(a string) store.Filter { return store.Filter{Sender: a, Outcome: store.Included} }
+
 // indexedAccount returns a copy of its own. The figures of a busy account take
 // the database long, so they are kept; one without operations takes no room.
 func (s *server) indexedAccount(ctx context.Context, a string) (*accountCheck, error) {
-	ops, err := s.db.List(ctx, store.Filter{Sender: a}, checkedOps)
+	ops, err := s.db.List(ctx, signedBy(a), checkedOps)
 	if err != nil || len(ops) == 0 {
 		return &accountCheck{Address: a}, err
 	}
@@ -333,7 +337,7 @@ func (s *server) indexedAccount(ctx context.Context, a string) (*accountCheck, e
 
 func (s *server) accountFigures(ctx context.Context, a string, ops []store.Op) (c accountCheck, err error) {
 	c.Address = a
-	f := store.Filter{Sender: a}
+	f := signedBy(a)
 	c.Last, c.EntryPoint = ops[0].Time, ops[0].EntryPoint
 	count, err := s.db.Count(ctx, f)
 	if err != nil {
@@ -698,7 +702,7 @@ func (p developersPage) Verdict() verdict {
 			return no("No operations", "The address has sent none so far.")
 		}
 		if c.EntryPoint == bundle.EntryPoint {
-			return yes("Estimate, sign, send.")
+			return yes("Estimate, then sign and send.")
 		}
 	case c.State.Code == 0:
 		return verdict{Word: "No contract", Next: "factory and factoryData go into the first operation.", Link: menuItem{"Code for a SimpleAccount", "#start"}}
@@ -717,14 +721,14 @@ func (p developersPage) Verdict() verdict {
 	case c.Largest > p.Limits["bytes"] || c.Gas > int64(p.Limits["validation"]):
 		return no("Over a limit", "Its operations so far exceed the endpoint's limits.")
 	case c.funds() == 0 && !c.sponsored():
-		return yes("Fund the account or use a paymaster, then estimate, sign, send.")
+		return yes("Fund the account or use a paymaster, then estimate, sign and send.")
 	case c.Contract.Mismatch == bundle.SignatureReverted:
-		return yes("A wrong signature reverts, so set the gas limits, sign, send.")
+		return yes("A wrong signature reverts, so set the gas limits yourself, then sign and send.")
 	}
 	if c.Placeholder() != "" {
-		return yes("Estimate with the placeholder, sign, send.")
+		return yes("Estimate with the placeholder, then sign and send.")
 	}
-	return yes("Estimate with a signature of the same form and length, sign, send.")
+	return yes("Estimate with a signature of the same form and length, then sign and send.")
 }
 
 // Fills says whether the code of the page is for the account that was checked.

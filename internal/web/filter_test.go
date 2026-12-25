@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func TestFilter(t *testing.T) {

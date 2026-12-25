@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 	"github.com/jackc/pgx/v5"
 )
 

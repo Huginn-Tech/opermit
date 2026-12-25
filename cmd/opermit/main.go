@@ -1,3 +1,5 @@
+// Command opermit follows the chain (index), serves the site, the API and the RPC
+// (serve) and sends bundles (bundle).
 package main
 
 import (
@@ -9,16 +11,16 @@ import (
 	"slices"
 	"syscall"
 
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/index"
-	"github.com/Huginn-Tech/cupel/internal/store"
-	"github.com/Huginn-Tech/cupel/internal/web"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/index"
+	"github.com/Huginn-Tech/opermit/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/web"
 )
 
 func main() {
 	if len(os.Args) != 2 || !slices.Contains([]string{"index", "serve", "bundle"}, os.Args[1]) {
-		fmt.Fprintln(os.Stderr, "usage: cupel index | serve | bundle")
+		fmt.Fprintln(os.Stderr, "usage: opermit index | serve | bundle")
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -28,7 +30,7 @@ func main() {
 	if os.Args[1] == "serve" {
 		open = store.OpenReader
 	}
-	db, err := open(ctx, env("DATABASE_URL", "postgres://cupel:cupel@localhost/cupel"))
+	db, err := open(ctx, env("DATABASE_URL", "postgres://opermit:opermit@localhost/opermit"))
 	if err == nil {
 		defer db.Close()
 		node := eth.New(env("RPC_URL", "http://localhost:8545"))
@@ -42,7 +44,7 @@ func main() {
 		}
 	}
 	if err != nil {
-		slog.Error("cupel", "err", err)
+		slog.Error("opermit", "err", err)
 		os.Exit(1)
 	}
 }

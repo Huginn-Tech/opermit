@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 type answer struct {
@@ -122,7 +122,7 @@ func TestServeRefuses(t *testing.T) {
 	// An error of the node stays inside.
 	n.trace = json.RawMessage(`{}`)
 	a = ask(t, b, rpcBody(t, send, op, EntryPoint))
-	if a.Error == nil || a.Error.Code != -32603 || a.Error.Message != "internal error" {
+	if a.Error == nil || a.Error.Code != -32603 || a.Error.Message != "temporarily unavailable, try again shortly" {
 		t.Errorf("unreadable trace: got %+v", a.Error)
 	}
 }

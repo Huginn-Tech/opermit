@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The figures of the index in the REST API: from the same results as the pages.

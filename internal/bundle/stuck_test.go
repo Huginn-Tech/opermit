@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // A loop that has failed for two minutes takes no operations.
@@ -115,4 +115,55 @@ func TestOldOperationsEnd(t *testing.T) {
 	settled(t, b, n, "0x1")
 	db.checkState(t, young, store.Dropped, reason)
 	n.broadcasts(2)
+}
+
+// While the chain stands still, too, operations end after 30 minutes and none
+// are taken.
+func TestTickChainStands(t *testing.T) {
+	b, n, db := newBundler(t)
+	add(t, b, testOp(t, alice, 0, 2e8))
+	tick(t, b)
+	waiting := add(t, b, testOp(t, bob, 0, 2e8))
+	db.find(waiting).Received = time.Now().Add(-PoolLife - time.Second)
+	b.moved = b.moved.Add(-chainStands - time.Second)
+	if err := b.tick(context.Background()); !errors.Is(err, errChainStands) || b.failing.Load() == 0 {
+		t.Errorf("got %v", err)
+	}
+	if o := db.find(waiting); o.State != store.Dropped {
+		t.Errorf("after 30 minutes in block %d: %s", n.block, o.State)
+	}
+	b.failing.Add(-121)
+	if err := b.checkOpen(context.Background()); err != chainPaused {
+		t.Errorf("got %v", err)
+	}
+	n.block++
+	tick(t, b)
+	if err := b.checkOpen(context.Background()); err != nil {
+		t.Errorf("after a new block: %v", err)
+	}
+}
+
+// After a reset of the chain the index empties the tables, and the bundler has
+// to start again: the nonces it holds are those of the old chain.
+func TestNewChain(t *testing.T) {
+	b, n, db := newBundler(t)
+	db.genesis = "0xa"
+	n.latest, n.pending = 5, 5
+	add(t, b, testOp(t, alice, 0, 3e8))
+	round(t, b)
+	settled(t, b, n, "0x1")
+	if err := b.sameChain(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	n.db.txs, db.ops, n.latest, n.pending, n.block = nil, nil, 0, 0, 3
+	hash := add(t, b, testOp(t, bob, 0, 3e8))
+	for _, g := range []string{"", "0xb"} { // emptied, and begun again
+		db.genesis = g
+		if err := b.sameChain(t.Context()); (err != nil) != (g != "") {
+			t.Errorf("genesis %q: %v", g, err)
+		}
+	}
+	b.wallet = n.open()
+	round(t, b)
+	db.checkState(t, hash, store.Sent, "")
 }

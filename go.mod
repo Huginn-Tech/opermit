@@ -1,6 +1,6 @@
-module github.com/Huginn-Tech/cupel
+module github.com/Huginn-Tech/opermit
 
-go 1.27
+go 1.27.5
 
 require (
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Outcomes of a user operation.
@@ -143,6 +143,7 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 			return false
 		})
 	}
+	stranger := false // a paymaster reverted for an operation its account did not accept
 	for i := range r.Ops {
 		o := &r.Ops[i]
 		validation, valid := take(&validations, o.Sender, 0)
@@ -155,6 +156,7 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 		check, sponsored := take(&paymasterChecks, o.Paymaster(), 32)
 		if check != nil {
 			o.PaymasterValidationGas = uint64(check.GasUsed)
+			stranger = stranger || check.Error != "" && !valid
 		}
 		if r.Success {
 			o.Unproven = !(valid && (sponsored || o.Paymaster() == ""))
@@ -163,18 +165,30 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 	}
 
 	if !r.Success {
+		bare := true // no contract's words
 		if trace != nil {
 			r.FailedOp, r.Reason = DecodeRevert(eth.Bytes(trace.Output))
-			if r.FailedOp >= len(r.Ops) {
+			if r.FailedOp >= len(r.Ops) || handedOn(entryPoint, trace) {
 				r.FailedOp = -1
 			}
-			if r.Reason == "" {
+			// An EntryPoint can ask the paymaster before it judges the account's answer.
+			// Without this, anybody's paymaster could speak on the page of an account.
+			if stranger {
+				const paymasterReverted = "AA33 reverted"
+				if strings.HasPrefix(r.Reason, paymasterReverted) {
+					r.Reason = paymasterReverted
+				} else {
+					r.Reason = ""
+				}
+			}
+			if bare = r.Reason == ""; bare {
 				r.Reason = text([]byte(trace.Error))
 			}
 		}
 		for i := range r.Ops {
 			r.Ops[i].Outcome = Reverted
-			if i == r.FailedOp || r.FailedOp < 0 {
+			// Words without an index are of one operation, and nothing says of which.
+			if i == r.FailedOp || r.FailedOp < 0 && (bare || len(r.Ops) == 1) {
 				r.Ops[i].Reason = r.Reason
 			}
 		}
@@ -223,7 +237,7 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 	for i, o := range executed {
 		// A failed call that left no reason log, such as one that ran out of gas.
 		if o.Outcome == Failed && o.Reason == "" && len(executions) == len(executed) {
-			o.Reason = firstError(executions[i])
+			o.Reason = firstError(&eth.Call{Calls: []eth.Call{*executions[i]}})
 		}
 	}
 	for i := range r.Ops {
@@ -232,6 +246,19 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 		}
 	}
 	return r, nil
+}
+
+// handedOn reports whether the revert of a bundle is that of a contract its
+// EntryPoint called. Some EntryPoints pass one on as it is, and an index in it is
+// then the contract's own, not that of the operation that failed.
+func handedOn(entryPoint string, trace *eth.Call) (yes bool) {
+	walk(trace, func(c *eth.Call) bool {
+		// The tracer can cut the inner answer to 68 bytes.
+		yes = yes || c.From == entryPoint && c.To != entryPoint && c.Error != "" &&
+			len(c.Output) >= 2+2*68 && strings.HasPrefix(trace.Output, c.Output)
+		return !yes
+	})
+	return yes
 }
 
 // DecodeRevert turns revert data into the operation index it names (or -1)

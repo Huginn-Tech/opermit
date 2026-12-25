@@ -4,7 +4,7 @@ import (
 	"math/big"
 	"slices"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Call is what an operation asks its account to do. The kinds are send (value

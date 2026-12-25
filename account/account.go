@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 const (
@@ -50,17 +50,23 @@ type Account struct {
 	Create  []byte // the call of the factory that creates it
 	Key     *Key
 	Epoch   uint64 // of the account from when Key signs for it: 0 for its first key
+
+	Recovery [32]byte // Hash of the signer that may replace a lost key, or zero
 }
 
 // New returns the account that starts with a key. recovery is the Hash of the
 // signer that may replace the key, or zero. If key has an ECDSA key, that signer
 // must have one too: the account refuses a recovery by less than it asks for.
 func New(chain uint64, factory string, key *Key, recovery [32]byte) (*Account, error) {
+	factory, err := ParseAddress(factory)
+	if err != nil {
+		return nil, err
+	}
 	s, err := key.Signer(factory)
 	if err != nil {
 		return nil, err
 	}
-	a := &Account{Chain: chain, Factory: factory, Key: key}
+	a := &Account{Chain: chain, Factory: factory, Key: key, Recovery: recovery}
 	a.Create = calldata(create, s.Key, s.KeyHash, s.ECDSA, recovery, 0)
 	a.Address, err = a.address()
 	return a, err
@@ -115,23 +121,21 @@ func (a *Account) bound(tag [32]byte, epoch uint64, next Signer, recovery [32]by
 	return [32]byte(eth.Keccak(encode(tag, n(a.Chain), a.Address, n(epoch), next, recovery)))
 }
 
-// DeployKey returns the call that stores the account's key on the chain.
+// DeployKey returns the call that stores the account's public key on the chain.
 func (a *Account) DeployKey() (Call, error) {
 	code, err := Expand(a.Key.Public())
 	return Call{To: a.Factory, Data: calldata("deployKey(bytes)", code)}, err
 }
 
-// The next three calls give an account another key. They are methods of the
-// account with the key it is to get.
-
-// Replace is for the account to make itself, signed by the key it has now.
+// Replace returns the call that gives the account the key of a. The account
+// makes it, signed by its present key. epoch is State.Epoch.
 func (a *Account) Replace(epoch uint64, recovery [32]byte) (Call, error) {
 	s, proof, err := a.prove(epoch, recovery)
 	return Call{To: a.Address, Data: calldata("replaceKeys("+signerType+",bytes32,bytes)", s, recovery, proof)}, err
 }
 
-// StartRecovery is for anyone to make. by is the key whose Signer the account
-// names for its recovery.
+// StartRecovery returns the call that starts replacing a lost key with the key
+// of a. Anyone can make it. by has the key that was named for the recovery.
 func (a *Account) StartRecovery(by *Account, epoch uint64, recovery [32]byte) (Call, error) {
 	s, proof, err := a.prove(epoch, recovery)
 	if err != nil {
@@ -145,13 +149,15 @@ func (a *Account) StartRecovery(by *Account, epoch uint64, recovery [32]byte) (C
 	return Call{To: a.Address, Data: calldata("startRecovery("+signerType+",bytes,"+signerType+",bytes32,bytes)", signer, approval, s, recovery, proof)}, err
 }
 
-// FinishRecovery is for anyone to make, once the delay is over.
+// FinishRecovery returns the call that ends a recovery once its delay is over.
+// Anyone can make it.
 func (a *Account) FinishRecovery(recovery [32]byte) (Call, error) {
 	s, err := a.Key.Signer(a.Factory)
 	return Call{To: a.Address, Data: calldata("finishRecovery("+signerType+",bytes32)", s, recovery)}, err
 }
 
-// Takeover is what the account notes of a recovery while its delay runs.
+// Takeover returns what State.Pending is while a recovery to the key of a is
+// under way.
 func (a *Account) Takeover(recovery [32]byte) ([32]byte, error) {
 	s, err := a.Key.Signer(a.Factory)
 	return [32]byte(eth.Keccak(encode(s, recovery))), err

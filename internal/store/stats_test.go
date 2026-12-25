@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 )
 
 func TestStats(t *testing.T) {
@@ -34,7 +34,7 @@ func TestStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Ops != 5 || v.OpsToday != 4 || v.Accounts != 3 || v.ByAccount != 3 || v.ByPaymaster != 1 || v.NotCharged != 1 || v.PostQuantum != 1 || Share(v.ValidationGas, v.GasUsed) != 50 {
+	if v.Ops != 5 || v.OpsToday != 4 || v.Accounts != 2 || v.AccountsToday != 2 || v.ByAccount != 3 || v.ByPaymaster != 1 || v.NotCharged != 1 || v.PostQuantum != 1 || Share(v.ValidationGas, v.GasUsed) != 50 {
 		t.Errorf("overview: %+v", v)
 	}
 	inDays, first, postQuantum := 0, 0, 0
@@ -43,7 +43,7 @@ func TestStats(t *testing.T) {
 		first += d.Accounts
 		postQuantum += d.PostQuantum
 	}
-	if len(v.Days) != Days || inDays != 4 || first != 2 || postQuantum != 1 {
+	if len(v.Days) != Days || inDays != 4 || first != 1 || postQuantum != 1 {
 		t.Errorf("%d days with %d operations, %d new accounts and %d post-quantum signatures", len(v.Days), inDays, first, postQuantum)
 	}
 
@@ -75,17 +75,13 @@ func TestStats(t *testing.T) {
 	}
 
 	accounts, err := db.Rank(ctx, "account")
-	if err != nil || len(accounts) != 3 {
+	if err != nil || len(accounts) != 2 {
 		t.Fatalf("accounts: %+v, %v", accounts, err)
 	}
 	a := accounts[0]
 	if a.Address != "a" || a.Ops != 3 || a.Fees != "15" || a.Created != 1 || a.Latest.TxHash != "0x3" ||
 		!reflect.DeepEqual(a.Sizes, []int{65, 2420}) || !reflect.DeepEqual(a.EntryPoints, []string{"e", "f"}) {
 		t.Errorf("busiest account: %+v", a)
-	}
-	// Only its reverted operation is left to show, and it paid nothing.
-	if c := accounts[1]; c.Address != "c" || c.Latest.TxHash != "0x4" || c.Fees != "" || c.Median != 0 {
-		t.Errorf("account that never succeeded: %+v", c)
 	}
 	if p, err := db.Rank(ctx, "paymaster"); err != nil || len(p) != 1 || p[0].Ops != 2 || p[0].Fees != "7" || p[0].Median != 21 {
 		t.Errorf("paymasters: %+v, %v", p, err)

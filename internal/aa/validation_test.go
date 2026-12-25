@@ -6,7 +6,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // The fixtures in testdata/simulations are debug_traceCall results of
@@ -78,12 +78,7 @@ func TestRecordedRejections(t *testing.T) {
 }
 
 // failedOp is the revert data of FailedOp(0, reason).
-func failedOp(reason string) string {
-	b := append(word(big.NewInt(0)), word(big.NewInt(64))...)
-	b = append(b, word(big.NewInt(int64(len(reason))))...)
-	b = append(b, reason...)
-	return errFailedOp + eth.Hex(append(b, make([]byte, -len(reason)&31)...))[2:]
-}
+func failedOp(reason string) string { return errFailedOp + at(0) + at(64) + encoded(reason) }
 
 // The recorded trace with a paymaster, ending in reasons not seen on chain.
 func TestRejectionCodes(t *testing.T) {

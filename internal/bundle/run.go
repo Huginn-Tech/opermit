@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
@@ -42,6 +42,22 @@ const (
 	// apartTime is how long every operation is sent alone after a shared bundle
 	// reverted: whoever brought that about finds only his own operation in it.
 	apartTime = time.Hour
+
+	// chainStands is how long the loop waits for a block, which usually takes 10
+	// seconds, before that counts as a failure.
+	chainStands = 2 * time.Minute
+)
+
+// Why an operation is dropped, where the EntryPoint does not say it.
+const (
+	notRun    = "the node could not run its bundle"
+	underpaid = "the operation pays less than its bundle costs"
+)
+
+var (
+	tooOld = fmt.Sprintf("not included within %d minutes", int(PoolLife.Minutes()))
+
+	errChainStands = errors.New("no new block for two minutes")
 )
 
 // Run answers requests on addr and sends operations until ctx is cancelled.
@@ -86,6 +102,9 @@ func (b *Bundler) Run(ctx context.Context, addr string) error {
 				slog.Error("prune the pool", "err", err)
 			}
 		}
+		if err := b.sameChain(ctx); err != nil {
+			return err
+		}
 		wait := time.Second
 		if err := b.tick(ctx); err != nil && ctx.Err() == nil {
 			slog.Error("bundle", "err", err)
@@ -101,24 +120,49 @@ func (b *Bundler) Run(ctx context.Context, addr string) error {
 	}
 }
 
+// sameChain fails once the index has begun again on another chain, where the
+// wallet has other nonces and the contracts may be others. The next start reads
+// both.
+func (b *Bundler) sameChain(ctx context.Context) error {
+	genesis, err := b.db.Meta(ctx, store.Genesis)
+	if err != nil || genesis == "" {
+		return nil // the loop reports what is wrong with the database
+	}
+	if b.genesis == "" {
+		b.genesis = genesis
+	}
+	if genesis != b.genesis {
+		return errors.New("the chain has a new genesis, starting again")
+	}
+	return nil
+}
+
 // tick runs a round for a new block. An operation that was accepted while
 // nothing was outstanding gets one without waiting for a block. It notes since
-// when rounds fail; one that is not run says nothing.
+// when rounds fail or blocks are missing; a round that is not run says nothing.
 func (b *Bundler) tick(ctx context.Context) error {
 	var head eth.Uint
 	err := b.node.Call(ctx, &head, "eth_blockNumber")
 	if err == nil {
 		idle := b.outcome == nil && !b.wallet.Outstanding()
-		if head == b.head && !(idle && b.added.Load()) {
+		switch {
+		case head != b.head || idle && b.added.Load():
+			if head != b.head {
+				b.moved = time.Now()
+			}
+			b.head = head
+			b.added.Store(false) // before the pool is read, to miss none
+			var again bool
+			if again, err = b.round(ctx); again {
+				b.head = 0
+			}
+		case time.Since(b.moved) > chainStands:
+			err = cmp.Or(b.dropOld(ctx), errChainStands)
+		default:
 			return nil
 		}
-		b.head = head
-		b.added.Store(false) // before the pool is read, to miss none
-		var again bool
-		if again, err = b.round(ctx); again {
-			b.head = 0
-		}
 	}
+	b.stands.Store(errors.Is(err, errChainStands))
 	if err == nil || errors.Is(err, bundlerPaused) {
 		b.failing.Store(0)
 	} else {
@@ -154,8 +198,6 @@ func (b *Bundler) dropOld(ctx context.Context) error {
 	}
 	return nil
 }
-
-var tooOld = fmt.Sprintf("not included within %d minutes", int(PoolLife.Minutes()))
 
 // settle reports whether nothing is outstanding, after it has recorded the
 // outcome of the last transaction.
@@ -210,9 +252,11 @@ func (b *Bundler) sendNext(ctx context.Context) (again bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	maps.DeleteFunc(b.alone, func(hash string, _ bool) bool {
+	gone := func(hash string) bool {
 		return !slices.ContainsFunc(oldest, func(o store.PoolOp) bool { return o.Hash == hash })
-	})
+	}
+	maps.DeleteFunc(b.alone, func(hash string, _ bool) bool { return gone(hash) })
+	maps.DeleteFunc(b.dear, func(hash string, _ uint64) bool { return gone(hash) })
 	if len(oldest) == 0 {
 		return false, nil
 	}
@@ -511,7 +555,8 @@ func (b *Bundler) due(ctx context.Context, o store.PoolOp, quote *eth.Quote) (bo
 	if o.ValidUntil != 0 && o.ValidUntil < uint64(now.Unix())+sendBefore {
 		return false, b.drop(ctx, o.Hash, "expires too soon")
 	}
-	if price := b.price(quote, o.Paymaster); !price.Within(o.Fees) || price.Max > maxFee {
+	dear, known := b.dear[o.Hash]
+	if price := b.price(quote, o.Paymaster); !price.Within(o.Fees) || price.Max > maxFee || known && price.Max >= dear {
 		return false, nil // the price may come down again
 	}
 	if b.sponsor.pays(o.Paymaster) {
@@ -579,6 +624,11 @@ func (b *Bundler) runAlone(ctx context.Context, c *ready, quote *eth.Quote) (boo
 	if err != nil {
 		return false, err
 	}
+	if reason == underpaid && c.Tip > price.Tip {
+		// Its price made up for low preVerificationGas, and will again.
+		b.dear[c.Hash] = price.Max
+		return false, nil
+	}
 	if reason != "" { // AA25 too, if another bundle included it: the index will show that
 		return false, b.drop(ctx, c.Hash, reason)
 	}
@@ -587,7 +637,7 @@ func (b *Bundler) runAlone(ctx context.Context, c *ready, quote *eth.Quote) (boo
 
 // send sends a bundle of operations that were checked one by one, without those
 // that fail in company. It asks for another round when there was nothing to
-// send or the node refused the transaction.
+// send or the node refused the transaction, unless it would refuse any other.
 func (b *Bundler) send(ctx context.Context, bundle []ready, quote *eth.Quote) (again bool, err error) {
 	// Marked first: from here on none can be replaced. If the process stops
 	// before the wallet stores the transaction, the next run tries them again;
@@ -623,13 +673,18 @@ func (b *Bundler) send(ctx context.Context, bundle []ready, quote *eth.Quote) (a
 		bundle = bundle[n:]
 		return false, nil
 	}
+	full, sponsored := nodeFull(err), b.sponsor.pays(bundle[0].Paymaster)
 	var e *eth.Error
-	if !errors.As(err, &e) {
+	if !errors.As(err, &e) || full && !sponsored {
 		return false, err
 	}
 	slog.Warn("bundle not sent", "ops", n, "first", bundle[0].Hash, "err", err)
 	if e.Method != "eth_sendRawTransaction" {
 		return false, nil
+	}
+	if full { // the others offer more
+		b.sponsorFrom = time.Now().Add(sponsorPause)
+		return true, nil
 	}
 	if len(bundle) == 1 {
 		to, reason = store.Dropped, "the node rejected its transaction"
@@ -638,6 +693,12 @@ func (b *Bundler) send(ctx context.Context, bundle []ready, quote *eth.Quote) (a
 		b.alone[c.Hash] = true
 	}
 	return true, nil
+}
+
+// nodeFull reports whether the node refused a transaction because its own pool
+// is full, as it would any other at this price.
+func nodeFull(err error) bool {
+	return answered(err, "txpool is full") || answered(err, "transaction underpriced")
 }
 
 // mark notes the operations of a bundle as sent and returns them without those
@@ -689,9 +750,6 @@ func (b *Bundler) together(ctx context.Context, bundle []ready, quote *eth.Quote
 	return n, nil
 }
 
-// notRun is the reason when the node gave up on a bundle.
-const notRun = "the node could not run its bundle"
-
 func (b *Bundler) drop(ctx context.Context, hash, reason string) error {
 	slog.Info("operation dropped", "op", hash, "reason", reason)
 	_, err := b.db.MovePoolOp(ctx, hash, store.Pending, store.Dropped, reason)
@@ -727,7 +785,7 @@ func (b *Bundler) dryRun(ctx context.Context, input string, gas uint64, from sen
 	// to use a little less than on arrival, and so pay less of the calldata.
 	paid := new(big.Int).Add(b.payment(call), new(big.Int).SetUint64(1_000*price))
 	if paid.Cmp(new(big.Int).SetUint64(uint64(call.GasUsed)*price)) < 0 {
-		return call, "the operation pays less than its bundle costs", nil
+		return call, underpaid, nil
 	}
 	return call, "", nil
 }

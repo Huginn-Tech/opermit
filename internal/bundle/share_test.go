@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func newSharing(t *testing.T) (*Bundler, *walletNode, *memoryPool) {
@@ -443,4 +443,19 @@ func TestNotDueWithinABlock(t *testing.T) {
 	if len(n.got) != 1 {
 		t.Error("not sent in the next block")
 	}
+}
+
+// Bundles the node cannot run together are taken apart.
+func TestShareNodeGivesUp(t *testing.T) {
+	b, n, db := newSharing(t)
+	add(t, b, smallOp(t, alice, 0, 2e8))
+	other := add(t, b, smallOp(t, bob, 0, 2e8))
+	n.meanwhile = func() {
+		if len(n.dryRuns) == 2 { // each has run alone
+			n.failing = map[string]bool{bob: true}
+		}
+	}
+	round(t, b)
+	checkBundled(t, b, alice)
+	db.checkState(t, other, store.Pending, "")
 }

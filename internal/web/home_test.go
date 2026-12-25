@@ -1,12 +1,17 @@
 package web
 
 import (
+	"context"
+	"encoding/json"
 	"html/template"
+	"math/big"
+	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 const (
@@ -148,10 +153,35 @@ func TestKnownReasons(t *testing.T) {
 	if len(rows) != len(want) {
 		t.Fatalf("got %d rows", len(rows))
 	}
+	if m := rows[0].Meaning; m != "The account's validation reverted." {
+		t.Errorf("messages of accounts are explained as %q", m)
+	}
 	for i, w := range want {
 		if r := rows[i]; r.Label != w.label || r.Ops != w.ops || r.Href != w.href {
 			t.Errorf("row %d: %q %d %s", i, r.Label, r.Ops, r.Href)
 		}
+	}
+}
+
+// Nobody makes the front page heavy with a signature that has no room there.
+func TestLatestSignatures(t *testing.T) {
+	ctx, db := context.Background(), openTest(t)
+	for i, size := range []int{2420, 65, drawnBytes} {
+		op := aa.OpResult{Op: aa.Op{Sender: someone, Nonce: big.NewInt(int64(i)), Signature: make([]byte, size)}, Outcome: aa.Success}
+		if err := db.Save(ctx, []store.Block{{Number: uint64(i), Bundles: []store.Bundle{{
+			TxHash: strconv.Itoa(i), EntryPoint: bundle.EntryPoint, GasPrice: new(big.Int), Receipt: json.RawMessage("null"),
+			Result: &aa.Result{Success: true, FailedOp: -1, Ops: []aa.OpResult{op}},
+		}}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ops, err := db.List(ctx, store.Filter{}, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := (&server{db: db}).latestSignatures(ctx, ops, nil)
+	if err != nil || len(got) != 2 || got[0].SignatureBytes != 2420 || got[1].SignatureBytes != 65 {
+		t.Errorf("%d signatures, %v: %+v", len(got), err, got)
 	}
 }
 
@@ -160,10 +190,10 @@ func TestTotals(t *testing.T) {
 	v.Days[store.Days-1] = store.DayFigures{Ops: 10, Accounts: 3, PostQuantum: 5}
 	all := totals(v)
 	for i, want := range [][]string{
-		{"40 operations\n10 that day", "30 operations\n0 that day", `"Last 7 days: 30; 30; 30; 30; 30; 30; 40"`},
-		{"6 accounts\n0 that day"},
+		{"40 operations\n+10 that day", "30 operations\n+0 that day", `"Last 7 days: 30; 30; 30; 30; 30; 30; 40"`},
+		{"6 accounts\n+0 that day"},
 		{"0 sponsored operations"},
-		{"30 post-quantum operations\n5 that day"},
+		{"30 post-quantum operations\n+5 that day"},
 	} {
 		for _, w := range want {
 			if !strings.Contains(string(all[i].Trend), w) {
@@ -217,5 +247,16 @@ func TestPercentOfRow(t *testing.T) {
 	}
 	if got := newSizeRow(65, store.Cost{Ops: 1}, "").Percent; got != "–" {
 		t.Errorf("not measured: got %s", got)
+	}
+}
+
+func TestOwnWords(t *testing.T) {
+	for _, c := range [][3]string{
+		{aa.Failed, "Visit example.org", ""}, {aa.Failed, "AA23 reverted: Visit example.org", ""}, {aa.Failed, "out of gas", "out of gas"}, {aa.Failed, "execution reverted", "execution reverted"},
+		{aa.Reverted, "Visit example.org", ""}, {aa.Reverted, "AA23 reverted: Visit example.org", "AA23"}, {aa.Reverted, "EntryPoint: invalid nonce", "EntryPoint: invalid nonce"}, {aa.Success, "", ""}, {aa.Failed, "", ""},
+	} {
+		if got := ownWords(store.Op{Outcome: c[0], Reason: c[1]}); got != c[2] {
+			t.Errorf("%s %q: %q", c[0], c[1], got)
+		}
 	}
 }

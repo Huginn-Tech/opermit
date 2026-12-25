@@ -18,10 +18,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // simulatePage is an operation as text, and what the bundler would do with it.
@@ -78,7 +78,7 @@ func (s *server) simulate(w http.ResponseWriter, r *http.Request) {
 		s.simulateIndexed(r, &p)
 	}
 	s.render(w, r, http.StatusOK, "simulate", page{
-		Title: "Simulate · Cupel", Heading: "Developers", Menu: "Developers", Tab: "Simulate", Bare: true, Data: p, Status: status,
+		Title: "Simulate · Opermit", Heading: "Developers", Menu: "Developers", Tab: "Simulate", Bare: true, Data: p, Status: status,
 		Description: "Simulate an ERC-4337 user operation on QMS Testnet: outcome, reason, gas by phase and highest fee.",
 	})
 }
@@ -159,7 +159,7 @@ func (s *server) simulation(ctx context.Context, c *caller, op json.RawMessage, 
 	if err != nil {
 		return nil, err
 	}
-	raw, err := s.bundler.forward(ctx, c, rpcRequest{Method: "cupel_simulateUserOperation", Params: params})
+	raw, err := s.bundler.forward(ctx, c, rpcRequest{Method: "opermit_simulateUserOperation", Params: params})
 	if err != nil {
 		return nil, err
 	}
@@ -347,7 +347,7 @@ func (s *server) samples(ctx context.Context) ([]sample, error) {
 	return all, err
 }
 
-// Badge is the outcome in the colours of an operation in the index.
+// Badge is the outcome in the colors of an operation in the index.
 func (a simulated) Badge() template.HTML {
 	outcome, words := aa.Success, "Accepted"
 	switch a.Outcome {
@@ -375,7 +375,7 @@ func (a simulated) Time() string {
 // SimulateCurl is this simulation as a command, on the block it was made on: an
 // operation of the index has used its nonce since.
 func (a simulated) SimulateCurl(base string) string {
-	return a.curl(base, "cupel_simulateUserOperation", quantity(int64(a.Block)))
+	return a.curl(base, "opermit_simulateUserOperation", quantity(int64(a.Block)))
 }
 
 func (a simulated) SendCurl(base string) string { return a.curl(base, "eth_sendUserOperation") }
@@ -393,6 +393,8 @@ func (a simulated) code() string { return aa.ReasonOf(aa.Reverted, a.Reason).Cod
 // causes of a refused signature, which the calls tell apart.
 func (a simulated) Meaning() string {
 	switch {
+	case a.Op.SignatureBytes == 0 && (a.Reason == "missing field verificationGasLimit" || a.Reason == "missing field preVerificationGas"):
+		return "This value depends on the signature. Add one, or a placeholder signature of the same form."
 	case a.Outcome == bundle.Reverts:
 		return "The operation would be included and charged, but its call would have no effect."
 	case a.Step == bundle.StepRules:
@@ -560,7 +562,7 @@ func (a simulated) GasRows() []simulatedGas {
 	if g.PostOp > 0 {
 		add("PostOp", g.PostOp, "paymasterPostOpGasLimit")
 	}
-	add("Pre-verification", g.PreVerification, "preVerificationGas").Tip = "Least amount at the minimum fees"
+	add("Pre-verification", g.PreVerification, "preVerificationGas").Tip = "Smallest accepted value at the minimum fees"
 	return rows
 }
 

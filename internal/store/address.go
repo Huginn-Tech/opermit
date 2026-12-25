@@ -25,7 +25,9 @@ type AddressFigures struct {
 	// "bundler", "paymaster", "factory", "account", "target" for an address
 	// other than the account that it calls, "self" for the account when it
 	// calls itself, and "function": a selector, or in place of one "send",
-	// "empty" (nothing sent), "batch" (without a main call) or "none".
+	// "empty" (nothing sent), "batch" (without a main call) or "none". Values of
+	// included operations come first, and a factory counts only in them: anybody
+	// can name an address in an operation that reverts.
 	Common map[string]Common
 }
 
@@ -62,12 +64,12 @@ from ops o join bundles b using (tx_hash) `+where, args...).Scan(
 	rows, err := db.pool.Query(ctx, `
 select key, value, version, ops::int, total::int from (
 	select key, value, min(version) version, count(*) ops, count(*) over (partition by key) total,
-	       row_number() over (partition by key order by count(*) desc, max(block) desc, value) place
+	       row_number() over (partition by key order by count(*) filter (where included) desc, count(*) desc, max(block) desc, value) place
 	from (
-		select b.block_number block, case key when 'entrypoint' then b.version else '' end version, key, value
+		select b.block_number block, `+included+` included, case key when 'entrypoint' then b.version else '' end version, key, value
 		from ops o join bundles b using (tx_hash) cross join lateral (
 			values ('entrypoint', b.entry_point), ('bundler', b.bundler), ('paymaster', o.paymaster),
-			       ('factory', o.factory), ('account', o.sender),
+			       ('factory', case when `+included+` then o.factory end), ('account', o.sender),
 			       ('self', case when o.call->>'kind' = 'own' or o.call->'to' ? o.sender then o.sender end),
 			       ('function', case when o.call->>'kind' = 'send' and o.call->>'value' = '0' then 'empty'
 			                    else coalesce(o.call->>'selector', o.call->>'kind') end)

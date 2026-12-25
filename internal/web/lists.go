@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The lists: user operations with their filters, the addresses by role, the
@@ -52,8 +52,8 @@ func listLink(path string, q url.Values, key, value string) string {
 
 // unreadable answers an address with a value that no list has. The button
 // leads to the list without it.
-func (s *server) unreadable(w http.ResponseWriter, r *http.Request, p page, title, text, href string) {
-	p.Data = map[string]string{"Title": title, "Text": text, "Href": href, "Back": "All " + strings.ToLower(p.Heading)}
+func (s *server) unreadable(w http.ResponseWriter, r *http.Request, p page, title, text, href, back string) {
+	p.Data = map[string]string{"Title": title, "Text": text, "Href": href, "Back": back}
 	s.render(w, r, http.StatusBadRequest, "missing", p)
 }
 
@@ -181,7 +181,8 @@ type chip struct {
 
 func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	const path = "/operations"
-	p := page{Title: "User operations · Cupel", Heading: "User operations", Menu: "Operations"}
+	p := page{Title: "User operations · Opermit", Heading: "User operations", Menu: "Operations",
+		Description: "User operations on QMS Testnet with account, call, outcome, signature, validation gas and fee."}
 	asked, q, blank := r.URL.Query(), url.Values{}, false
 	for _, k := range filterKinds {
 		v := asked.Get(k.Key)
@@ -201,7 +202,7 @@ func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	f, wrong := filter(q)
 	if wrong != "" {
 		k := filterKinds[slices.IndexFunc(filterKinds, func(k filterKind) bool { return k.Key == wrong })]
-		s.unreadable(w, r, p, "Invalid filter: "+k.Name, k.Form, listLink(path, q, k.Key, ""))
+		s.unreadable(w, r, p, "Invalid filter: "+k.Name, k.Form, listLink(path, q, k.Key, ""), "Show operations")
 		return
 	}
 
@@ -224,14 +225,19 @@ func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, "ops", p)
 }
 
+// occurs says whether an operation has the message of a link. Anybody can write a
+// link, and any other text in it would read as if we had written it.
+func occurs(message string, reasons []store.Failure) bool {
+	return slices.ContainsFunc(reasons, func(f store.Failure) bool { return f.Key() == message })
+}
+
 // chosen is the part of the title that names the filters. A link's preview shows
-// the title and anybody can write a link, so a message that no operation has
-// stays out.
+// the title.
 func chosen(q url.Values, reasons []store.Failure) (title string) {
 	for _, k := range filterKinds {
 		v := q.Get(k.Key)
 		if v == "" || k.Key == "before" ||
-			k.Key == "reason" && !slices.ContainsFunc(reasons, func(f store.Failure) bool { return f.Key() == v }) {
+			k.Key == "reason" && !occurs(v, reasons) {
 			continue
 		}
 		title += k.Name + ": " + k.text(v, reasons) + " · "
@@ -360,8 +366,8 @@ func with(q url.Values, key, value string) url.Values {
 	return next
 }
 
-// count is asked for a filter only inside a load, where it takes no second place
-// among those of visitors.
+// count may be called with a filter only inside a load, see visitors: there it
+// runs in the slot that the load already has.
 func (s *server) count(ctx context.Context, status store.Status, f store.Filter) (store.Counts, error) {
 	f.Outcome = ""
 	return kept(ctx, s.filtered(f), status, fmt.Sprintf("count %q", f), func(ctx context.Context) (store.Counts, error) {
@@ -441,6 +447,10 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 		for _, v := range l {
 			p.Options = append(p.Options, option{v, k.text(v, reasons)})
 		}
+		if k.Key == "reason" && p.Value != "" && p.Value != store.None && !occurs(p.Value, reasons) {
+			p.Text, p.Full = "Unknown message", "Unknown message"
+			p.Options[len(p.Options)-1].Text = p.Text
+		}
 		out = append(out, p)
 	}
 	return out, nil
@@ -454,14 +464,20 @@ type rankList struct {
 	One, Many, Head string
 	Filter          string // of the operations that name an address
 	Columns         string
+	Description     string
 }
 
 var (
-	accounts    = rankList{"account", "/accounts", "Accounts", "Accounts", "account", "accounts", "Account", "sender", "name ops days sig gas fees last"}
-	factories   = rankList{"factory", "/factories", "Factories", "Accounts", "factory", "factories", "Factory", "factory", "name ops days created point first last"}
-	paymasters  = rankList{"paymaster", "/paymasters", "Paymasters", "Paymasters", "paymaster", "paymasters", "Paymaster", "paymaster", "name ops days accounts fees point first last"}
-	bundlers    = rankList{"bundler", "/bundlers", "Bundlers", "Bundlers", "bundler", "bundlers", "Bundler", "bundler", "name ops days accounts point first last"}
-	entryPoints = rankList{"entrypoint", "/entrypoints", "EntryPoints", "EntryPoints", "EntryPoint", "EntryPoints", "EntryPoint", "entryPoint", "name version ops days accounts bundlers median last"}
+	accounts = rankList{"account", "/accounts", "Accounts", "Accounts", "account", "accounts", "Account", "sender", "name ops days sig gas fees last",
+		"ERC-4337 accounts on QMS Testnet with operations, signature size, validation gas and fees."}
+	factories = rankList{"factory", "/factories", "Factories", "Accounts", "factory", "factories", "Factory", "factory", "name ops days created point first last",
+		"Account factories on QMS Testnet with operations and accounts created."}
+	paymasters = rankList{"paymaster", "/paymasters", "Paymasters", "Paymasters", "paymaster", "paymasters", "Paymaster", "paymaster", "name ops days accounts fees point first last",
+		"Paymasters on QMS Testnet with operations, accounts and fees paid."}
+	bundlers = rankList{"bundler", "/bundlers", "Bundlers", "Bundlers", "bundler", "bundlers", "Bundler", "bundler", "name ops days accounts point first last",
+		"Bundlers on QMS Testnet with operations, accounts and EntryPoint."}
+	entryPoints = rankList{"entrypoint", "/entrypoints", "EntryPoints", "EntryPoints", "EntryPoint", "EntryPoints", "EntryPoint", "entryPoint", "name version ops days accounts bundlers median last",
+		"EntryPoint contracts on QMS Testnet with version, operations, accounts, bundlers and validation gas."}
 )
 
 func (s *server) accounts(w http.ResponseWriter, r *http.Request)    { s.ranks(w, r, accounts) }
@@ -487,7 +503,7 @@ var rankColumns = []rankColumn{
 	{"accounts", "Accounts", "", "e", "accounts", func(p store.Party) float64 { return float64(p.Accounts) }},
 	{"bundlers", "Bundlers", "", "e", "bundlers", func(p store.Party) float64 { return float64(p.Bundlers) }},
 	{"created", "Accounts created", "", "e", "created", func(p store.Party) float64 { return float64(p.Created) }},
-	{"sig", "Latest signature, bytes", "Of its latest included operation: the size, and its scheme or what checked it", "g", "signature",
+	{"sig", "Latest signature, bytes", "Size of the signature of its latest included operation, with its scheme or verifier", "g", "signature",
 		func(p store.Party) float64 { return float64(p.Latest.SignatureBytes) }},
 	{"gas", "Latest validation gas", "Of its latest included operation", "e", "gas", func(p store.Party) float64 { return measured(p.Latest.ValidationGas) }},
 	{"median", "Median validation gas", "", "e", "gas", func(p store.Party) float64 { return measured(p.Median) }},
@@ -589,7 +605,7 @@ func (r rankRow) sizes() template.HTML {
 }
 
 func (s *server) ranks(w http.ResponseWriter, r *http.Request, l rankList) {
-	p := page{Title: l.Heading + " · Cupel", Heading: l.Heading, Menu: l.Menu}
+	p := page{Title: l.Heading + " · Opermit", Heading: l.Heading, Menu: l.Menu, Description: l.Description}
 	q := r.URL.Query()
 	by, up, after := cmp.Or(q.Get("sort"), "operations"), q.Get("order") == "asc", strings.ToLower(q.Get("after"))
 	var columns []rankColumn
@@ -600,7 +616,7 @@ func (s *server) ranks(w http.ResponseWriter, r *http.Request, l rankList) {
 	columns[0].Head = l.Head
 	at := slices.IndexFunc(columns, func(c rankColumn) bool { return c.Sort == by })
 	if at < 0 || after != "" && !isAddress.MatchString(after) {
-		s.unreadable(w, r, p, "Invalid order", "", l.Path)
+		s.unreadable(w, r, p, "Invalid order", "", l.Path, "All "+l.Many)
 		return
 	}
 
@@ -751,14 +767,22 @@ type blockRow struct{ store.BlockRow }
 func (b blockRow) First() store.Op { return store.Op{TxHash: b.TxHash, Index: b.Index, Hash: b.Hash} }
 func (b blockRow) Ops() int        { return b.Of("") }
 
-// Status is the outcome of all operations, or how many did not succeed.
+// Status is the outcome of all operations, or when they differ the number of each
+// except success.
 func (b blockRow) Status() template.HTML {
 	for _, outcome := range []string{aa.Success, aa.Failed, aa.Reverted, aa.NotExecuted} {
 		if b.Of(outcome) == b.Ops() {
 			return stat(outcome)
 		}
 	}
-	return stat(aa.Failed, num(b.Ops()-b.Success)+" of "+num(b.Ops()))
+	worst, others := "", []string{}
+	for _, outcome := range []string{aa.Failed, aa.Reverted, aa.NotExecuted} {
+		if n := b.Of(outcome); n > 0 {
+			worst = cmp.Or(worst, outcome)
+			others = append(others, num(n)+" "+strings.ToLower(word(outcome)))
+		}
+	}
+	return stat(worst, strings.Join(others, ", "))
 }
 
 // Plus stands behind the first of n values.
@@ -777,12 +801,13 @@ type blockList struct {
 }
 
 func (s *server) blocks(w http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Blocks · Cupel", Heading: "Blocks", Note: "With user operations", Menu: "Operations"}
+	p := page{Title: "Blocks · Opermit", Heading: "Blocks", Note: "With user operations", Menu: "Operations",
+		Description: "Blocks of QMS Testnet that hold user operations, with bundle transaction, bundler and gas."}
 	before := int64(math.MaxInt64)
 	if v := r.URL.Query().Get("before"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 0 {
-			s.unreadable(w, r, p, "Invalid block", "A block number", "/blocks")
+			s.unreadable(w, r, p, "Invalid block", "A block number", "/blocks", "All blocks")
 			return
 		}
 		before = n
@@ -850,7 +875,8 @@ func (r failureRow) Meaning() string {
 }
 
 func (s *server) reasons(w http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Failure reasons · Cupel", Heading: "Failure reasons", Menu: "Operations"}
+	p := page{Title: "Failure reasons · Opermit", Heading: "Failure reasons", Menu: "Operations",
+		Description: "Failure reasons of user operations on QMS Testnet with message, meaning and number of operations."}
 	ctx := r.Context()
 	status, err := s.status(ctx)
 	if err != nil {

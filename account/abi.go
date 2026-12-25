@@ -5,8 +5,8 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Call is one call an account makes. Value is in wei; nil is none.

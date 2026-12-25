@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func TestValues(t *testing.T) {
@@ -17,6 +17,7 @@ func TestValues(t *testing.T) {
 		{"pct", pct(1, 3) + pct(1, 0), "33.3%–"},
 		{"coinText", coinText("1234560000000000"), "0.001235 QMS"},
 		{"coinText, large", coinText("1234560000000000000000"), "1,235 QMS"},
+		{"coinText, of any size", coinText(maxUint256) + ", " + gwei(maxUint256), "1.157e59 QMS, 1.157e68 gwei"},
 		{"coinText, small", coinText("56322144") + ", " + coinText("99999999999999") + ", " + coinText("100000000000000"), "0.05632 gwei, 100,000 gwei, 0.0001 QMS"},
 		{"coinText, none", coinText("0") + ", " + coinText(""), "0 QMS, 0 QMS"},
 		{"coin", string(coin("1200000000000000")), `<span class="coin"><span><span class="zeros">0.00</span>12</span> <span class="unit">QMS</span></span>`},

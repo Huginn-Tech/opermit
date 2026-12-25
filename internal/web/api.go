@@ -18,9 +18,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func (s *server) api(mux *http.ServeMux) {
@@ -91,6 +91,10 @@ func (s *server) apiError(w http.ResponseWriter, code int, message string) {
 }
 
 func (s *server) apiFail(w http.ResponseWriter, err error) {
+	if refused(err) {
+		s.apiError(w, http.StatusTooManyRequests, err.Error())
+		return
+	}
 	if !errors.Is(err, context.Canceled) {
 		slog.Error("api", "err", err)
 	}
@@ -236,7 +240,9 @@ func (s *server) apiList(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	ops, err := s.db.List(r.Context(), f, limit)
+	ops, st, err := dated(r.Context(), s.filtered(f), st, fmt.Sprintf("api operations %d %q", limit, f), func(ctx context.Context) ([]store.Op, error) {
+		return s.db.List(ctx, f, limit)
+	})
 	if err != nil {
 		s.apiFail(w, err)
 		return
@@ -352,7 +358,10 @@ func (s *server) rpc(w http.ResponseWriter, r *http.Request) {
 	refuse := func(code int, message string) {
 		s.json(w, http.StatusOK, map[string]any{"jsonrpc": "2.0", "id": nil, "error": &aa.Rejection{Code: code, Message: message}})
 	}
+	var tooLarge *http.MaxBytesError
 	switch {
+	case errors.As(err, &tooLarge):
+		refuse(-32600, fmt.Sprintf("the request is larger than %d bytes", maxBody))
 	case err != nil || !json.Valid(body):
 		refuse(-32700, "parse error")
 	case body[0] != '[':
@@ -405,7 +414,7 @@ func (s *server) answer(ctx context.Context, c *caller, raw json.RawMessage) map
 		res["error"] = e
 	default:
 		slog.Error("rpc", "method", q.Method, "err", err)
-		res["error"] = &aa.Rejection{Code: -32603, Message: "internal error"}
+		res["error"] = &aa.Rejection{Code: -32603, Message: "temporarily unavailable, try again shortly"}
 	}
 	return res
 }
@@ -414,7 +423,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 	methods := "eth_chainId, eth_supportedEntryPoints, eth_getUserOperationByHash and eth_getUserOperationReceipt"
 	if s.bundler != nil {
 		switch q.Method {
-		case "eth_sendUserOperation", "eth_estimateUserOperationGas", "cupel_simulateUserOperation", "pm_getPaymasterStubData":
+		case "eth_sendUserOperation", "eth_estimateUserOperationGas", "opermit_simulateUserOperation", "pm_getPaymasterStubData":
 			return s.bundler.forward(ctx, c, q)
 		case "pm_getPaymasterData":
 			return s.bundler.approve(ctx, c, q)
@@ -426,7 +435,7 @@ func (s *server) call(ctx context.Context, c *caller, q rpcRequest) (any, error)
 		if status, err := s.bundlerStatus(ctx); err == nil && status.Sponsorship != nil {
 			methods = "pm_getPaymasterStubData, pm_getPaymasterData, " + methods
 		}
-		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, cupel_simulateUserOperation, pimlico_getUserOperationGasPrice, " + methods
+		methods = "eth_sendUserOperation, eth_estimateUserOperationGas, opermit_simulateUserOperation, pimlico_getUserOperationGasPrice, " + methods
 	}
 	switch q.Method {
 	case "eth_chainId":

@@ -1,0 +1,10 @@
+# Link previews
+User-agent: Twitterbot
+User-agent: facebookexternalhit
+Disallow:
+
+User-agent: *
+Disallow: /block/
+Disallow: /live
+Disallow: /rpc
+Disallow: /search

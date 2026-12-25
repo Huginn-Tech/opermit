@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 )
 
 func TestFilter(t *testing.T) {

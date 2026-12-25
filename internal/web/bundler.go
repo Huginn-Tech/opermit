@@ -16,9 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // entryPoint is bundle.EntryPoint as EIP-55 writes it.
@@ -49,7 +49,7 @@ const (
 	callTime = 20 * time.Second // the bundler gives up after 15
 	turnTime = 20 * time.Second // in line for a call
 
-	// Of the sponsor for one client in a day.
+	// What the sponsor approves for one client in a day.
 	clientApprovals   = 100
 	clientNewAccounts = 20
 )
@@ -98,7 +98,7 @@ func newQueue() queue {
 func newBundler(url string) *bundler {
 	return &bundler{
 		url:       url,
-		client:    &http.Client{},
+		client:    &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 100}},
 		sends:     newQueue(),
 		estimates: newQueue(),
 		active:    map[netip.Prefix]int{},
@@ -470,9 +470,10 @@ func (s *server) apiPending(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-// What enter refuses a client with. Others are not over the limit.
+// What a client over a limit is refused with. Others are not over the limit.
 var (
 	errCalls = &aa.Rejection{Code: limitExceeded, Message: fmt.Sprintf("too many requests, %d at a time", clientCalls)}
+	errLoads = &aa.Rejection{Code: limitExceeded, Message: fmt.Sprintf("too many requests, %d at a time", clientLoads)}
 	errSpent = &aa.Rejection{Code: limitExceeded, Message: "too many requests, try again in a minute"}
 )
 

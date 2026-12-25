@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -23,7 +23,7 @@ var schema string
 // DB has two pools in the public web process and one otherwise. What a visitor
 // asks for with an address, a filter or a place in a list goes through pool. The
 // figures every page needs, the bundler's pool and lookups by a hash go through
-// site, so that nobody can keep them waiting with dear requests of his own.
+// site, so that expensive requests of one visitor cannot hold them up.
 type DB struct {
 	pool, site *pgxpool.Pool
 	now        func() time.Time
@@ -59,6 +59,9 @@ func OpenReader(ctx context.Context, url string) (*DB, error) {
 		return nil, err
 	}
 	config.ConnConfig.RuntimeParams["statement_timeout"] = "5000" // ms
+	// After five runs PostgreSQL plans a statement once for all values, and then
+	// reads the whole table for an address that nobody has used.
+	config.ConnConfig.RuntimeParams["plan_cache_mode"] = "force_custom_plan"
 	config.MaxConns = 2
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {

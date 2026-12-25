@@ -1,11 +1,18 @@
 package web
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func TestTransferAmount(t *testing.T) {
@@ -31,5 +38,38 @@ func TestTransferAmount(t *testing.T) {
 		if got != c.want && !(strings.HasPrefix(c.want, `">`) && strings.HasSuffix(got, c.want)) {
 			t.Errorf("%s%s: %s", c.value, c.id, got)
 		}
+	}
+}
+
+// However many pages are opened at once, few tokens are asked at a time.
+func TestTokensAtOnce(t *testing.T) {
+	var running, most atomic.Int32
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n := running.Add(1); n > most.Load() {
+			most.Store(n)
+		}
+		time.Sleep(5 * time.Millisecond)
+		running.Add(-1)
+		fmt.Fprint(w, `{"symbol":"X","decimals":18}`)
+	}))
+	defer node.Close()
+	s, ctx := &server{bundler: newBundler(node.URL)}, context.Background()
+	var pages sync.WaitGroup
+	for i := range 8 {
+		o := store.Op{TxHash: fmt.Sprint(i), LogEnd: 10}
+		list := transfers{Total: 10}
+		for j := range list.Total {
+			list.List = append(list.List, transfer{Transfer: store.Transfer{Token: fmt.Sprintf("0x%d%d", i, j), Value: "1"}})
+		}
+		result(ctx, s.cache.visitors(), "transfers "+path(o), "", time.Minute, true, func(context.Context) (transfers, error) { return list, nil })
+		pages.Go(func() {
+			if got, err := s.transfers(ctx, o); err != nil || len(got.List) != list.Total || got.List[9].Symbol != "X" {
+				t.Errorf("page %d: %+v, %v", i, got, err)
+			}
+		})
+	}
+	pages.Wait()
+	if n := most.Load(); n > tokenRuns {
+		t.Errorf("%d tokens asked at once", n)
 	}
 }

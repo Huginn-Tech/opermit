@@ -3,10 +3,11 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -90,8 +91,11 @@ func opsFrom(ctx context.Context, pool *pgxpool.Pool, fields, rest string, args 
 // another operation's hash cannot take its place; then one that was not rolled
 // back.
 func (db *DB) OpsByHash(ctx context.Context, hash string) ([]Op, error) {
-	return opsFrom(ctx, db.site, fields, `where o.hash = $1
+	// Anybody can emit one hash a hundred thousand times.
+	ops, err := opsFrom(ctx, db.site, fields, `where (o.tx_hash, o.op_index) in (select tx_hash, op_index from ops where hash = $1
+			order by standard desc, outcome = 'reverted' limit 100)
 		order by o.standard desc, o.outcome = 'reverted', b.block_number, o.tx_hash, o.op_index limit 10`, hash)
+	return slices.DeleteFunc(ops, func(o Op) bool { return o.EntryPoint != ops[0].EntryPoint }), err
 }
 
 // OpAt returns the operation at an index of a bundle, or none.
@@ -131,10 +135,12 @@ func (db *DB) Role(ctx context.Context, address string) (string, error) {
 	}
 	var role string
 	err := db.pool.QueryRow(ctx, `select case
-	when exists (select 1 from bundles where entry_point = $1) then 'entrypoint'
-	when exists (select 1 from ops where paymaster = $1) then 'paymaster'
+	when exists (select 1 from bundles where entry_point = $1 and success) then 'entrypoint'
+	when exists (select 1 from ops o where paymaster = $1 and `+included+`) then 'paymaster'
 	when exists (select 1 from bundles where bundler = $1) then 'bundler'
-	when exists (select 1 from ops where factory = $1) then 'factory'
+	when exists (select 1 from ops o where factory = $1 and `+included+`) then 'factory'
+	when exists (select 1 from ops o where sender = $1 and `+included+`) then 'account'
+	when exists (select 1 from ops o where (case when `+included+` then call->'to' end) ? $1) then 'contract'
 	when exists (select 1 from ops where sender = $1) then 'account'
 	when exists (select 1 from ops where call->'to' ? $1) then 'contract'
 	when exists (select 1 from ops where validation_calls @> jsonb_build_array(jsonb_build_object('to', $1))) then 'contract'
@@ -145,7 +151,7 @@ func (db *DB) Role(ctx context.Context, address string) (string, error) {
 // EntryPoints lists the EntryPoints, oldest first. Anybody can add one, so
 // this and the lists below end at 100.
 func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
-	rows, err := db.site.Query(ctx, `select entry_point from bundles group by 1 order by min(block_number) limit 100`)
+	rows, err := db.site.Query(ctx, `select entry_point from bundles where success group by 1 order by min(block_number) limit 100`)
 	if err != nil {
 		return nil, err
 	}
@@ -206,8 +212,8 @@ func (db *DB) Status(ctx context.Context) (Status, error) {
 	s.Head--
 	s.Finalized, _ = strconv.ParseInt(finalized, 10, 64)
 	err = db.site.QueryRow(ctx, `select (select count(*) from ops),
-		(select count(distinct sender) from ops),
-		(select count(distinct entry_point) from bundles),
+		(select count(distinct sender) from ops o where `+included+`),
+		(select count(distinct entry_point) from bundles where success),
 		coalesce((select max(time) from blocks), 'epoch'),
 		coalesce((select o.tx_hash || '.' || o.op_index from ops o join bundles b using (tx_hash)
 			order by b.block_number desc, o.tx_hash desc, o.op_index desc limit 1), '')`).

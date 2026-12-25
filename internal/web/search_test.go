@@ -3,8 +3,8 @@ package web
 import (
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 func TestNamed(t *testing.T) {
@@ -25,7 +25,16 @@ func TestNamed(t *testing.T) {
 		"sponsorpay": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xd959…a8ee", Href: "/address/0xd9591c3d386ee885a1589b69731f80e72f02a8ee"},
 		"paymasters": {Kind: "Page", Text: "Paymasters", Href: "/paymasters", Whole: true},
 		"factor":     {Kind: "Page", Text: "Factories", Href: "/factories"},
-		"cupel 2":    {Kind: "Bundler", Text: "Cupel 2", Note: "0x2ea8…069e", Href: "/address/" + aa.Cupel2},
+		"opermit 2":  {Kind: "Bundler", Text: "Opermit 2", Note: "0x2ea8…069e", Href: "/address/" + aa.Opermit2},
+
+		"post-quantum":    {Kind: "Page", Text: "Post-quantum operations", Href: "/operations?scheme=any", Whole: true},
+		"sponsorship":     {Kind: "Page", Text: "Gas sponsorship", Href: "/developers#sponsorship", Whole: true},
+		"gas sponsorship": {Kind: "Page", Text: "Gas sponsorship", Href: "/developers#sponsorship", Whole: true},
+		"developers":      {Kind: "Page", Text: "Guide", Href: "/developers", Whole: true},
+		"guide":           {Kind: "Page", Text: "Guide", Href: "/developers", Whole: true},
+		"simulate":        {Kind: "Page", Text: "Simulate", Href: "/simulate", Whole: true},
+		"user operations": {Kind: "Page", Text: "User operations", Href: "/operations", Whole: true},
+		"live demo":       {Kind: "Page", Text: "Live demo", Href: "/try", Whole: true},
 	} {
 		if got := named(typed, terms, reasons); len(got) == 0 || got[0] != want {
 			t.Errorf("%s: got %+v", typed, got)

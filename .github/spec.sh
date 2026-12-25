@@ -1,6 +1,6 @@
 #!/bin/bash
-# Runs the public ERC-4337 bundler tests against a build of Cupel, on a chain of its own.
-#   CUPEL         the binary
+# Runs the public ERC-4337 bundler tests against a build of Opermit, on a chain of its own.
+#   OPERMIT         the binary
 #   DATABASE_URL  an empty PostgreSQL database
 #   SUITE         github.com/eth-infinitism/bundler-spec-tests with its submodules, and in it EntryPoint.hex, the creation code of the EntryPoint v0.7
 #   PYTHON        an interpreter with the packages of the suite
@@ -21,7 +21,7 @@ await() { # what, command
 	echo "$1 did not start"; tail -n 20 "$tmp"/*.log; exit 1
 }
 
-# The client of the chain Cupel runs on. In dev mode it mines a block for every transaction.
+# The client of the chain Opermit runs on. In dev mode it mines a block for every transaction.
 reth node --dev --dev.finality-depth 1 --datadir "$tmp/chain" --ipcdisable --log.file.max-files 0 \
 	--http --http.api eth,net,web3,debug >"$tmp/reth.log" 2>&1 &
 await reth 'call eth_chainId <<<"[]"'
@@ -43,12 +43,12 @@ call eth_sendTransaction <<<"[{\"from\":\"$dev\",\"to\":\"0x90f8bf6a479f320ead07
 # The three processes as they run in production, but that the bundler starts with its debug methods.
 export RPC_URL=$node LISTEN=127.0.0.1:8080 BUNDLER_URL=http://127.0.0.1:8611 BUNDLER_DEBUG_ADDR=127.0.0.1:3000
 export BUNDLER_KEY=59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d # of reth's second dev account, known to everybody
-"$CUPEL" index >"$tmp/index.log" 2>&1 &
-"$CUPEL" serve >"$tmp/serve.log" 2>&1 &
-"$CUPEL" bundle >"$tmp/bundle.log" 2>&1 &
-await Cupel 'call eth_chainId http://127.0.0.1:3000 <<<"[]"'
+"$OPERMIT" index >"$tmp/index.log" 2>&1 &
+"$OPERMIT" serve >"$tmp/serve.log" 2>&1 &
+"$OPERMIT" bundle >"$tmp/bundle.log" 2>&1 &
+await Opermit 'call eth_chainId http://127.0.0.1:3000 <<<"[]"'
 
-# Left out: Cupel bans by the bundles somebody made revert. It has no opsSeen and opsIncluded counters, which these two set and read.
+# Left out: Opermit bans by the bundles somebody made revert. It has no opsSeen and opsIncluded counters, which these two set and read.
 left_out=(
 	tests/single/reputation/test_erep.py::test_paymaster_on_account_failure
 	tests/single/reputation/test_erep.py::test_staked_factory_on_account_failure

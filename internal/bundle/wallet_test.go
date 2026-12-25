@@ -13,9 +13,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4"
 )
 
@@ -62,6 +62,7 @@ type walletNode struct {
 	base     uint64            // the block's base fee
 	balance  string            // of the wallet
 	empty    string            // an address without code
+	broken   string            // a method that is answered with an error
 
 	trace       json.RawMessage     // of any operation that is simulated
 	rules       string              // answer to its trace for ERC-7562, a result or error member
@@ -123,6 +124,9 @@ func (n *walletNode) answer(r request) string {
 	param := func(i int) (s string) {
 		json.Unmarshal(r.Params[i], &s)
 		return s
+	}
+	if r.Method == n.broken {
+		return `"error":{"code":-32000,"message":"busy"}`
 	}
 	switch r.Method {
 	case "eth_chainId":

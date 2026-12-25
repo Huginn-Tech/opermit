@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Outcomes of a Simulation.
@@ -20,7 +20,7 @@ const (
 	Reverts  = "reverts" // it would be included and charged, and its call rolled back
 )
 
-// Simulation is the answer of cupel_simulateUserOperation: what the bundler
+// Simulation is the answer of opermit_simulateUserOperation: what the bundler
 // would do with an operation. Amounts are decimal strings, in wei.
 type Simulation struct {
 	Outcome string `json:"outcome"`
@@ -120,8 +120,9 @@ func (b *Bundler) SimulateOp(ctx context.Context, raw json.RawMessage, block str
 			return nil, bad
 		}
 		s.UserOpHash = entry.Hash
-		// What the sponsor has left today says nothing about an earlier block.
-		if _, _, err = b.fits(ctx, entry, nil); err == nil || past && errors.Is(err, budgetSpent) {
+		// Bans and what is sponsored today say nothing about an earlier block.
+		var limited *aa.Rejection
+		if _, _, err = b.fits(ctx, entry, nil); err == nil || past && errors.As(err, &limited) && limited.Code == aa.Throttled {
 			c, err = b.check(ctx, op, quote, from, now)
 		}
 	}
@@ -191,9 +192,8 @@ func (b *Bundler) runBundle(ctx context.Context, s *Simulation, op aa.Op, quote 
 func (b *Bundler) propose(ctx context.Context, s *Simulation, op aa.Op, quote *eth.Quote, valid bool) error {
 	block := hexGas(quote.Block)
 	if strings.HasPrefix(s.Reason, "AA25") {
-		var next string
-		err := b.node.Call(ctx, &next, "eth_call", map[string]string{"to": EntryPoint, "input": nonceQuery(op.Sender, op.Nonce)}, block)
-		s.Field, s.Changes = "nonce", []Change{{"nonce", "0x" + hexInt(next).Text(16)}}
+		next, err := b.nextNonce(ctx, op, block)
+		s.Field, s.Changes = "nonce", []Change{{"nonce", next}}
 		return err
 	}
 	measured := op

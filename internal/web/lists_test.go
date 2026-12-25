@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // listServer has a status and no database.
@@ -52,6 +52,9 @@ func TestFilterUnreadable(t *testing.T) {
 		if want := `href="/operations?` + other + `"`; !strings.Contains(body, want) {
 			t.Errorf("%s: no way back %s", k.Key, want)
 		}
+	}
+	if body := get(h, "/entrypoints?sort=x").Body.String(); !strings.Contains(body, ">All EntryPoints</a>") {
+		t.Error("the button does not name the list:", body)
 	}
 	for _, address := range []string{"/accounts?sort=x", "/bundlers?sort=fees", "/accounts?after=x", "/blocks?before=x", "/blocks?before=-1"} {
 		if w := get(h, address); w.Code != 400 {
@@ -204,17 +207,18 @@ func TestRankCells(t *testing.T) {
 
 func TestBlockStatus(t *testing.T) {
 	for _, c := range []struct {
-		counts store.Counts
-		want   string
+		counts     store.Counts
+		sign, want string
 	}{
-		{store.Counts{Success: 2}, "Success"},
-		{store.Counts{Reverted: 2}, "Reverted"},
-		{store.Counts{Success: 2, Failed: 1}, "1 of 3"},
-		{store.Counts{Failed: 1, Reverted: 2}, "3 of 3"},
+		{store.Counts{Success: 2}, aa.Success, "Success"},
+		{store.Counts{Reverted: 2}, aa.Reverted, "Reverted"},
+		{store.Counts{Success: 2, Failed: 1}, aa.Failed, "1 failed"},
+		{store.Counts{Success: 1, Reverted: 1, NotExecuted: 1}, aa.Reverted, "1 reverted, 1 not executed"},
+		{store.Counts{Failed: 1, Reverted: 2}, aa.Failed, "1 failed, 2 reverted"},
 	} {
 		b := blockRow{store.BlockRow{Counts: c.counts}}
-		if got := string(b.Status()); !strings.Contains(got, c.want) {
-			t.Errorf("%s, want %s", got, c.want)
+		if got := b.Status(); got != stat(c.sign, c.want) {
+			t.Errorf("%s, want %s with the sign of %s", got, c.want, c.sign)
 		}
 	}
 }
@@ -269,6 +273,12 @@ func TestMenus(t *testing.T) {
 				t.Errorf("%d reasons, %q", n, m.Text)
 			}
 		}
+	}
+	// A message that no operation has is not shown, and still filters.
+	menus, _ = s.pickers(ctx, status, url.Values{"reason": {"Moved to example.org"}})
+	m := menus[slices.IndexFunc(menus, func(p picker) bool { return p.Key == "reason" })]
+	if got := m.Options[menuRows]; m.Text != "Unknown message" || m.Full != m.Text || got != (option{"Moved to example.org", m.Text}) {
+		t.Errorf("%q, %q, %v", m.Text, m.Full, got)
 	}
 }
 

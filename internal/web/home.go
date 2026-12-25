@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // homePage is what home.html shows. All but the block and the addresses of the
@@ -93,7 +93,7 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "home", page{
-		Title: "Cupel · ERC-4337 smart accounts on QMS Network", Heading: "Smart accounts on QMS Network", Status: showing(status, data.Status),
+		Title: "Opermit · ERC-4337 smart accounts on QMS Network", Heading: "Smart accounts on QMS Network", Status: showing(status, data.Status),
 		Data: homePage{data, latest(blocks, status.Finalized), r.Host, apiCalls("https://"+r.Host, data.receipt)},
 	})
 }
@@ -110,6 +110,9 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	ops, err := s.db.List(ctx, store.Filter{}, maxDots+1)
 	if err != nil {
 		return nil, err
+	}
+	for i, o := range ops {
+		ops[i].Reason = ownWords(o)
 	}
 	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: allColumns}
 	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
@@ -169,19 +172,19 @@ func totals(v store.Overview) []total {
 		for i := n - 1; i >= 0; i-- {
 			d := v.Days[store.Days-n+i]
 			values[i], label[i] = float64(at), num(at)
-			tips[i] = day(d.Date) + "\n" + plural(at, noun) + "\n" + num(added(d)) + " that day"
+			tips[i] = day(d.Date) + "\n" + plural(at, noun) + "\n+" + num(added(d)) + " that day"
 			at -= added(d)
 		}
 		return drawColumns(values, tips, float64(now), "Last "+num(n)+" days: "+strings.Join(label, "; "))
 	}
 	return []total{
-		{"operations", "User operations", "A call signed by a smart account and sent by a bundler\nCounts twice when it was sent in two bundles", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
+		{"operations", "User operations", "A signed call from a smart account, sent by a bundler\nAn operation sent in two bundles counts twice", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
 			draw(v.Ops, "operation", func(d store.DayFigures) int { return d.Ops })},
-		{"accounts", "Accounts", "Contracts that check signatures in their own code\nIn 24h: accounts that sent a user operation in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
+		{"accounts", "Accounts", "Smart accounts that have sent a user operation\nIn 24h: those that sent one in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
 			draw(v.Accounts, "account", func(d store.DayFigures) int { return d.Accounts })},
 		{"sponsored", "Sponsored operations", "Fee paid by a paymaster", "/operations?payer=" + store.PaidByPaymaster, v.ByPaymaster, share(v.ByPaymaster),
 			draw(v.ByPaymaster, "sponsored operation", func(d store.DayFigures) int { return d.Sponsored })},
-		{"post-quantum", "Post-quantum operations", "Accepted " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
+		{"post-quantum", "Post-quantum operations", "With an accepted " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
 			draw(v.PostQuantum, "post-quantum operation", func(d store.DayFigures) int { return d.PostQuantum })},
 	}
 }
@@ -235,7 +238,8 @@ const shortSignature = 200
 
 // latestSignatures are the newest included operation with a long signature,
 // and the newest with a short one, as every classical signature is. When the
-// newest operations have none, the sizes know it.
+// newest operations have none, the sizes know it. The page carries every byte,
+// so one that is too large to be drawn is passed over.
 func (s *server) latestSignatures(ctx context.Context, ops []store.Op, sizes []store.Size) ([]written, error) {
 	var newest [2]store.Op
 	take := func(o store.Op) {
@@ -243,7 +247,7 @@ func (s *server) latestSignatures(ctx context.Context, ops []store.Op, sizes []s
 		if o.SignatureBytes <= shortSignature {
 			i = 1
 		}
-		if o.Included() && o.SignatureBytes > 0 && cmp.Or(cmp.Compare(o.Block, newest[i].Block), strings.Compare(o.TxHash, newest[i].TxHash), cmp.Compare(o.Index, newest[i].Index)) > 0 {
+		if o.Included() && o.SignatureBytes > 0 && o.SignatureBytes < drawnBytes && cmp.Or(cmp.Compare(o.Block, newest[i].Block), strings.Compare(o.TxHash, newest[i].TxHash), cmp.Compare(o.Index, newest[i].Index)) > 0 {
 			newest[i] = o
 		}
 	}
@@ -356,7 +360,7 @@ func checkedBy(c store.Cost) template.HTML {
 	return dash
 }
 
-// knownReasons are the five most frequent reasons that Cupel has words for.
+// knownReasons are the five most frequent reasons that Opermit has words for.
 // Anybody can deploy a contract that fails with a text of its own, so none of
 // that text is on the front page. Messages that read the same without it are
 // one row, which leads to all reasons.
@@ -382,6 +386,15 @@ func knownReasons(all []store.Failure) []reasonRow {
 	return rows[:min(5, len(rows))]
 }
 
+// ownWords is the message of an operation as far as Opermit knows it, or empty:
+// then only the outcome is on the front page.
+func ownWords(o store.Op) string {
+	if r := known(store.Failure{Raw: o.Reason, Outcomes: []string{o.Outcome}}); r != nil {
+		return r.Raw
+	}
+	return ""
+}
+
 // known explains a message without the words a contract added, or returns nil
 // when all of it is a contract's own.
 func known(f store.Failure) *aa.Reason {
@@ -391,7 +404,9 @@ func known(f store.Failure) *aa.Reason {
 		switch {
 		case r == nil || r.Meaning == "":
 		case r.Code != "":
-			return aa.ReasonOf(outcome, r.Code)
+			bare := aa.ReasonOf(outcome, r.Code)
+			bare.Meaning = r.Meaning
+			return bare
 		// every call that failed has at least the meaning of a plain one
 		case outcome != aa.Failed || f.Raw == plain || r.Meaning != aa.ReasonOf(aa.Failed, plain).Meaning:
 			return r
@@ -475,7 +490,7 @@ func (s *server) validation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "validation", page{
-		Title: "Validation · Cupel", Heading: "Validation", Menu: "Validation", Status: showing(status, data.Status), Data: data,
+		Title: "Validation · Opermit", Heading: "Validation", Menu: "Validation", Status: showing(status, data.Status), Data: data,
 		Description: "Gas that signature checks take on QMS Testnet, by signature size, scheme and verifier.",
 	})
 }

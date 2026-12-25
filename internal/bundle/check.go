@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // What the developer page checks of an account: whether it can use this
@@ -32,7 +32,7 @@ const (
 type Contract struct {
 	EntryPoint string `json:"entryPoint"` // of entryPoint(), or empty
 	Key        string `json:"key"`        // contract that holds its ML-DSA-44 key, or empty
-	Validates  bool   `json:"validates"`  // whether validateUserOp answers at all, as in no factory and no paymaster
+	Validates  bool   `json:"validates"`  // whether validateUserOp answers, which it does not in a factory or a paymaster
 	Mismatch   string `json:"mismatch"`   // one of the answers above, or empty when it was not tried
 	Size       int    `json:"size"`       // bytes of the signature tried, or 0 when its form is not known
 }

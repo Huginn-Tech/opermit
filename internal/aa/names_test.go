@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 func TestNames(t *testing.T) {
@@ -23,7 +23,7 @@ func TestNames(t *testing.T) {
 			t.Errorf("verifier %q", a)
 		}
 	}
-	if Name(Cupel, "bundler") != "Cupel" || Name(Cupel2, "bundler") != "Cupel 2" || Name(Cupel2, "account") != "" || Name(Cupel, "contract") != "" {
+	if Name(Opermit, "bundler") != "Opermit" || Name(Opermit2, "bundler") != "Opermit 2" || Name(Opermit2, "account") != "" || Name(Opermit, "contract") != "" {
 		t.Error("the name of the bundler belongs to that role alone")
 	}
 	if Name("0xfb18d10d985d634d2a539144eab7348ed030843e", "paymaster") != "SponsorPaymaster" {
@@ -33,7 +33,7 @@ func TestNames(t *testing.T) {
 	if Verifiers[moved] != Verifiers[mldsa44] || !ReadsKey(moved) || !ReadsKey(mldsa44) || ReadsKey(router) || ReadsKey("0x40df7e23f0ff67f6819169c1e77e61bd4541e117") {
 		t.Error("an account can move between the two verifiers with one code, and to no other")
 	}
-	if Tail(moved) != "4d30" || Tail(router) != "" || Tail(paymaster) != "ea5e" || Tail(Cupel) != "" {
+	if Tail(moved) != "4d30" || Tail(router) != "" || Tail(paymaster) != "ea5e" || Tail(Opermit) != "" {
 		t.Error("only a shared name has a tail")
 	}
 }
@@ -92,7 +92,7 @@ func TestReasons(t *testing.T) {
 	for _, c := range []struct{ outcome, raw, code, label, meaning, stage string }{
 		{Reverted, "AA25 invalid account nonce", "AA25", "AA25 Invalid nonce", "The nonce was already used or is out of order.", StageValidation},
 		{Reverted, "AA23 reverted: account: prefund failed", "AA23", "AA23 Prefund failed", "The account's validation reverted.", StageValidation},
-		{Reverted, "AA23 reverted", "AA23", "AA23 Validation reverted", "The account's validation reverted.", StageValidation},
+		{Reverted, "AA23 reverted", "AA23", "AA23 Validation reverted", "The account's validation reverted or ran out of gas.", StageValidation},
 		{Reverted, "QuantumSafeAccount: only EntryPoint", "", "Wrong EntryPoint", "The account does not accept calls from this EntryPoint.", StageValidation},
 		{Reverted, "AA50 postOp reverted", "AA50", "AA50 Paymaster postOp reverted", "The paymaster's postOp reverted.", StageAfterCall},
 		{Reverted, "AA95 out of gas", "AA95", "AA95 Bundle out of gas", "The bundle transaction had too little gas.", StageNotRun},

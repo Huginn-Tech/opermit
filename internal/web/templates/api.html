@@ -8,7 +8,7 @@
     <dl class="terms"><div><dt>Address</dt><dd>{{address .Data.Bundler "bundler"}}</dd></div><div><dt>Batch</dt><dd>Up to {{index $l "calls"}} calls</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
   <details class="method" id="eth_sendUserOperation" open>
     <summary><h3>eth_sendUserOperation</h3><p>Checks a user operation against ERC-7562, sends it in a bundle and returns its hash.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>The operation stays in the pool for up to {{index $l "minutes"}} minutes.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed user operation, version 0.7</dd></div>{{template "entry point"}}</dl></div>
+    <div class="about"><div><p>The operation stays in the pool for up to {{index $l "minutes"}} minutes.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed, version 0.7, with the fields of <a class="lk" href="https://eips.ethereum.org/EIPS/eip-7769">ERC-7769</a></dd></div>{{template "entry point"}}</dl></div>
     {{template "example" index $x "send"}}</div>
   </details>
   <details class="method" id="eth_estimateUserOperationGas">
@@ -16,14 +16,17 @@
     <div class="about"><div><p>If the call reverts, the error contains its <code>revertData</code>.</p><dl><div><dt><code>userOperation</code></dt><dd>Gas and fee fields optional, with a <a class="lk" href="/developers#schemes">placeholder signature</a></dd></div>{{template "entry point"}}<div><dt><code>stateOverride</code></dt><dd>Optional, as in <code>eth_call</code></dd></div></dl></div>
     {{template "example" index $x "estimate"}}</div>
   </details>
-  <details class="method" id="cupel_simulateUserOperation">
-    <summary><h3>cupel_simulateUserOperation</h3><p>Outcome, reason or broken rule, suggested changes, gas and fee. Nothing is sent.</p>{{icon "next"}}</summary>
-    <div class="about"><div><dl><div><dt><code>userOperation</code></dt><dd>Signature and gas optional</dd></div>{{template "entry point"}}<div><dt><code>block</code></dt><dd>Optional, hex number or <code>latest</code></dd></div></dl></div>
+  <details class="method" id="opermit_simulateUserOperation">
+    <summary><h3>opermit_simulateUserOperation</h3><p>Outcome, reason or broken rule, suggested changes, gas and fee. Nothing is sent.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>A call counts as one estimate.</p><dl><div><dt><code>userOperation</code></dt><dd>Signature, gas and fees optional. With a <a class="lk" href="/developers#schemes">placeholder signature</a> all missing gas limits are proposed</dd></div>{{template "entry point"}}<div><dt><code>block</code></dt><dd>Optional, hex number or <code>latest</code></dd></div>
+      <div><dt><code>outcome</code></dt><dd><code>accepted</code>, <code>rejected</code>, or <code>reverts</code>: included and charged, but the call has no effect</dd></div>
+      <div><dt><code>step</code></dt><dd>Where it was rejected or reverted: <code>fields</code>, <code>validation</code>, <code>rules</code> or <code>execution</code></dd></div>
+      <div><dt><code>prefund</code></dt><dd>Highest fee, and <code>fee</code> at the price of the block, both in wei</dd></div></dl></div>
     {{template "example" index $x "simulate"}}</div>
   </details>
   <details class="method" id="pimlico_getUserOperationGasPrice">
-    <summary><h3>pimlico_getUserOperationGasPrice</h3><p>Fees for an operation that pays for itself.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>A sponsored operation has the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>.</p></div>
+    <summary><h3>pimlico_getUserOperationGasPrice</h3><p>Fees for an operation that the bundler does not sponsor.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>A sponsored operation uses <code>sponsorship.fees</code> from <a class="lk" href="#limits">/bundler</a>.</p></div>
     {{template "example" index $x "price"}}</div>
   </details>
   <details class="method" id="pm_getPaymasterStubData">
@@ -33,7 +36,7 @@
   </details>
   <details class="method" id="pm_getPaymasterData">
     <summary><h3>pm_getPaymasterData</h3><p>The paymaster's approval, in the fields of <code>pm_getPaymasterStubData</code>.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>The approval is valid for {{index $l "approval"}} minutes and covers every field except the signature.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and fees, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    <div class="about"><div><p>The approval is valid for {{index $l "approval"}} minutes and covers every field except the signature.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
     {{template "example" index $x "approval"}}</div>
   </details>
 </section>{{end}}
@@ -171,7 +174,7 @@
   <div class="codes"><h3>Endpoint</h3><dl>
     <div><dt><code>-32700</code></dt><dd>Not valid JSON</dd></div><div><dt><code>-32600</code></dt><dd>Invalid request or batch too large</dd></div>
     <div><dt><code>-32601</code></dt><dd>Method not available</dd></div><div><dt><code>-32602</code></dt><dd>Invalid parameters or fields</dd></div>
-    <div><dt><code>-32603</code></dt><dd>Internal error</dd></div><div><dt><code>-32002</code></dt><dd>Receipt too large to serve</dd></div>
+    <div><dt><code>-32603</code></dt><dd>Temporarily unavailable</dd></div><div><dt><code>-32002</code></dt><dd>Receipt too large to serve</dd></div>
   </dl></div>
   {{if .Bundler}}<div class="codes"><h3>Bundler</h3><dl>
     <div><dt><code>-32500</code></dt><dd>Rejected by EntryPoint or account</dd></div><div><dt><code>-32501</code></dt><dd>Rejected by the paymaster</dd></div>

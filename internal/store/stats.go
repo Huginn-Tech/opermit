@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/aa"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -104,7 +104,7 @@ func (db *DB) Overview(ctx context.Context) (Overview, error) {
 	v := Overview{Days: make([]DayFigures, Days)}
 	err := db.site.QueryRow(ctx, `
 select count(*), count(*) filter (where b.block_time > $1),
-       count(distinct o.sender), count(distinct o.sender) filter (where b.block_time > $1),
+       count(distinct o.sender) filter (where `+included+`), count(distinct o.sender) filter (where `+included+` and b.block_time > $1),
        count(distinct b.block_number),
        count(*) filter (where `+byAccount+`), count(*) filter (where `+byPaymaster+`),
        count(*) filter (where `+notCharged+`), count(*) filter (where `+unknown+`), count(o.scheme),`+sumGas+`
@@ -135,7 +135,7 @@ from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1`, 
 	}
 	rows, err = db.site.Query(ctx, `
 select first, count(*)::int from (
-	select (min(b.block_time) at time zone 'utc')::date first from ops o join bundles b using (tx_hash) group by o.sender
+	select (min(b.block_time) at time zone 'utc')::date first from ops o join bundles b using (tx_hash) where `+included+` group by o.sender
 ) a where first >= $1 group by 1`, db.firstDay())
 	if err != nil {
 		return v, err
@@ -385,8 +385,8 @@ type Party struct {
 	First, Last time.Time
 	Days        [Days]int // operations a day, oldest first
 
-	// For accounts: the latest included operation, or else the latest one, and
-	// the signature sizes of all included ones, at most 8.
+	// For accounts: the latest included operation, and the signature sizes of
+	// all included ones, at most 8.
 	Latest Op
 	Sizes  []int
 }
@@ -399,7 +399,10 @@ func (db *DB) Rank(ctx context.Context, role string) ([]Party, error) {
 	if role == "account" {
 		paid = byAccount
 	}
-	where := " where " + column + " is not null"
+	where, having := " where "+column+" is not null", ""
+	if role != "bundler" {
+		having = ` having bool_or(` + included + `)` // anybody can name one in a bundle that reverts
+	}
 	rows, err := db.site.Query(ctx, `
 select `+column+`, count(*)::int ops, count(distinct o.sender)::int,
        count(distinct o.sender) filter (where o.factory is not null and `+included+`)::int,
@@ -408,7 +411,7 @@ select `+column+`, count(*)::int ops, count(distinct o.sender)::int,
        `+median+`, min(b.version), min(b.block_time), max(b.block_time) latest,
        (array_agg(distinct o.signature_bytes) filter (where `+included+`))[1:8]
 from ops o join bundles b using (tx_hash) `+where+`
-group by 1 order by ops desc, latest desc, 1 limit 1000`)
+group by 1`+having+` order by ops desc, latest desc, 1 limit 1000`)
 	if err != nil {
 		return nil, err
 	}
@@ -433,8 +436,8 @@ group by 1 order by ops desc, latest desc, 1 limit 1000`)
 		return list, err
 	}
 	latest, err := opsFrom(ctx, db.site, noFields, `where (o.tx_hash, o.op_index) in (
-	select distinct on (o.sender) o.tx_hash, o.op_index from ops o join bundles b using (tx_hash) `+where+` and o.sender = any($1)
-	order by o.sender, (`+included+`) desc, b.block_number desc, o.tx_hash desc, o.op_index desc)`, addresses)
+	select distinct on (o.sender) o.tx_hash, o.op_index from ops o join bundles b using (tx_hash) `+where+` and `+included+` and o.sender = any($1)
+	order by o.sender, b.block_number desc, o.tx_hash desc, o.op_index desc)`, addresses)
 	for _, o := range latest {
 		if i, ok := at[o.Sender]; ok {
 			list[i].Latest = o

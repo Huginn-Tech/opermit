@@ -5,11 +5,11 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // minLifetime is how long, in seconds, an operation must stay valid to be
-// accepted. Blocks come every 10 seconds.
+// accepted. Blocks come about every 10 seconds.
 const minLifetime = 60
 
 // Validation is what a simulation shows of an operation that passed.

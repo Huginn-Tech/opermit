@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The charts are SVG written here, so a page shows them before any script
@@ -33,7 +33,7 @@ func told(text string) string {
 	return ` data-tip="` + text + `" aria-label="` + strings.ReplaceAll(text, "\n", ", ") + `"`
 }
 
-// gasTone is the colour class of an amount of validation gas, v0 when it was
+// gasTone is the color class of an amount of validation gas, v0 when it was
 // not measured.
 func gasTone(gas int64) string {
 	switch {
@@ -47,7 +47,7 @@ func gasTone(gas int64) string {
 	return "v3"
 }
 
-// drawBar is a value as a part of top. The class sets its colour.
+// drawBar is a value as a part of top. The class sets its color.
 func drawBar(value, top int64, class string) template.HTML {
 	if value <= 0 || top <= 0 {
 		return ""
@@ -73,7 +73,7 @@ func drawDial(used, limit int64, class string) template.HTML {
 }
 
 // ringPart is one part of a ring. Its class is s1, s2, hol for an outline or unk
-// for a quiet grey.
+// for a quiet gray.
 type ringPart struct {
 	Name        string
 	N           int
@@ -304,7 +304,7 @@ func activityMark(o store.Op) activityOp {
 	if o.Outcome != aa.Success {
 		tip += " " + word(o.Outcome)
 	}
-	if why := o.Why(); why != nil && why.Label != "" {
+	if why := o.Why(); why != nil && why.Raw != "" {
 		tip += ", " + why.Label
 	}
 	return activityOp{o.Time, o.ValidationGas, o.Outcome, path(o), tip}
@@ -541,7 +541,7 @@ func (a activity) Draw() activityChart {
 	b.WriteString("</div></div>")
 
 	c := activityChart{Many: many, HTML: template.HTML(b.String()), Key: activityKey(many, a.Card, slots)}
-	c.Note, c.Tip = "One dot per operation", "The highest validation gas at the bottom, failures on top."
+	c.Note, c.Tip = "One dot per operation", "The highest validation gas at the bottom, failures on top"
 	switch {
 	case c.Many && a.Days == 0:
 		c.Note, c.Tip = "Operations by hour", ""

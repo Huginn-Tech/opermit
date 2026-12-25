@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // wellFormed fails when the markup of a chart does not close what it opens.
@@ -141,7 +141,7 @@ func TestActivitySlots(t *testing.T) {
 func TestActivityMark(t *testing.T) {
 	o := store.Op{Hash: "0xbc6f00000000d7fa", TxHash: "0x90e0", Index: 1, Outcome: aa.Reverted, SignatureBytes: 2508, ValidationGas: 131323}
 	o.Time = time.Date(2026, 12, 10, 16, 36, 25, 0, time.UTC)
-	if m := activityMark(o); m.Tip != "bc6fd7fa 16:36:25 2508 131323 Reverted, No reason given" || m.Link != "/tx/0x90e0/1" {
+	if m := activityMark(o); m.Tip != "bc6fd7fa 16:36:25 2508 131323 Reverted" || m.Link != "/tx/0x90e0/1" {
 		t.Errorf("%+v", m)
 	}
 }

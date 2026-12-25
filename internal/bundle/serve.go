@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 const (
@@ -47,7 +47,7 @@ func serveCall(w http.ResponseWriter, r *http.Request, call func(context.Context
 		res["error"] = refused
 	default:
 		slog.Error("rpc", "method", q.Method, "err", err)
-		res["error"] = &aa.Rejection{Code: internalError, Message: "internal error"}
+		res["error"] = &aa.Rejection{Code: internalError, Message: "temporarily unavailable, try again shortly"}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(res)
@@ -78,7 +78,7 @@ func (b *Bundler) call(ctx context.Context, method string, raw json.RawMessage) 
 		}
 		least, most = 3, 4
 		expected = "expected a user operation, an EntryPoint, a chain ID and optionally a context"
-	case "cupel_simulateUserOperation":
+	case "opermit_simulateUserOperation":
 		return b.simulateCall(ctx, raw)
 	default:
 		return nil, &aa.Rejection{Code: -32601, Message: "method not available"}
@@ -114,7 +114,7 @@ func (b *Bundler) call(ctx context.Context, method string, raw json.RawMessage) 
 	}
 	gas, err := b.Estimate(ctx, op, changed)
 	if err != nil {
-		return nil, err
+		return nil, b.explain(ctx, op, nil, err)
 	}
 	fields := map[string]string{
 		"preVerificationGas":   hexGas(gas.PreVerification),

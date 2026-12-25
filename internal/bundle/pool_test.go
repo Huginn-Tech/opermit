@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 var _ poolStorage = (*store.DB)(nil)
@@ -38,6 +38,8 @@ type memoryPool struct {
 
 	spent     uint64 // by the sponsor's paymaster
 	sponsored int    // operations of every account that asks
+
+	genesis string
 }
 
 func (p *memoryPool) LivePool(context.Context) ([]store.PoolOp, error) {
@@ -143,7 +145,12 @@ func (p *memoryPool) SponsoredOps(context.Context, string, string, string) (int,
 	return p.sponsored, nil
 }
 
-func (p *memoryPool) Meta(context.Context, string) (string, error) { return "1000", nil }
+func (p *memoryPool) Meta(_ context.Context, key string) (string, error) {
+	if key == store.Genesis {
+		return p.genesis, nil
+	}
+	return "1000", nil
+}
 
 // newBundler has a node on which every operation is valid.
 func newBundler(t *testing.T) (*Bundler, *walletNode, *memoryPool) {
@@ -368,6 +375,12 @@ func TestAddRefused(t *testing.T) {
 				db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), Paymaster: bob, State: store.Pending})
 			}
 		}},
+		{"factory at its limit", -32504, 0, func(op *aa.Op, _ *walletNode, db *memoryPool) {
+			op.InitCode = eth.Bytes(bob)
+			for i := range MaxPerEntity {
+				db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), Factory: bob, State: store.Pending})
+			}
+		}},
 		{"full pool", -32603, 0, func(_ *aa.Op, _ *walletNode, db *memoryPool) {
 			for i := range maxPool {
 				db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), State: store.Pending})
@@ -389,7 +402,7 @@ func TestAddRefused(t *testing.T) {
 			if len(db.ops) != before || n.simulations != c.simulated {
 				t.Errorf("%d operations after %d simulations", len(db.ops), n.simulations)
 			}
-			if c.code == aa.Throttled && r.Data["sender"] != alice && r.Data["paymaster"] != bob {
+			if c.code == aa.Throttled && r.Data["sender"] != alice && r.Data["paymaster"] != bob && r.Data["factory"] != bob {
 				t.Errorf("data %v", r.Data)
 			}
 		})
@@ -463,6 +476,18 @@ func TestAddSenderLimit(t *testing.T) {
 	}
 }
 
+// A full pool still takes a replacement, which needs no place.
+func TestAddReplacesInFullPool(t *testing.T) {
+	b, _, db := newBundler(t)
+	first := add(t, b, testOp(t, alice, 0, 2e8))
+	for i := range maxPool - 1 {
+		db.ops = append(db.ops, store.PoolOp{Hash: fmt.Sprint(i), Sender: fmt.Sprint(i), State: store.Pending})
+	}
+	refused(t, b, testOp(t, bob, 0, 3e8), -32603)
+	second := add(t, b, testOp(t, alice, 0, 3e8))
+	db.checkState(t, first, store.Dropped, "replaced by "+second)
+}
+
 // The client is told what to look for.
 func TestAddExplains(t *testing.T) {
 	b, n, db := newSponsor(t)
@@ -480,8 +505,9 @@ func TestAddExplains(t *testing.T) {
 		return r.Message
 	}
 	op := testOp(t, alice, 0, 2e8)
-	if got := why("AA24 signature error", op); got != "AA24 signature error: the account signs userOpHash "+b.hash(op) {
-		t.Errorf("got %q", got)
+	n.trace, _ = json.Marshal(eth.Call{Output: failedOp("AA24 signature error"), Error: "execution reverted"})
+	if r := refused(t, b, op, -32507); r.Message != "AA24 signature error: the account signs the userOpHash in data" || r.Data["userOpHash"] != b.hash(op) {
+		t.Errorf("got %+v", r)
 	}
 	if got := why("AA21 didn't pay prefund", op); got != "AA21 didn't pay prefund: "+prefund(op).String()+" wei from the account's balance and deposit" {
 		t.Errorf("got %q", got)
@@ -492,13 +518,26 @@ func TestAddExplains(t *testing.T) {
 	if got := why("AA32 paymaster expired or not due", sponsored(t, b, alice, 0)); !strings.Contains(got, "call pm_getPaymasterData again") {
 		t.Errorf("got %q", got)
 	}
+	// Without gas the verifier said no, whatever the signature.
+	op.VerificationGasLimit = big.NewInt(600_000)
+	n.trace, _ = json.Marshal(eth.Call{Output: failedOp("AA24 signature error"), Error: "execution reverted", Calls: []eth.Call{{
+		To: alice, Input: aa.Selector("validateUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32,uint256)"),
+		Calls: []eth.Call{{To: bob, Error: "out of gas"}},
+	}}})
+	if r := refused(t, b, op, -32507); r.Message != "AA24 signature error: a call ran out of gas, verificationGasLimit may be too low" {
+		t.Errorf("got %q", r.Message)
+	}
+	if got := why("AA10 sender already constructed", op); got != "AA10 sender already constructed: leave out factory and factoryData" {
+		t.Errorf("got %q", got)
+	}
 	// A pending nonce counts for the next one with the same key.
+	n.nonce = 7
 	key := new(big.Int).Lsh(big.NewInt(5), 64)
 	db.ops = []store.PoolOp{{Hash: "0x01", Sender: alice, Nonce: new(big.Int).Add(key, big.NewInt(1)).String(), State: store.Pending}}
 	for nonce, want := range map[int64]string{
-		0: "",
+		0: ": the next one with this key is 0x7",
 		2: ": the nonce before it is pending, send this one after that or use another key",
-		3: "",
+		3: ": the next one with this key is 0x7",
 	} {
 		op := testOp(t, alice, 0, 2e8)
 		op.Nonce.Add(key, big.NewInt(nonce))
@@ -506,8 +545,13 @@ func TestAddExplains(t *testing.T) {
 			t.Errorf("nonce %d: %q", nonce, got)
 		}
 	}
-	if got := why("AA25 invalid account nonce", testOp(t, alice, 2, 2e8)); got != "AA25 invalid account nonce" {
+	if got := why("AA25 invalid account nonce", testOp(t, alice, 2, 2e8)); got != "AA25 invalid account nonce: the next one with this key is 0x7" {
 		t.Errorf("another key: %q", got)
+	}
+	// The node does not know of the pool: this nonce is taken there.
+	db.ops[0].Nonce = "7"
+	if got := why("AA25 invalid account nonce", testOp(t, alice, 2, 2e8)); got != "AA25 invalid account nonce" {
+		t.Errorf("the next one is pending: %q", got)
 	}
 	withPaymaster(&op, bob)
 	if got := why("AA34 signature error", op); got != "AA34 signature error" {
@@ -574,5 +618,33 @@ func TestTransactionGas(t *testing.T) {
 	}
 	if gas, err := transactionGas(input, op); err != nil || gas != 21_000+10*tokens {
 		t.Errorf("got %d, %v, want %d", gas, err, 21_000+10*tokens)
+	}
+}
+
+// Of the limit an operation sets for its validation less may be used, and then
+// it pays less of its calldata.
+func TestAddPreVerificationGasUsed(t *testing.T) {
+	b, n, _ := newBundler(t)
+	op := testOp(t, alice, 0, firstFees.Max)
+	op.MaxPriorityFeePerGas = new(big.Int).SetUint64(firstFees.Tip)
+	op.CallData, op.VerificationGasLimit = bytes.Repeat([]byte{1}, 12_000), big.NewInt(1_000_000)
+	op.PreVerificationGas = new(big.Int).SetUint64(op.MinPreVerificationGas(1_000_000, 0))
+
+	var trace eth.Call
+	if err := json.Unmarshal(n.trace, &trace); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range trace.Calls {
+		if c.To == c.From { // innerHandleOp, with preVerificationGas in word 7 and preOpGas in word 14
+			in := eth.Bytes(c.Input)
+			word := func(i int) []byte { return in[4+32*i : 36+32*i] }
+			new(big.Int).Add(new(big.Int).SetBytes(word(7)), big.NewInt(100_000)).FillBytes(word(14))
+			trace.Calls[i].Input = eth.Hex(in)
+		}
+	}
+	n.trace, _ = json.Marshal(trace)
+	want := fmt.Sprintf("preVerificationGas must be at least %d", op.MinPreVerificationGas(100_000, 0))
+	if r := refused(t, b, op, -32602); r.Message != want || n.simulations != 1 {
+		t.Errorf("got %q after %d simulations, want %q", r.Message, n.simulations, want)
 	}
 }

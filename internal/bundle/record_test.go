@@ -14,8 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // mined are bundles of one operation on the canonical EntryPoint.
@@ -52,9 +52,9 @@ type recording struct {
 // TestRecordEstimates estimates the gas of operations that were mined, on the
 // state before each, and writes down what the node answered.
 func TestRecordEstimates(t *testing.T) {
-	url := os.Getenv("CUPEL_NODE")
+	url := os.Getenv("OPERMIT_NODE")
 	if url == "" {
-		t.Skip("CUPEL_NODE is not set")
+		t.Skip("OPERMIT_NODE is not set")
 	}
 	dir := filepath.Join("testdata", "estimates")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

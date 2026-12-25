@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 	"github.com/decred/dcrd/dcrec/secp256k1/v4/ecdsa"
 )
 
@@ -86,7 +86,7 @@ func TestSponsored(t *testing.T) {
 	if stub["paymasterPostOpGasLimit"] != "0x0" {
 		t.Errorf("stub with %v for postOp", stub["paymasterPostOpGasLimit"])
 	}
-	if name, _ := stub["sponsor"].(map[string]any); name["name"] != "Cupel" {
+	if name, _ := stub["sponsor"].(map[string]any); name["name"] != "Opermit" {
 		t.Errorf("stub %v", stub)
 	}
 	for k, v := range stub {
@@ -133,8 +133,8 @@ func TestSponsorRefuses(t *testing.T) {
 		change func(op *aa.Op, n *walletNode, db *memoryPool)
 		want   string
 	}{
-		{"dear tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = big.NewInt(2) }, "maxPriorityFeePerGas 1 and maxFeePerGas from 10 to 22"},
-		{"no tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = new(big.Int) }, "maxPriorityFeePerGas 1 and"},
+		{"dear tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = big.NewInt(2) }, "maxPriorityFeePerGas 1 wei and maxFeePerGas from 10 to 22 wei"},
+		{"no tip", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxPriorityFeePerGas = new(big.Int) }, "maxPriorityFeePerGas 1 wei and"},
 		{"high maximum", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxFeePerGas = big.NewInt(23) }, "from 10 to 22"},
 		{"low maximum", func(op *aa.Op, _ *walletNode, _ *memoryPool) { op.MaxFeePerGas = big.NewInt(9) }, "from 10 to 22"},
 		{"dear network", func(_ *aa.Op, n *walletNode, _ *memoryPool) { n.base = maxSponsorFee }, "above what is sponsored"},
@@ -346,5 +346,72 @@ func TestLoadSponsor(t *testing.T) {
 	t.Setenv("SPONSOR_PAYMASTER", "0x"+strings.ToUpper(ourPaymaster[2:]))
 	if s, err := LoadSponsor(); err != nil || s.Paymaster != ourPaymaster {
 		t.Errorf("got %+v, %v", s, err)
+	}
+}
+
+// An account cannot collect approvals and pass its limit with them later.
+func TestAccountLimit(t *testing.T) {
+	b, n, db := newSponsor(t)
+	var last aa.Op
+	spent := fmt.Sprintf("sender %s has used its %d sponsored operations for today", alice, SponsorOps)
+	for i := range SponsorOps {
+		last = sponsored(t, b, alice, int64(i))
+		add(t, b, last)
+		db.ops[i].State = store.Included
+		db.sponsored++
+	}
+	next := sponsored(t, b, alice, SponsorOps)
+	if r := refused(t, b, next, aa.Throttled); r.Message != spent {
+		t.Errorf("got %v", r)
+	}
+	if s := simulate(t, b, next, "latest"); s.Reason != spent {
+		t.Errorf("simulated: %q", s.Reason)
+	}
+	if s := simulate(t, b, next, past); s.Reason == spent {
+		t.Error("the limit of today refuses an operation on an earlier block")
+	}
+	n.invalid[alice] = "AA25 invalid account nonce"
+	if hash, err := b.Add(context.Background(), last); err != nil || hash != b.hash(last) {
+		t.Errorf("the last one sent again: %q, %v", hash, err)
+	}
+}
+
+// No approval is given for an operation the pool would refuse.
+func TestApprovedIsTaken(t *testing.T) {
+	b, _, db := newSponsor(t)
+	db.spent = SponsorBudget - MaxSponsorGas*15 + 1
+	op := testOp(t, alice, 0, 15)
+	op.MaxPriorityFeePerGas = big.NewInt(1)
+	raw, _ := json.Marshal(op.Fields("0.7"))
+	if _, err := b.sponsorData(context.Background(), raw, true); err != budgetSpent {
+		t.Errorf("got %v", err)
+	}
+	refused(t, b, sponsored(t, b, alice, 0), aa.Throttled)
+}
+
+// An account that collects approvals gets no more than one that does not.
+func TestSponsorOpsHeld(t *testing.T) {
+	b, _, db := newSponsor(t)
+	op := sponsored(t, b, alice, 0) // approved before the others were included
+	db.sponsored = SponsorOps
+	if _, err := b.Add(context.Background(), op); err == nil {
+		t.Errorf("operation %d of the day is taken", SponsorOps+1)
+	}
+	if s := simulate(t, b, op, "latest"); s.Outcome != Rejected {
+		t.Errorf("simulated: %+v", s)
+	}
+	if s := simulate(t, b, op, past); s.Code == aa.Throttled {
+		t.Error("the operations of today refuse one on an earlier block")
+	}
+}
+
+// The last operation of the day, sent again after its block, is known.
+func TestSponsorLastSentAgain(t *testing.T) {
+	b, _, db := newSponsor(t)
+	op := sponsored(t, b, alice, 0)
+	hash := add(t, b, op)
+	db.find(hash).State, db.sponsored = store.Included, SponsorOps
+	if again := add(t, b, op); again != hash {
+		t.Errorf("got %s", again)
 	}
 }

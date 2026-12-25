@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 var chain = big.NewInt(19480)
@@ -120,17 +121,23 @@ func TestFailedOpOutOfRange(t *testing.T) {
 	}
 }
 
+// Revert data, with the words of a contract behind the EntryPoint's code.
+func errorOf(words string) string { return errString + at(32) + encoded(words) }
+func failedWith(code, words string) string {
+	return errFailedOpWithRevert + at(0) + at(96) + at(160) + encoded(code) + encoded(string(eth.Bytes(errorOf(words))))
+}
+
+func at(n int64) string { return eth.Hex(word(big.NewInt(n)))[2:] }
+func encoded(s string) string {
+	return at(int64(len(s))) + eth.Hex(append([]byte(s), make([]byte, -len(s)&31)...))[2:]
+}
+
 func TestLongReason(t *testing.T) {
-	encode := func(s string) string {
-		return eth.Hex(word(big.NewInt(int64(len(s)))))[2:] + eth.Hex([]byte(s))[2:]
-	}
-	at := func(n int64) string { return eth.Hex(word(big.NewInt(n)))[2:] }
 	long := strings.Repeat("a", 1<<20)
-	inner := errString + at(32) + encode(long)
 	for name, data := range map[string]string{
-		"Error":              inner,
-		"FailedOp":           errFailedOp + at(0) + at(64) + encode(long),
-		"FailedOpWithRevert": errFailedOpWithRevert + at(0) + at(96) + at(160) + encode("AA23 reverted"+strings.Repeat(" ", 19)) + encode(string(eth.Bytes(inner))),
+		"Error":              errorOf(long),
+		"FailedOp":           errFailedOp + at(0) + at(64) + encoded(long),
+		"FailedOpWithRevert": failedWith("AA23 reverted", long),
 	} {
 		if _, reason := DecodeRevert(eth.Bytes(data)); len(reason) != maxReason {
 			t.Errorf("%s: %d bytes", name, len(reason))
@@ -286,6 +293,109 @@ func TestUnproven(t *testing.T) {
 	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
 	if err != nil || r.Ops[0].Unproven || r.Ops[0].Paymaster() == "" || fx.Trace.Calls[0].Type != "STATICCALL" {
 		t.Errorf("asked with a STATICCALL: %v", err)
+	}
+}
+
+// Block 98419, reverted by its paymaster: the words of a paymaster stand on an
+// operation only when its account accepted it and no other one can be meant.
+func TestWordsOfContracts(t *testing.T) {
+	const reverted, words = "execution reverted", "Account frozen"
+	for _, c := range []struct {
+		account, output string
+		ops             int
+		want            string
+	}{
+		{zeroWord, failedWith("AA33 reverted", words), 1, "AA33 reverted: " + words},
+		{zeroWord, errorOf(words), 1, words},
+		{oneWord, failedWith("AA33 reverted", words), 1, "AA33 reverted"},
+		{oneWord, errorOf(words), 1, reverted},
+		{zeroWord, errorOf(words), 2, ""},
+		{zeroWord, "0x", 2, reverted},
+	} {
+		fx := load(t, "98419")
+		b, err := DecodeHandleOps(fx.Input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ops := slices.Repeat(b.Ops, c.ops)
+		fx.Receipt.Status, fx.Trace.Error, fx.Trace.Output = 0, reverted, c.output
+		for i := range fx.Trace.Calls {
+			switch x := &fx.Trace.Calls[i]; {
+			case validateUserOp[callSelector(x)]:
+				x.Output = c.account
+			case validatePaymaster[callSelector(x)]:
+				x.Error, x.Output = reverted, errorOf(words)
+			}
+		}
+		r, err := Analyze(fx.EntryPoint, chain, EncodeHandleOps(ops, b.Beneficiary), &fx.Receipt, &fx.Trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, o := range r.Ops {
+			if o.Reason != c.want {
+				t.Errorf("operation %d of %d, account %s, output %.10s: %q, want %q", i, c.ops, c.account, c.output, o.Reason, c.want)
+			}
+		}
+	}
+}
+
+// Block 98419 with a second operation. The account of the first one, or the postOp
+// of its paymaster, reverts as an EntryPoint does and names the other.
+func TestIndexOfContract(t *testing.T) {
+	fx := load(t, "98419")
+	b, err := DecodeHandleOps(fx.Input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := b.Ops[0]
+	second.Sender = precompile(0x1234)
+	named := errFailedOp + at(1) + at(64) + encoded("Account frozen")
+	call := eth.Call{Type: "CALL", From: fx.EntryPoint, To: b.Ops[0].Sender, Error: "execution reverted", Output: named}
+	itself := call
+	itself.To = fx.EntryPoint
+	cut := call
+	cut.Output = named[:2+2*68]
+	wrapped := failedWith("AA23 reverted", "Account frozen")
+	for name, c := range map[string]struct {
+		call   eth.Call
+		output string
+		index  int
+		first  string // reason of the first operation
+		second string
+	}{
+		"handed on":                {call, named, -1, "", ""},
+		"cut by the tracer":        {cut, named, -1, "", ""},
+		"of the EntryPoint":        {eth.Call{}, named, 1, "", "Account frozen"},
+		"of its call of itself":    {itself, named, 1, "", "Account frozen"},
+		"in the EntryPoint's code": {call, wrapped, 0, "AA23 reverted: Account frozen", ""},
+	} {
+		trace := &eth.Call{To: fx.EntryPoint, Error: "execution reverted", Output: c.output, Calls: []eth.Call{c.call}}
+		r, err := Analyze(fx.EntryPoint, chain, EncodeHandleOps([]Op{b.Ops[0], second}, b.Beneficiary), &eth.Receipt{}, trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.FailedOp != c.index || r.Ops[0].Reason != c.first || r.Ops[1].Reason != c.second {
+			t.Errorf("%s: index %d, %q and %q", name, r.FailedOp, r.Ops[0].Reason, r.Ops[1].Reason)
+		}
+	}
+}
+
+// Block 180482 with the answer of an EntryPoint that charges more than the prefund
+// and takes the call back.
+func TestFeeAbovePrefund(t *testing.T) {
+	fx := load(t, "180482")
+	walk(&fx.Trace, func(c *eth.Call) bool {
+		if c.From == fx.EntryPoint && c.To == fx.EntryPoint {
+			c.Error, c.Output, c.Calls = "execution reverted", "0xdeadaa51"+strings.Repeat("0", 56), []eth.Call{{}}
+		}
+		return true
+	})
+	r, err := Analyze(fx.EntryPoint, chain, fx.Input, &fx.Receipt, &fx.Trace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if why := ReasonOf(r.Ops[0].Outcome, r.Ops[0].Reason); why.Label != "Fee above the prefund" {
+		t.Errorf("got %+v", why)
 	}
 }
 

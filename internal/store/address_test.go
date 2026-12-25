@@ -55,6 +55,14 @@ func TestAddress(t *testing.T) {
 		t.Errorf("functions: %v", functions)
 	}
 
+	// However many operations name it and revert, what its own share comes first.
+	other := testOp{entryPoint: "f", sender: "b", factory: "n", paymaster: "q", outcome: "reverted", size: 65}
+	db.insert(t, other, other)
+	of, err := db.Address(ctx, Filter{Sender: "b"})
+	if err != nil || of.Common["entrypoint"].Top[0].Value != "e" || of.Common["paymaster"].Top[0].Ops != 2 || of.Common["factory"].All != 0 {
+		t.Errorf("named by others: %+v, %v", of, err)
+	}
+
 	if none, err := db.Address(ctx, Filter{Sender: "nobody"}); err != nil || none.Accounts != 0 || none.Fees != "0" || len(none.Common) != 0 {
 		t.Errorf("nobody: %+v, %v", none, err)
 	}

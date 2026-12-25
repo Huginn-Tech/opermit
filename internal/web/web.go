@@ -21,8 +21,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/store"
-	"github.com/Huginn-Tech/cupel/sdk"
+	"github.com/Huginn-Tech/opermit/internal/store"
+	"github.com/Huginn-Tech/opermit/sdk"
 )
 
 //go:embed templates static
@@ -85,6 +85,7 @@ func (s *server) handler() http.Handler {
 	s.routes(mux)
 	s.api(mux)
 	mux.HandleFunc("GET /static/", s.static)
+	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "static/robots.txt") })
 	mime.AddExtensionType(".mts", "text/plain; charset=utf-8") // some systems take it for a 3D model
 	for _, name := range []string{"mldsa44.mjs", "mldsa44.d.mts", "fees.mjs", "fees.d.mts"} {
 		mux.HandleFunc("GET /sdk/"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sdk.Files, name) })
@@ -221,7 +222,7 @@ func headers(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), from{}, clientOf(r))))
 	})
 }
 
@@ -305,6 +306,10 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 }
 
 func (s *server) fail(w http.ResponseWriter, err error) {
+	if refused(err) {
+		http.Error(w, "Too many requests at a time. Try again shortly.", http.StatusTooManyRequests)
+		return
+	}
 	if !errors.Is(err, context.Canceled) { // the visitor left
 		slog.Error("web", "err", err)
 	}
@@ -319,7 +324,7 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request, what, value, te
 		value = ""
 	}
 	s.render(w, r, http.StatusNotFound, "missing", page{
-		Title: what + " not found · Cupel", Heading: what + " not found", Data: map[string]string{
+		Title: what + " not found · Opermit", Heading: what + " not found", Data: map[string]string{
 			"Value": value, "Title": strings.TrimSuffix(text, "."), "Text": "", "Href": "/operations", "Back": "All user operations"},
 	})
 }

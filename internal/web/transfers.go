@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The tokens an operation moved. What a token is called and how many decimals
@@ -21,7 +21,10 @@ const (
 	maxTransfers = 25              // of an operation that are listed
 	tokenKept    = time.Hour       // the answer of a token
 	tokenWait    = 2 * time.Second // for all of a page, which comes without them after that
+	tokenRuns    = 2               // tokens asked at a time, for all pages
 )
+
+var tokenSlots = make(chan struct{}, tokenRuns)
 
 // transfer is one as the API returns it and a page shows it.
 type transfer struct {
@@ -58,6 +61,12 @@ func (s *server) transfers(ctx context.Context, o store.Op) (transfers, error) {
 		asked.Go(func() {
 			// Without an answer the address and the plain number remain.
 			t.TokenInfo, _ = lookup(ctx, &s.tokens, t.Token, tokenKept, func(ctx context.Context) (info bundle.TokenInfo, err error) {
+				select {
+				case tokenSlots <- struct{}{}:
+					defer func() { <-tokenSlots }()
+				case <-ctx.Done():
+					return info, ctx.Err()
+				}
 				err = s.bundler.get(ctx, "/token/"+t.Token, &info)
 				return info, err
 			})
@@ -98,8 +107,8 @@ func (t transfer) Amount() template.HTML {
 	return template.HTML(`<span data-tip="` + escaped(exact) + `">` + escaped(shown) + `</span>`)
 }
 
-// shorten writes an amount without room for its digits by its size, as in
-// 1.157e77, and returns them all with it.
+// shorten writes an amount with more than 20 digits before the point as
+// 1.157e77, and returns the whole amount with it.
 func shorten(amount string) (shown, exact string) {
 	whole, _, _ := strings.Cut(amount, ".")
 	if len(whole) <= 20 {

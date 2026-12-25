@@ -8,9 +8,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // router is the UniswapV2Router02 that the call of this page swaps on.
@@ -56,7 +56,7 @@ func (s *server) try(w http.ResponseWriter, r *http.Request) {
 	// This page alone reads the chain.
 	w.Header().Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+nodeRPC, 1))
 	s.render(w, r, http.StatusOK, "try", page{
-		Title: "Live demo · Cupel", Heading: "Live demo", Note: "Post-quantum account", Menu: "Live demo", Bare: true, Data: data, Status: status,
+		Title: "Live demo · Opermit", Heading: "Live demo", Note: "Post-quantum account", Menu: "Live demo", Bare: true, Data: data, Status: status,
 		Description: "Create an ML-DSA-44 smart account on QMS Testnet in the browser and send sponsored user operations from it.",
 	})
 }
@@ -92,11 +92,11 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 		Figures: []tryFigure{
 			figure("create", "Creation gas", "once", "Gas used by the first operation: key contract, account contract, signature check, call and overhead", created),
 			figure("call", "Call gas", "each time", "Gas used by one call of the account: signature check, call and overhead", called),
-			figure("replace", "New key gas", "per key", "Gas used by a key replacement: new key contract, two signature checks, call and overhead", replaced),
+			figure("replace", "Replacement gas", "per key", "Gas used by a key replacement: new key contract, two signature checks, call and overhead", replaced),
 		},
 		Cards: []tryCard{
-			{"create", "Creation", "Stores the key, creates the account and makes its first call.", trySteps("Key 1", "Key 1")},
-			{"call", "Call", "Claims 25 kUSDC and swaps 10 kUSDC for kUSDT on Uniswap V2.", trySteps("Key 1", "Key 1")},
+			{"create", "Creation", "Stores the public key, creates the account and makes its first call.", trySteps("Key 1", "Key 1")},
+			{"call", "Call", "Claims 25 kUSDC and swaps 10 kUSDC for kUSDT.", trySteps("Key 1", "Key 1")},
 			{"replace", "Key replacement", "The address stays. Both keys sign, then the new one takes over.", trySteps("Key 2", "Key 1")},
 		},
 		Latest: blocks,

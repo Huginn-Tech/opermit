@@ -3,7 +3,7 @@ package aa
 import (
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // Report is what a simulation shows of an operation, whether it passed or not.

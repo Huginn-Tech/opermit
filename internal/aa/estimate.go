@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 var postOp = Selector("postOp(uint8,bytes,uint256,uint256)")

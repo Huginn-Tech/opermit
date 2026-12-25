@@ -1,4 +1,4 @@
-// Command cupel-account creates and uses ERC-4337 accounts on QMS that an
+// Command opermit-account creates and uses ERC-4337 accounts on QMS that an
 // ML-DSA-44 key controls.
 package main
 
@@ -17,11 +17,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/account"
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/account"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
-const usage = `cupel-account creates and uses ML-DSA-44 smart accounts on QMS Testnet.
+const usage = `opermit-account creates and uses ML-DSA-44 smart accounts on QMS Testnet.
 
   new [--ecdsa] [--recovery recovery.json] key.json     make a key and its account
   send [--wait] [--json] key.json [to amount [data]]    make a call; the first creates the account
@@ -30,7 +30,7 @@ const usage = `cupel-account creates and uses ML-DSA-44 smart accounts on QMS Te
   rotate [--recovery recovery.json] key.json new.json   replace the account's key
   recover account recovery.json new.json                replace a lost key, with a delay of two days
   check account public-key                              compare a public key with the account's
-  deploy-key key.json                                   publish the key; the wallet WALLET_KEY pays
+  deploy-key key.json                                   publish its public key; the wallet WALLET_KEY pays
   placeholder [--ecdsa]                                 print a signature to estimate gas with
 
 amount is in QMS and data in hex. public-key is hex, a file with it, or a key file.
@@ -76,7 +76,7 @@ func run(ctx context.Context, args []string) error {
 		return misuse("expected a command")
 	}
 	t := &tool{Client: account.NewClient(
-		env("RPC_URL", "https://rpc.testnet.qms.finance"), env("BUNDLER_URL", "https://cupel.huginn.tech/rpc"))}
+		env("RPC_URL", "https://rpc.testnet.qms.finance"), env("BUNDLER_URL", "https://opermit.huginn.tech/rpc"))}
 	name, rest := args[0], args[1:]
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // main prints the usage
@@ -147,9 +147,9 @@ func env(key, fallback string) string {
 // self is how the user starts this command.
 func self() string {
 	if strings.Contains(os.Args[0], "go-build") {
-		return "go run github.com/Huginn-Tech/cupel/cmd/cupel-account@latest"
+		return "go run github.com/Huginn-Tech/opermit/cmd/opermit-account@latest"
 	}
-	return "cupel-account"
+	return "opermit-account"
 }
 
 func load(name string) (*account.Account, error) {
@@ -399,11 +399,15 @@ func (t *tool) doctor(ctx context.Context, names []string) error {
 	var unfunded *account.Unfunded
 	switch {
 	case errors.As(err, &unfunded):
+		if unfunded.Refused != nil {
+			fmt.Printf("Gas        not sponsored: %s\n", unfunded.Refused)
+		} else if len(names) == 0 {
+			fmt.Println("Gas        paid by the account")
+		}
 		if len(names) > 0 {
 			fmt.Printf("Next       send at least %s QMS to %s\n", account.Amount(unfunded.Missing), account.Checksum(a.Address))
 			return nil
 		}
-		fmt.Println("Gas        paid by the account")
 	case err != nil:
 		return err
 	case op.Sponsored:
@@ -422,12 +426,12 @@ func (t *tool) doctor(ctx context.Context, names []string) error {
 // successor loads or makes the file with the key an account is to get. The
 // file is there before anything is sent: a key that was only in memory when
 // the chain accepted it would lock the account. A second run takes it up again.
-func (t *tool) successor(ctx context.Context, name string, of *account.Account, s *account.State) (*account.Account, *account.State, error) {
+func (t *tool) successor(ctx context.Context, name string, of *account.Account, s *account.State, recovery [32]byte) (*account.Account, *account.State, error) {
 	next, err := load(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		copied := *of
 		next = &copied
-		next.Epoch = s.Epoch + 1
+		next.Epoch, next.Recovery = s.Epoch+1, recovery
 		if next.Key, err = account.NewKey(s.Both); err == nil {
 			err = next.Save(name)
 		}
@@ -458,15 +462,24 @@ func (t *tool) rotate(ctx context.Context, names []string) error {
 	if !s.Exists {
 		return errors.New("the account does not exist yet. Make a new key file instead")
 	}
-	recovery := s.Recovery
+	// A new file made from an old one would not name a recovery key set since.
+	if _, err := os.Stat(names[1]); !s.Signs && errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("the key in %s does not sign for %s any more: use the file with the key that replaced it", names[0], account.Checksum(a.Address))
+	}
+	recovery := a.Recovery
 	if t.recovery != "" {
 		if recovery, err = t.recoveryHash(s.Both); err != nil {
 			return err
 		}
+	} else if s.Signs && s.Recovery != recovery {
+		return fmt.Errorf("the chain names another recovery key for %s than %s. Name the right one with --recovery", account.Checksum(a.Address), names[0])
 	}
-	next, n, err := t.successor(ctx, names[1], a, s)
+	next, n, err := t.successor(ctx, names[1], a, s, recovery)
 	if err != nil {
 		return err
+	}
+	if t.recovery != "" && next.Recovery != recovery {
+		return fmt.Errorf("%s was made for another recovery key: choose another name", names[1])
 	}
 	if !n.Signs {
 		var calls []account.Call
@@ -477,7 +490,7 @@ func (t *tool) rotate(ctx context.Context, names []string) error {
 			}
 			calls = append(calls, deploy)
 		}
-		replace, err := next.Replace(s.Epoch, recovery)
+		replace, err := next.Replace(s.Epoch, next.Recovery)
 		if err != nil {
 			return err
 		}
@@ -512,14 +525,15 @@ func (t *tool) recover(ctx context.Context, names []string) error {
 	if !s.Exists {
 		return fmt.Errorf("there is no account at %s", account.Checksum(address))
 	}
-	if s.Recovery != signer.Hash() {
+	recovery := signer.Hash()
+	if s.Recovery != recovery {
 		return fmt.Errorf("the key in %s is not the recovery key of %s", names[1], account.Checksum(address))
 	}
-	next, s, err := t.successor(ctx, names[2], lost, s)
+	next, s, err := t.successor(ctx, names[2], lost, s, recovery)
 	if err != nil {
 		return err
 	}
-	takeover, err := next.Takeover(s.Recovery)
+	takeover, err := next.Takeover(recovery)
 	if err != nil {
 		return err
 	}
@@ -529,7 +543,7 @@ func (t *tool) recover(ctx context.Context, names []string) error {
 		fmt.Printf("The recovery is under way: run the same command again from %s\n", when(s.ReadyAt))
 		return nil
 	case s.Pending == takeover:
-		finish, err := next.FinishRecovery(s.Recovery)
+		finish, err := next.FinishRecovery(recovery)
 		if err != nil {
 			return err
 		}
@@ -539,7 +553,7 @@ func (t *tool) recover(ctx context.Context, names []string) error {
 	case s.Pending != [32]byte{}:
 		return fmt.Errorf("a recovery for a key that is not in %s is under way", names[2])
 	default:
-		return t.startRecovery(ctx, by, next, s)
+		return t.startRecovery(ctx, by, next, s, recovery)
 	}
 	fmt.Printf("%s signs for %s now\n", names[2], account.Checksum(address))
 	return nil
@@ -547,7 +561,7 @@ func (t *tool) recover(ctx context.Context, names []string) error {
 
 // startRecovery sends from the account of the recovery key, so that no wallet
 // is needed. One operation has no room for two keys, so each goes in its own.
-func (t *tool) startRecovery(ctx context.Context, by, next *account.Account, s *account.State) error {
+func (t *tool) startRecovery(ctx context.Context, by, next *account.Account, s *account.State, recovery [32]byte) error {
 	own, err := t.State(ctx, by)
 	if err != nil {
 		return err
@@ -562,11 +576,11 @@ func (t *tool) startRecovery(ctx context.Context, by, next *account.Account, s *
 		if err != nil {
 			return err
 		}
-		if err := t.do(ctx, "Publishing the new key", by, deploy); err != nil {
+		if err := t.do(ctx, "Publishing the new public key", by, deploy); err != nil {
 			return err
 		}
 	}
-	start, err := next.StartRecovery(by, s.Epoch, s.Recovery)
+	start, err := next.StartRecovery(by, s.Epoch, recovery)
 	if err != nil {
 		return err
 	}
@@ -621,7 +635,7 @@ func (t *tool) deployKey(ctx context.Context, names []string) error {
 	if tx != "" {
 		fmt.Printf("Transaction  %s\n", tx)
 	}
-	fmt.Printf("The key of %s is on the chain\n", account.Checksum(a.Address))
+	fmt.Printf("The public key of %s is on the chain\n", account.Checksum(a.Address))
 	return nil
 }
 
@@ -654,7 +668,7 @@ func explain(err error) string {
 	case errors.As(err, &e) && e.Code == callFails:
 		return "the call would fail: " + why
 	case has("operation is larger than"):
-		return why + ". Publish the key first with deploy-key, or use another BUNDLER_URL"
+		return why + ". Publish the public key first with deploy-key, or use another BUNDLER_URL"
 	}
 	return err.Error()
 }

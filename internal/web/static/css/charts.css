@@ -124,7 +124,7 @@
 .stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; width: var(--w); }
 .stack a { display: grid; place-items: center; width: var(--p); height: var(--p); pointer-events: auto; }
 .stack a::before { width: var(--o); height: var(--o); border-radius: 50%; background: var(--c); content: ""; }
-/* a ring, and in the larger ones the colour of the gas (not under .v0) */
+/* a ring, and in the larger ones the color of the gas (not under .v0) */
 .stack .bad::before { background: var(--in, var(--c)); box-shadow: inset 0 0 0 1.5px var(--bad), inset 0 0 0 2.5px var(--sheet); }
 .stack .bad.v0::before { background: var(--sheet); }
 .stack a:hover::before { outline: 1px solid var(--ink); }

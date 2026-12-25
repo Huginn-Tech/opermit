@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // addressRole is what a role of store.Role means for the page.
@@ -83,7 +83,7 @@ func (s *server) address(w http.ResponseWriter, r *http.Request) {
 		p.State = s.accountState(r.Context(), a)
 	}
 	s.render(w, r, http.StatusOK, "address", page{
-		Title: cmp.Or(p.Name(), p.Word()) + " " + short(a) + " · Cupel", Heading: p.Word(), Menu: addressRoles[role].Menu, Status: showing(status, p.Status), Data: p,
+		Title: cmp.Or(p.Name(), p.Word()) + " " + short(a) + " · Opermit", Heading: p.Word(), Menu: addressRoles[role].Menu, Status: showing(status, p.Status), Data: p,
 		Description: p.Description(),
 	})
 }

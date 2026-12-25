@@ -9,7 +9,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/Huginn-Tech/cupel/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
 // file is a key file. It keeps the account's address and how it was created,
@@ -20,6 +20,7 @@ type file struct {
 	Factory     string `json:"factory"`
 	FactoryData string `json:"factoryData,omitempty"` // not known after a recovery
 	Epoch       uint64 `json:"epoch,omitempty"`
+	Recovery    string `json:"recovery,omitempty"` // left out: the one in FactoryData, or none
 	MLDSASeed   string `json:"mldsaSeed"`
 	ECDSAKey    string `json:"ecdsaKey,omitempty"`
 }
@@ -35,6 +36,9 @@ func (a *Account) Save(name string) (err error) {
 	f := file{ChainID: a.Chain, Account: Checksum(a.Address), Factory: Checksum(a.Factory), Epoch: a.Epoch}
 	if len(a.Create) > 0 {
 		f.FactoryData = eth.Hex(a.Create)
+	}
+	if a.Recovery != [32]byte{} {
+		f.Recovery = eth.Hex(a.Recovery[:])
 	}
 	f.MLDSASeed = hex.EncodeToString(secret.Bytes())
 	if a.Key.ecdsa != nil {
@@ -79,11 +83,23 @@ func Load(name string) (*Account, error) {
 	if a.Factory, err = ParseAddress(f.Factory); err != nil {
 		return bad("factory")
 	}
+	if f.MLDSASeed == "" {
+		return nil, fmt.Errorf("%s holds no private key. Use the JavaScript module with its signer", name)
+	}
 	if a.Key, err = parseKey(f.MLDSASeed, f.ECDSAKey); err != nil {
 		return bad("key")
 	}
 	if made, err := a.address(); f.FactoryData != "" && (err != nil || made != a.Address) {
 		return bad("factoryData or account")
+	}
+	recovery := eth.Bytes(f.Recovery)
+	if f.Recovery == "" && len(a.Create) > 0 {
+		recovery = a.Create[4+96 : 4+128]
+	}
+	if len(recovery) == 32 {
+		a.Recovery = [32]byte(recovery)
+	} else if f.Recovery != "" {
+		return bad("recovery")
 	}
 	return a, nil
 }

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // live says where the index stands. A page carries the one it was made from,
@@ -23,7 +23,7 @@ type live struct {
 }
 
 const (
-	lateAfter = 90 * time.Second // ten times what the chain takes for a block
+	lateAfter = 90 * time.Second // about nine blocks
 	holdTime  = 20 * time.Second // for a request while nothing happens
 	maxHeld   = 1000             // requests at a time, further ones are answered at once
 )

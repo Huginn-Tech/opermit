@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The parts of a page. A function here says what a part takes and prepares it,
@@ -128,9 +128,16 @@ func amount(wei string, figures int) (number, unit string) {
 		f, unit = f*1e9, "gwei"
 	}
 	if f >= 1000 {
-		return num(int64(math.Round(f))), unit
+		return whole(f), unit
 	}
 	return trimZeros(strconv.FormatFloat(f, 'f', figures-1-int(math.Floor(math.Log10(f))), 64)), unit
+}
+
+// whole writes a number without decimals. A stranger's EntryPoint can report a
+// fee of any size.
+func whole(f float64) string {
+	s, _ := shorten(num(strconv.FormatFloat(math.Round(f), 'f', 0, 64)))
+	return s
 }
 
 // coin is an amount with its unit, coinCell one in a column, coinText one
@@ -166,7 +173,7 @@ func gwei(wei string) string {
 	}
 	g, _ := n.Quo(n, big.NewFloat(1e9)).Float64()
 	if g >= 10 {
-		return num(int64(math.Round(g))) + " gwei"
+		return whole(g) + " gwei"
 	}
 	return trimZeros(strconv.FormatFloat(g, 'f', 3, 64)) + " gwei"
 }
@@ -554,7 +561,7 @@ var columns = []column{
 	{"account", "Account", "", false},
 	{"call", "Call", "", false},
 	{"status", "Status", "", false},
-	{"sig", "Signature, bytes", "Size of the signature, and its scheme or what checked it", false},
+	{"sig", "Signature, bytes", "Size of the signature, with its scheme or verifier", false},
 	{"vgas", "Validation gas", "Gas of the account's validateUserOp call, the calls inside it included", true},
 	{"fee", "Fee", "", true},
 	{"payer", "Fee payer", "", false},

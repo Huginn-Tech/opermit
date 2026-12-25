@@ -1,7 +1,7 @@
 // The page /try: an ML-DSA-44 key made in the browser, the account it controls,
 // and three operations of that account. mldsa44.js makes keys and signatures,
 // /rpc sponsors and sends, the REST API says where an operation stands.
-// The key stays in this page and in the file the visitor saves.
+// The private key stays in this page and in the file the visitor saves.
 // all, get, num, say, load, state and drawSignature are those of site.js.
 
 const at = (id) => document.getElementById(id);
@@ -9,14 +9,14 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)"), phone = matchMedia("(max-width: 767px)");
 const nothing = { create: "The account was not created.", call: "The call was not made.", replace: "The key was not replaced." };
 
-// ---- What the page knows
+// What the page knows
 
 let address = "", exists = false;
 let called = false;   // the account has made a call
 let number = 1;       // of the key in use, counted from the first
 let file = null;      // the key file of that key, null without it
 let hash = "";        // of the same key, as the account stores it
-let busy = "";        // the operation at work: create, call or replace
+let busy = "";        // the operation at work: create, call or replace, or read while an account is
 let notice = "";      // stands in place of the line about the key
 let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
@@ -36,7 +36,7 @@ function clear(card) {
   wipe(drawing(card));
 }
 
-// ---- What stands on it. show writes only what changed, each in its place.
+// What stands on it. show writes only what changed, each in its place.
 
 const words = { run: "In progress", ok: "Done", bad: "Failed" }; // what the mark of a state says, unseen
 function sign(name) {
@@ -94,8 +94,8 @@ function show() {
   at("key").classList.toggle("dim", !hash);
   const kept = exists && saved.has(hash);
   once(at("where"), notice || kept, () => notice || (kept
-    ? ["The key is only in this page and in the key file. ", link("/developers#start", "Use in code")]
-    : "The key is only in this page and in the key file you save."));
+    ? ["The private key is only in this page and in the key file. ", link("/developers#start", "Use in code")]
+    : "The private key is only in this page and in the key file you save."));
   at("where").classList.toggle("bad", wrong);
   once(at("file"), !file ? "" : saved.has(hash) ? "saved" : "save",
     () => !file ? "Open key file" : saved.has(hash) ? [sign("saved"), "Key file saved"] : "Save key file");
@@ -161,7 +161,7 @@ function open(kind) {
   }
 }
 
-// ---- Bytes. Before there are any, each has a point.
+// Bytes. Before there are any, each has a point.
 
 const toBytes = (hex) => Uint8Array.from(hex.match(/[0-9a-f]{2}/gi), (b) => parseInt(b, 16));
 const fill = (canvas, bytes) => { canvas.dataset.sig = btoa(String.fromCharCode(...bytes)); };
@@ -184,17 +184,21 @@ function write(canvas, bytes) {
 const drawing = (card) => card.el.querySelector("canvas");
 const wipe = (canvas) => write(canvas, new Uint8Array(Number(canvas.dataset.bytes)));
 
-// ---- Refusals. The bundler's own words stand only where there are no better ones.
+// Refusals. The bundler's own words stand only where there are no better ones.
 
 function refusal(error) {
   if (error.word) return error;
+  const no = (word, says, again = false) => ({ word, says, again });
+  if (/another recovery key/.test(error.message)) return no("Not replaced", "The chain names another recovery key than the key file.");
   let code, text = "";
   for (let e = error; e; e = e.cause) if (e.code < -1000) [code, text] = [e.code, e.details || e.message];
-  const no = (word, says, again = false) => ({ word, says, again }), most = text.match(/at most (\d+)/)?.[1];
+  const most = text.match(/at most (\d+)/)?.[1];
   if (!code) return no("No response", "No response from the network.", true);
   if (/too many requests/.test(text)) return { ...no("Too many requests", "Too many requests. Try again in a minute.", true), last: true };
-  if (/busy/.test(text)) return no("Busy", "The bundler is busy.", true);
-  if (/does not respond/.test(text)) return no("No response", "The bundler does not respond.", true);
+  if (/deposit too low/.test(text)) return no("Not available", "Sponsorship is not available right now.");
+  if (/busy|pool is full|operations in the pool$/.test(text)) return no("Busy", "The bundler is busy.", true);
+  if (/does not respond|temporarily unavailable/.test(text)) return no("No response", "The bundler does not respond.", true);
+  if (/no blocks/.test(text)) return no("No new blocks", "QMS Testnet is not producing blocks right now.");
   if (/paused/.test(text)) return no("Paused", "The bundler is paused.");
   if (/used up/.test(text)) return no("Used up", "Today's sponsorship budget is used up. More is available within 24 hours.");
   if (/new accounts a day/.test(text)) return no(`Limit of ${most}`, `Limit of ${most} new accounts a day per IP address reached. More are possible within 24 hours.`);
@@ -236,7 +240,7 @@ function stop(kind, id, no, then = nothing[kind]) {
   say(card.says);
 }
 
-// ---- The account
+// The account
 
 const kit = import(get("[data-kit]").dataset.kit);
 kit.catch(() => {}); // told when it is needed
@@ -297,7 +301,7 @@ async function name(value) {
   at("mark").replaceWith(body.firstElementChild);
 }
 
-// ---- The call: the account claims kUSDC and swaps some for kUSDT. The next
+// The call: the account claims kUSDC and swaps some for kUSDT. The next
 // call swaps back, the one after that swaps again.
 
 const kUSDC = "0x5c903c36e3fa2620c3ac55da38a9e794a5acab67", kUSDT = "0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c";
@@ -351,16 +355,16 @@ function reverted(error) {
 function deed(data) {
   const [, sum, from] = data.match(/38ed1739(\w{64})\w{344}(\w{40})/) || [];
   if (!sum) return data.includes(note()[0].data.slice(2)) ? `Sends the message “${message}”.` : "A call from this account.";
-  const swaps = `${amount("0x" + sum)} ${"0x" + from == kUSDC ? "kUSDC for kUSDT" : "kUSDT for kUSDC"} on Uniswap V2.`;
+  const swaps = `${amount("0x" + sum)} ${"0x" + from == kUSDC ? "kUSDC for kUSDT" : "kUSDT for kUSDC"}.`;
   return (data.includes(faucet.slice(2)) ? "Claims 25 kUSDC and swaps " : "Swaps ") + swaps;
 }
 
-// ---- An operation
+// An operation
 
 async function run(kind) {
   const card = cards[kind];
   clear(card);
-  if (kind == "call") card.text = called ? "Swaps on Uniswap V2." : firstCall; // until its data says more
+  if (kind == "call") card.text = called ? "Swaps between kUSDC and kUSDT." : firstCall; // until its data says more
   card.began = Date.now();
   label(kind);
   [busy, notice, wrong] = [kind, "", false];
@@ -371,7 +375,9 @@ async function run(kind) {
     const m = await ask(card, id, start);
     if (file && await ask(card, id, () => went(kind))) return await resume();
     let ms = performance.now();
-    const key = kind == "call" || kind == "create" && file ? null : m.generate();
+    // A replacement that failed has left a file with the next key: that key is used again.
+    const left = kind == "replace" && [...held].find(([id, of]) => saved.has(id) && of.account == address && of.epoch == number);
+    const key = left ? m.fromSeed(toBytes(left[1].mldsaSeed)) : kind == "call" || kind == "create" && file ? null : m.generate();
     card.next = key && kind == "create" ? m.keyFile({ key }) : file;
     const next = key ? hold(m, key, card.next) : hash;
     ms = performance.now() - ms;
@@ -409,7 +415,7 @@ async function run(kind) {
     done(card, id, signed(number), ms);
     write(drawing(card), toBytes(op.signature.slice(2)));
     // The file of the next key comes before the operation that puts it in use.
-    if (kind == "replace" && saved.has(hash)) save(next, number + 1);
+    if (kind == "replace" && saved.has(hash) && !saved.has(next)) save(next, number + 1);
   } catch (error) {
     card.retry = () => run(kind);
     return stop(kind, id, refusal(error));
@@ -563,7 +569,7 @@ function leave() {
   }
 }
 
-// ---- An account that was there before the page: from the index, without the
+// An account that was there before the page: from the index, without the
 // times that only the page that sent its operations has.
 
 async function recall(nonce) {
@@ -573,7 +579,6 @@ async function recall(nonce) {
     if (!nonce || operations.some((o) => o.nonce == nonce)) break;
     await sleep(3000);
   }
-  busy = "";
   for (const card of Object.values(cards)) if (!card.op) clear(card);
   // A replacement calls the factory too, for the contract of the new key.
   const { accountFactory } = await kit, kindOf = (o) => o.factory ? "create" : o.call?.to?.includes(accountFactory.toLowerCase()) ? "replace" : "call";
@@ -586,6 +591,7 @@ async function recall(nonce) {
   }
   for (const [kind, { o, by }] of Object.entries(latest)) present(kind, (await api("operations/" + o.userOpHash)).operations[0], by);
   open(operations.length ? kindOf(operations[0]) : "create");
+  busy = "";
   show();
 }
 
@@ -610,11 +616,11 @@ function present(kind, op, by) {
   }
 }
 
-// ---- Key files
+// Key files
 
 function save(id = hash, n = number) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(held.get(id), null, 2) + "\n"], { type: "application/json" }));
-  element("a", "", { href: url, download: `cupel-${address.slice(0, 10)}-key-${n}.json` }).click();
+  element("a", "", { href: url, download: `opermit-${address.slice(0, 10)}-key-${n}.json` }).click();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
   saved.add(id);
   show();
@@ -628,13 +634,18 @@ function tell(text, bad = false) {
 }
 
 async function read(chosen) {
-  let of;
+  let why = "The page did not load completely. Reload it.";
+  busy = "read"; // a call made now would be lost under the earlier ones
+  if (wrong) [notice, wrong] = ["", false];
+  show();
   try {
     const m = await start();
-    if (chosen.size > 8192) throw new Error();
-    of = m.readKeyFile(await chosen.text());
+    why = "This is not a key file for an account on QMS Testnet.";
+    const of = m.readKeyFile(chosen.size > 8192 ? "" : await chosen.text());
     if (of.chainId != m.qms.id) throw new Error();
+    why = "This file holds no private key. Use mldsa44.mjs with its signer.";
     const id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
+    why = "No response from the network. Open the file again.";
     saved.add(id);
     if (address != of.account) {
       leave();
@@ -642,11 +653,14 @@ async function read(chosen) {
     }
     await visit();
     if (!exists) use(id); // it was saved before the account was created
-    else if (hash != id) return tell(`This file does not hold the current key, key ${number}.`, true);
+    else if (hash != id) return tell(`This file holds another key. Open the file of key ${number}.`, true);
     tell("");
     say(`Account ${short(address)}, key ${number} opened`);
   } catch (error) {
-    tell(of ? "No response from the network. Open the file again." : "This is not a key file for an account on QMS Testnet.", true);
+    tell(/ECDSA/.test(error.message) ? "This account has an ECDSA key as well. Use opermit-account." : why, true);
+  } finally {
+    busy = "";
+    show();
   }
 }
 
@@ -656,7 +670,7 @@ async function visit() {
   if (exists) await recall();
 }
 
-// ---- The buttons
+// The buttons
 
 at("next").addEventListener("click", () => {
   if (busy) return;
@@ -689,8 +703,13 @@ setInterval(() => {
   show();
 }, 1000);
 if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) {
+  busy = "read";
   name(location.hash.slice(1)).then(visit)
-    .then(() => tell(exists ? "The key is no longer in this page. Open its key file to use the account." : "This account does not exist yet. Open its key file to create it."))
-    .catch(() => tell("No response from the network.", true));
+    .then(() => tell(exists ? `The private key is no longer in this page. Open the file of key ${number}.` : "This account does not exist yet. Open its key file to create it."))
+    .catch(() => tell("No response from the network.", true))
+    .finally(() => {
+      busy = "";
+      show();
+    });
 }
 show();

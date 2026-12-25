@@ -19,10 +19,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/Huginn-Tech/cupel/internal/aa"
-	"github.com/Huginn-Tech/cupel/internal/bundle"
-	"github.com/Huginn-Tech/cupel/internal/eth"
-	"github.com/Huginn-Tech/cupel/internal/store"
+	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
+	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
 // The pages of one operation, one bundle transaction and one block.
@@ -91,7 +91,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if len(ops) > 1 {
+	if len(ops) > 1 && ops[0].EntryPoint == p.EntryPoint {
 		p.Attempts = ops
 		slices.SortStableFunc(p.Attempts, func(a, b store.Op) int { return cmp.Compare(a.Block, b.Block) })
 	}
@@ -106,7 +106,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(p.UserOp, &p.Fields)
 	s.render(w, r, http.StatusOK, "op", page{
-		Title: "Operation " + short(p.Hash) + " · Cupel", Heading: "User operation", Menu: "Operations", Description: p.Description(), Data: p, Status: status,
+		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "Operations", Description: p.Description(), Data: p, Status: status,
 	})
 }
 
@@ -368,10 +368,10 @@ func (p opPage) Precompiles() []aa.CallStat {
 	return all
 }
 
-// bothSigned reports whether ecrecover checked a second signature beside the
+// bothSigned reports whether a precompile checked an ECDSA signature beside the
 // one of the verifier.
 func bothSigned(o store.Op) bool {
-	return o.Verifier != "" && slices.ContainsFunc(o.ValidationCalls, func(c aa.CallStat) bool { return c.Name == "ecrecover" && c.To != "" })
+	return o.Verifier != "" && slices.ContainsFunc(o.ValidationCalls, func(c aa.CallStat) bool { return (c.Name == "ecrecover" || c.Name == "p256verify") && c.To != "" })
 }
 
 const accountCode = `<span class="dim" data-tip="No separate verifier contract was called">Account code</span>`
@@ -409,9 +409,14 @@ func (p opPage) Checked() template.HTML {
 // Minute is the time without its seconds, for a narrow place.
 func (p opPage) Minute() string { return p.Time.UTC().Format("2 Jan 2006, 15:04 UTC") }
 
+// drawnBytes is where a signature is too large to be drawn.
+const drawnBytes = 9000
+
 // Drawn reports whether the signature has a place of its own: a short one is a
 // line among the facts.
-func (p opPage) Drawn() bool { return p.SignatureBytes > longSignature && p.SignatureBytes < 9000 }
+func (p opPage) Drawn() bool {
+	return p.SignatureBytes > longSignature && p.SignatureBytes < drawnBytes
+}
 
 // SignatureData is what the canvas draws.
 func (p opPage) SignatureData() string {
@@ -447,10 +452,15 @@ func (g gasRow) Bar() template.HTML {
 	if g.Call != nil {
 		tone += " thin"
 	}
-	return drawBar(g.Used, g.Of, tone) + `<span class="vh">` + template.HTML(g.Share()) + `</span>`
+	return drawBar(g.Used, g.Of, tone) + `<span class="vh">` + template.HTML(template.HTMLEscapeString(g.Share())) + `</span>`
 }
 
-func (g gasRow) Share() string { return pct(float64(g.Used), float64(g.Of)) }
+func (g gasRow) Share() string {
+	if g.Used > 0 && float64(g.Used)/float64(g.Of) < 0.0005 {
+		return "<0.1%"
+	}
+	return pct(float64(g.Used), float64(g.Of))
+}
 
 func (g gasRow) OfLimit() string { return pct(float64(g.Used), float64(g.Limit)) }
 
@@ -688,7 +698,7 @@ type waitPage struct {
 
 func (s *server) waiting(w http.ResponseWriter, r *http.Request, code int, p waitPage) {
 	s.render(w, r, code, "pending", page{
-		Title: "Operation " + short(p.Hash) + " · Cupel", Heading: "User operation", Menu: "Operations", Data: p,
+		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "Operations", Data: p,
 	})
 }
 
@@ -705,8 +715,6 @@ func (p waitPage) Refusal() *aa.Reason {
 		return &aa.Reason{Label: "Replaced by a later operation", Meaning: "The account sent another operation with the same nonce and a higher fee."}
 	case reason == "expires too soon":
 		return &aa.Reason{Label: "Not included within its validity period"}
-	case strings.HasPrefix(reason, "0x") && strings.HasSuffix(reason, " is banned"), reason == "the node rejected its transaction":
-		return &aa.Reason{Label: "Rejected by the bundler"}
 	}
 	if known := aa.ReasonOf(aa.Reverted, p.Accepted.Reason); known.Meaning != "" {
 		return &aa.Reason{Label: strings.TrimSuffix(known.Meaning, ".")}
@@ -714,7 +722,7 @@ func (p waitPage) Refusal() *aa.Reason {
 	if p.Accepted.State == store.Failed {
 		return &aa.Reason{Label: "Bundle reverted"}
 	}
-	return &aa.Reason{Label: "Validation failed"}
+	return &aa.Reason{Label: "Rejected by the bundler"}
 }
 
 // group is the operations of a bundle or of a block, with their sums.
@@ -800,7 +808,7 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "tx", page{
-		Title: "Bundle " + short(hash) + " · Cupel", Heading: "Bundle transaction", Menu: "Operations",
+		Title: "Bundle " + short(hash) + " · Opermit", Heading: "Bundle transaction", Menu: "Operations",
 		Data: p, Status: status,
 	})
 }
@@ -855,7 +863,7 @@ func (s *server) block(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "block", page{
-		Title: "Block " + num(number) + " · Cupel", Heading: "Block " + num(number), Menu: "Operations", Data: p, Status: status,
+		Title: "Block " + num(number) + " · Opermit", Heading: "Block " + num(number), Menu: "Operations", Data: p, Status: status,
 	})
 }
 
