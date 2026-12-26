@@ -107,7 +107,7 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	d.Totals = totals(d.Overview)
 	d.drawPayers()
 
-	ops, err := s.db.List(ctx, store.Filter{}, maxDots+1)
+	ops, err := s.db.List(ctx, store.Filter{}, 100)
 	if err != nil {
 		return nil, err
 	}
@@ -118,9 +118,11 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
 		d.receipt = ops[i].Hash
 	}
-	if err := s.drawActivity(ctx, d, ops, now); err != nil {
+	hours, err := s.db.Hours(ctx)
+	if err != nil {
 		return nil, err
 	}
+	d.Days, d.Hours = drawFlow(hours, now, store.Days), drawFlow(hours, now, 0)
 
 	sizes, err := s.sizes(ctx, status)
 	if err != nil {
@@ -203,34 +205,6 @@ func (d *homeData) drawPayers() {
 		label = "operation"
 	}
 	d.Payers = drawRing(112, 12, label, parts)
-}
-
-// drawActivity draws both periods. ops are the newest ones; when a period has
-// more of them than a chart has dots, it is drawn from counts.
-func (s *server) drawActivity(ctx context.Context, d *homeData, ops []store.Op, now time.Time) error {
-	marks := make([]activityOp, len(ops))
-	for i, o := range ops {
-		marks[i] = activityMark(o)
-	}
-	since := func(t time.Time) []activityOp {
-		n := slices.IndexFunc(marks, func(m activityOp) bool { return m.Time.Before(t) })
-		if n < 0 {
-			n = len(marks)
-		}
-		return marks[:n]
-	}
-	a := activity{Now: now, Width: 770, Phone: 308, Height: 198, List: "/operations?day=", Days: store.Days}
-	a.Marks = since(now.Truncate(24*time.Hour).AddDate(0, 0, 1-store.Days))
-	if len(a.Marks) > maxDots {
-		var err error
-		if a.Counts, err = s.db.Hours(ctx); err != nil {
-			return err
-		}
-	}
-	d.Days = a.Draw()
-	a.Days, a.Phone, a.Marks = 0, 0, since(now.Add(-24*time.Hour))
-	d.Hours = a.Draw()
-	return nil
 }
 
 // shortSignature is the most bytes of one that is not post-quantum.

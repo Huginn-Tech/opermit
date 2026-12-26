@@ -83,11 +83,51 @@
 .trend .cols svg:last-child:not(.none) { background: var(--s1); }
 @container (max-width: 33.9px) { .trend .cols svg { width: 3px; } }
 
-/* Activity: one dot per operation, or one column per day. The classes say how
-   large the dots are (p), how many stand side by side (x), and that the
-   failures stand above the total (up). */
+/* Activity of the home page: a column for each day or hour. The number, the
+   column and the date are one link, its ground is the whole slot. */
+.flow {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  height: 220px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.flow::after { position: absolute; inset: auto 0 21px; height: 1px; background: var(--line2); content: ""; }
+.slot { position: relative; }
+.slot, .slot > :not(.d) { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; color: var(--ink2); }
+.slot > :not(.d)::before { position: absolute; inset: 0 4px -2px; border-radius: 4px; content: ""; }
+.slot > :hover::before { background: var(--sunk); }
+.slot :focus-visible { outline: 0; }
+.slot :focus-visible::before { outline: 2px solid var(--link); }
+.slot > * > * { position: relative; }
+.slot b { margin-bottom: 3px; font-weight: 400; line-height: 14px; font-variant-numeric: tabular-nums; }
+.slot .lead b { color: var(--ink); font-weight: 500; }
+.slot svg { width: 20px; border-radius: 2px 2px 0 0; overflow: hidden; }
+.slot .d { height: 22px; color: var(--ink3); line-height: 29px; }
+.slot a:hover .d { color: var(--link); text-decoration: underline; }
+.by-hour svg { width: 14px; }
+.by-hour .slot > ::before { inset-inline: 2px; }
+.flow .pq { fill: var(--g1); }
+.flow .ec { fill: var(--g2); }
+.flow .bad, .key .bad { fill: var(--bad); }
+.key .cut { fill: var(--sheet); }
+.key svg.sq { background: none; }
+@media (max-width: 860px) { .by-day .slot:nth-last-child(n + 8) { display: none; } }
+@media (max-width: 767px) {
+  .by-hour svg { width: 8px; }
+  .by-hour .slot > ::before { inset-inline: 0; }
+  .by-hour.tens a:not(.lead) b, .by-hour.tens span:not(.lead) > b { display: none; }
+  .by-hour .slot:nth-child(odd) .d { visibility: hidden; }
+}
+@media (forced-colors: active) { .slot svg, .key .sq { forced-color-adjust: none; } }
+@media print { .key .sq { print-color-adjust: exact; } }
+
+/* Activity of an address: one dot per operation, or one column per day. The
+   classes say how large the dots are (p), how many stand side by side (x), and
+   that the failures stand above the total (up). */
 .dots { height: 162px; }
-.dots.wide { height: 220px; }
 .dots .plot { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); height: 100%; min-width: 290px; direction: ltr; }
 .day { --w: calc(var(--p) * var(--x)); position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; }
 .many .day { --w: min(30px, 100% - 14px); }
@@ -118,8 +158,8 @@
 .day :is(b, i, .stack, .d) { position: relative; pointer-events: none; }
 .day a.n ~ .d { color: var(--ink2); }
 .day a.n:hover ~ .d { color: var(--link); text-decoration: underline; }
-:is(.many, .mid) .day .n { justify-content: center; align-items: center; }
-:is(.many, .mid) .day .d { display: flex; justify-content: center; white-space: pre; }
+.many .day .n { justify-content: center; align-items: center; }
+.many .day .d { display: flex; justify-content: center; white-space: pre; }
 
 .stack { display: flex; flex-wrap: wrap-reverse; align-content: flex-start; width: var(--w); }
 .stack a { display: grid; place-items: center; width: var(--p); height: var(--p); pointer-events: auto; }
@@ -150,45 +190,21 @@
 .x6 { --x: 6; }
 .x7 { --x: 7; }
 .up { --n: column-reverse; }
-/* q, y and vp are the same where the last seven days stand alone: fourteen
-   would touch each other */
-@media (max-width: 860px) {
-  .few { --n: row; --in: initial; }
-  .few .plot { min-width: 0; }
-  .few .day:nth-last-child(n + 8) { display: none; }
-  .q10 { --p: 10px; --o: 8px; }
-  .q9 { --p: 9px; --o: 7px; }
-  .q8 { --p: 8px; --o: 6px; --in: var(--sheet); }
-  .q7 { --p: 7px; --o: 5.5px; --in: var(--sheet); }
-  .q6 { --p: 6px; --o: 5px; --in: var(--sheet); }
-  .q5 { --p: 5px; --o: 4px; --in: var(--sheet); }
-  .y1 { --x: 1; }
-  .y2 { --x: 2; }
-  .y3 { --x: 3; }
-  .y4 { --x: 4; }
-  .y5 { --x: 5; }
-  .y6 { --x: 6; }
-  .y7 { --x: 7; }
-  .vp { --n: column-reverse; }
-}
 /* narrower than its days can be, the chart scrolls and begins at today, whose
    name reaches a little beyond its day */
-.mid .plot { min-width: 640px; }
-@media (max-width: 767px) {
-  .dots { padding-right: 4px; }
-  .dots:not(.few) { overflow: auto hidden; direction: rtl; }
-}
+@media (max-width: 767px) { .dots { padding-right: 4px; overflow: auto hidden; direction: rtl; } }
 @media (max-width: 374px) { .day .d small { display: none; } }
 /* six whole days of seven, twelve of fourteen */
-@media (max-width: 344px) { .dots:not(.wide) .plot { min-width: calc(100% * 7 / 6); } }
+@media (max-width: 344px) { .dots .plot { min-width: calc(100% * 7 / 6); } }
 
 .key { display: flex; gap: 18px; color: var(--ink2); font-size: 13px; white-space: nowrap; }
 .key li { display: flex; align-items: center; white-space: pre; }
-.key .t { color: var(--ink3); }
 .key .fl { padding-left: 18px; border-left: 1px solid var(--line2); }
 .key span + span { display: none; }
 .key .sq { width: 10px; height: 10px; margin-right: 8px; border-radius: 2px; background: var(--s2); }
 .key .sq.no { background: var(--bad-bg); box-shadow: inset 0 0 0 1.5px var(--bad); }
+.key .sq.pq { background: var(--g1); }
+.key .sq.ec { background: var(--g2); }
 .key .median { width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: var(--v2); }
 .key .range { width: 20px; height: 3px; margin-right: 8px; border-radius: 1.5px; background: var(--v2); }
 .key .limit { width: 1px; height: 14px; margin-right: 8px; background: var(--line2); }

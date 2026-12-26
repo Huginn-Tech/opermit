@@ -5,6 +5,7 @@ import (
 	"html/template"
 	"io"
 	"math"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -130,11 +131,65 @@ func TestActivitySlots(t *testing.T) {
 	if got := strings.Join(order, " "); got != "dear cheap unknown failed" {
 		t.Errorf("order %s", got)
 	}
-	hours := activity{Now: now, Marks: []activityOp{
-		{Time: now.Add(-24 * time.Hour)}, {Time: now.Add(-24*time.Hour + time.Second)}, {Time: now},
-	}}.slots()
-	if len(hours) != 25 || hours[0].Ops != 1 || hours[24].Ops != 1 {
-		t.Errorf("hours %+v", hours)
+}
+
+func TestFlow(t *testing.T) {
+	now := time.Date(2026, 12, 26, 6, 13, 0, 0, time.UTC)
+	hour := func(back, ops, pq, failed, reverted int, recent bool) store.Hour {
+		at := now.Truncate(time.Hour).Add(-time.Duration(back) * time.Hour)
+		return store.Hour{Outcomes: store.Outcomes{Time: at, Ops: ops, Failed: failed, Reverted: reverted}, PostQuantum: pq, Recent: recent}
+	}
+	hours := []store.Hour{hour(13*24, 9, 9, 0, 0, false), hour(8*24, 80, 51, 1, 20, false), hour(24, 2, 2, 0, 0, false), hour(24, 1, 1, 0, 0, true), hour(0, 5, 4, 0, 1, true)}
+	for days, wants := range map[int][]string{
+		14: {
+			`href="/operations?day=2026-12-18"`, `class="lead"`, ">13 Dec<", `>20<span class="brief"> Dec</span>`, ">Today<", "26 Dec, 6h 13m of 24h, UTC",
+			"18 Dec\n80 operations\n51 post-quantum, 8 ECDSA\n1 failed, 20 reverted\"", "25 Dec\n3 operations\n3 post-quantum\"",
+			// 8 of 97 successful ones in all, 1 of 8 in the last seven days
+			`Post-quantum</span><b class="long">67</b><b class="brief">7</b>`, `<b class="long">8</b><b class="brief">0</b>`, `<b class="long">22</b><b class="brief">1</b>`,
+		},
+		0: {">26 Dec<", ">06:00<", "26 Dec, 06:00 to 07:00 UTC\n5 operations\n4 post-quantum\n1 reverted\"", "25 Dec, 06:00 to 07:00 UTC\n1 operation\n", `<b class="long">5</b>`},
+	} {
+		c := drawFlow(hours, now, days)
+		wellFormed(t, c.HTML)
+		wellFormed(t, c.Key)
+		for _, want := range wants {
+			if !strings.Contains(string(c.HTML+c.Key), want) {
+				t.Errorf("%d days: no %q in %s%s", days, want, c.Key, c.HTML)
+			}
+		}
+		if other := drawFlow(append(hours, store.Hour{Outcomes: store.Outcomes{Time: now, Ops: 1}, Unnamed: true, Recent: true}), now, days); strings.Contains(string(other.HTML+other.Key), "ECDSA") {
+			t.Errorf("an unknown signature is named ECDSA: %s", other.Key)
+		}
+		if empty := string(drawFlow(nil, now, days).HTML); strings.Contains(empty, "NaN") || strings.Contains(empty, "<svg") {
+			t.Errorf("empty: %s", empty)
+		}
+	}
+}
+
+// The parts of a column fill it, and each that has an operation is seen.
+func TestStacked(t *testing.T) {
+	for _, c := range []struct {
+		pq, ec, bad, most int
+		want              string
+	}{
+		{8, 8, 1, 289, "10: bad 2, ec 4, pq 3"},
+		{51, 8, 21, 289, "46: bad 12, ec 4, pq 28"},
+		{0, 0, 3, 3, "166: bad 166"},
+		{1, 0, 0, 289, "2: pq 2"},
+		{100_000, 1, 1, 100_002, "166: bad 2, ec 1, pq 161"},
+		{0, 5, 1, 289, "3: bad 1, ec 2"},
+	} {
+		svg := stacked(store.Hour{Outcomes: store.Outcomes{Ops: c.pq + c.ec + c.bad, Failed: c.bad}, PostQuantum: c.pq}, c.most, "")
+		got := regexp.MustCompile(`^<svg height="(\d+)">`).FindStringSubmatch(svg)[1] + ":"
+		for i, r := range regexp.MustCompile(`class="(\w+)" y="\d+" width="100%" height="(\d+)"`).FindAllStringSubmatch(svg, -1) {
+			if i > 0 {
+				got += ","
+			}
+			got += " " + r[1] + " " + r[2]
+		}
+		if got != c.want {
+			t.Errorf("%+v: got %s", c, got)
+		}
 	}
 }
 
@@ -162,10 +217,9 @@ func TestActivityDraw(t *testing.T) {
 		t.Error("today has no link or no hour")
 	}
 
-	home.Phone = 308
-	for _, want := range []string{" few q8 y4", ">9<small> Dec</small>", `>16<small class="brief"> Dec</small>`, ">Today<", "80 operations in 7 days"} {
-		if svg = string(home.Draw().HTML); !strings.Contains(svg, want) {
-			t.Errorf("a phone: no %s in %s", want, svg)
+	for _, want := range []string{">9<small> Dec</small>", ">Today<", "80 operations in 14 days"} {
+		if !strings.Contains(svg, want) {
+			t.Errorf("no %s in %s", want, svg)
 		}
 	}
 
@@ -182,12 +236,10 @@ func TestActivityDraw(t *testing.T) {
 		t.Errorf("100,000 operations: %d bytes, %s", len(svg), svg)
 	}
 
-	for _, days := range []int{0, 14} {
-		c = activity{Now: now, Days: days, Width: 354, Height: 140}.Draw()
-		wellFormed(t, c.HTML)
-		if strings.Contains(string(c.HTML), "NaN") || !strings.Contains(string(c.HTML), "0 operations in") {
-			t.Errorf("empty: %s", c.HTML)
-		}
+	c = activity{Now: now, Days: 14, Width: 354, Height: 140}.Draw()
+	wellFormed(t, c.HTML)
+	if strings.Contains(string(c.HTML), "NaN") || !strings.Contains(string(c.HTML), "0 operations in") {
+		t.Errorf("empty: %s", c.HTML)
 	}
 }
 

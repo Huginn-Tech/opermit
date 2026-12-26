@@ -59,9 +59,7 @@ func TestListsAreEscaped(t *testing.T) {
 			Reasons: []reasonRow{{Reason: &aa.Reason{Raw: evil, Label: evil, Meaning: evil}, Href: "/operations?reason=" + url.QueryEscape(evil)}}}
 		home.Totals = totals(home.Overview)
 		home.drawPayers()
-		if err := s.drawActivity(context.Background(), home, []store.Op{o}, time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
+		home.Days, home.Hours = drawFlow(nil, time.Now(), store.Days), drawFlow(nil, time.Now(), 0)
 		clean(t, "home, "+outcome, drawn(t, s, "home", homePage{homeData: home, Host: evil, Calls: apiCalls("https://"+evil, evil)}))
 
 		for role := range addressRoles {

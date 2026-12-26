@@ -511,14 +511,38 @@ type Outcomes struct {
 
 func (o Outcomes) Bad() int { return o.Failed + o.Reverted }
 
+// Hour is one hour of the index. The one that began 24 hours ago comes twice,
+// for its operations before and after that moment.
+type Hour struct {
+	Outcomes
+	PostQuantum int  // of the successful ones: with a signature of a known scheme
+	Unnamed     bool // one of the others is not known to be ECDSA
+	Recent      bool
+}
+
+// Rest is the successful ones without a signature of a known scheme.
+func (h Hour) Rest() int { return h.Ops - h.Bad() - h.PostQuantum }
+
+// Add counts the operations of another hour with these.
+func (h *Hour) Add(other Hour) {
+	h.Ops += other.Ops
+	h.Failed += other.Failed
+	h.Reverted += other.Reverted
+	h.PostQuantum += other.PostQuantum
+	h.Unnamed = h.Unnamed || other.Unnamed
+}
+
 // Hours returns the hours of the last days, oldest first, without empty ones.
-func (db *DB) Hours(ctx context.Context) ([]Outcomes, error) {
+func (db *DB) Hours(ctx context.Context) ([]Hour, error) {
 	rows, err := db.site.Query(ctx, `
 select date_trunc('hour', b.block_time, 'utc'), count(*)::int,
-       count(*) filter (where o.outcome = 'failed')::int, count(*) filter (where o.outcome = 'reverted')::int
-from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1 order by 1`, db.firstDay())
+       count(*) filter (where o.outcome = 'failed')::int, count(*) filter (where o.outcome = 'reverted')::int,
+       count(o.scheme) filter (where o.outcome not in ('failed', 'reverted'))::int,
+       coalesce(bool_or(o.scheme is null and (o.signature_bytes > 200 or not o.validation_calls @? '$[*] ? (@.name == "ecrecover" || @.name == "p256verify")'))
+         filter (where o.outcome not in ('failed', 'reverted')), false), b.block_time > $2
+from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1, 7 order by 1`, db.firstDay(), db.now().Add(-24*time.Hour))
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[Outcomes])
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Hour])
 }

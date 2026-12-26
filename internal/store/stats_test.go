@@ -92,12 +92,22 @@ func TestStats(t *testing.T) {
 		t.Errorf("reasons: %+v, %v", reasons, err)
 	}
 	hours, err := db.Hours(ctx)
-	ops, bad := 0, 0
+	var sum Hour
 	for _, h := range hours {
-		ops, bad = ops+h.Ops, bad+h.Failed+h.Reverted
+		sum.Add(h)
 	}
-	if err != nil || ops != 4 || bad != 2 {
+	if want := (Hour{Outcomes: Outcomes{Ops: 4, Failed: 1, Reverted: 1}, PostQuantum: 1}); err != nil || sum != want {
 		t.Errorf("hours: %+v, %v", hours, err)
+	}
+
+	if _, err := db.pool.Exec(ctx, `update ops set signature_bytes = 700 where tx_hash = '0x1'`); err != nil {
+		t.Fatal(err)
+	}
+	if hours, err = db.Hours(ctx); err != nil || !slices.ContainsFunc(hours, func(h Hour) bool { return h.Unnamed }) {
+		t.Errorf("a long signature without a known scheme: %+v, %v", hours, err)
+	}
+	if _, err := db.pool.Exec(ctx, `update ops set signature_bytes = 65 where tx_hash = '0x1'`); err != nil {
+		t.Fatal(err)
 	}
 
 	// Reported gas does not bend the figures: one operation says it used a

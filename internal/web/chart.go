@@ -286,7 +286,156 @@ func (s gasScale) Lane(low, median, high int64) template.HTML {
 	return template.HTML(b.String())
 }
 
-// maxDots is the most operations a chart shows one by one.
+// drawFlow is the operations of the last days, or of the last 24 hours when days
+// is 0: one column each, post-quantum at the bottom and failures on top. The key
+// counts what is shown, on a phone the last seven days.
+func drawFlow(hours []store.Hour, now time.Time, days int) activityChart {
+	n, step, by, few := days, 24*time.Hour, "day", 7
+	if days == 0 {
+		n, step, by, few = 25, time.Hour, "hour", 25 // 24 hours reach into 25 of them
+	}
+	first := now.UTC().Truncate(step).Add(-step * time.Duration(n-1))
+	slots, most := make([]store.Hour, n), 4
+	rest, restTip := "ECDSA", "an ECDSA"
+	for _, h := range hours {
+		if i := slotOf(h.Time, first, step); i >= 0 && i < n && (days > 0 || h.Recent) {
+			slots[i].Add(h)
+			most = max(most, slots[i].Ops)
+			if h.Unnamed {
+				rest, restTip = "Other", "another"
+			}
+		}
+	}
+
+	class, hatch := "flow by-"+by, `<rect width="100%" height="100%" fill="url(#hatch-`+by+`)"/>`
+	if most > 9 {
+		class += " tens"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, `<div class="%s" role="group" aria-label="Operations by %s">`, class, by)
+	for i, s := range slots {
+		at, last := first.Add(step*time.Duration(i)), i == n-1
+		name, date := day(at), at.Format("15:04")
+		switch {
+		case days == 0:
+			name += at.Format(", 15:04 to ") + at.Add(step).Format("15:04 UTC")
+			if at.Hour() == 0 {
+				date = day(at)
+			} else if at.Hour()%3 != 0 {
+				date = ""
+			}
+		case last:
+			gone := now.Sub(at)
+			name += fmt.Sprintf(", %dh %02dm of 24h, UTC", int(gone.Hours()), int(gone.Minutes())%60)
+			date = "Today"
+		case i == 0 || at.Day() == 1:
+			date = day(at)
+		default:
+			date = strconv.Itoa(at.Day())
+			if i == n-few { // the first one there
+				date += `<span class="brief">` + at.Format(" Jan") + "</span>"
+			}
+		}
+		b.WriteString(`<div class="slot">`)
+		date = `<span class="d" aria-hidden="true">` + date + "</span>"
+		if s.Ops == 0 {
+			b.WriteString(date + "</div>")
+			continue
+		}
+		open, end := `<span role="img" tabindex="0"`, "</span>"
+		if days > 0 {
+			open, end = `<a href="/operations?day=`+at.Format("2006-01-02")+`"`, "</a>"
+		}
+		if s.Ops == most || last && days > 0 {
+			open += ` class="lead"`
+		}
+		b.WriteString(open + " data-tips" + told(name+"\n"+plural(s.Ops, "operation")+split("post-quantum", s.PostQuantum, rest, s.Rest())+split("failed", s.Failed, "reverted", s.Reverted)) +
+			"><b>" + layout{short: days == 0}.write(s.Ops) + "</b>" + stacked(s, most, hatch) + date + end + "</div>")
+	}
+	b.WriteString("</div>")
+
+	var all, late store.Hour
+	for i, s := range slots {
+		all.Add(s)
+		if i >= n-few {
+			late.Add(s)
+		}
+	}
+	key := `<ul class="key">`
+	for _, k := range []struct {
+		mark, name, tip string
+		all, late       int
+	}{
+		{`<i class="sq pq"></i>`, "Post-quantum", "Successful, with an " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", all.PostQuantum, late.PostQuantum},
+		{`<i class="sq ec"></i>`, rest, "Successful, with " + restTip + " signature", all.Rest(), late.Rest()},
+		// the pattern is here because one inside a hidden column does not draw
+		{`<svg class="sq"><pattern id="hatch-` + by + `" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="cut" width="1.5" height="4"/></pattern><rect class="bad" width="100%" height="100%"/>` + hatch + "</svg>", "Failed or reverted", "With any signature", all.Bad(), late.Bad()},
+	} {
+		key += "<li>" + k.mark + `<span data-tip="` + k.tip + `">` + k.name + `</span><b class="long">` + num(k.all) + `</b><b class="brief">` + num(k.late) + "</b></li>"
+	}
+	c := activityChart{Note: "Operations by " + by, Tip: "An operation sent in two bundles counts twice", HTML: template.HTML(b.String()), Key: template.HTML(key + "</ul>")}
+	if days == 0 {
+		c.Note += ", UTC"
+	}
+	return c
+}
+
+// split is a line of a tooltip with the parts that are not 0.
+func split(one string, n int, other string, m int) string {
+	switch {
+	case n > 0 && m > 0:
+		return "\n" + num(n) + " " + one + ", " + num(m) + " " + other
+	case n > 0:
+		return "\n" + num(n) + " " + one
+	case m > 0:
+		return "\n" + num(m) + " " + other
+	}
+	return ""
+}
+
+// stacked is one column in whole pixels, as high as its part of most. In one of
+// 8 px or more failures get at least 2, so that a single one is seen. From 6 px
+// on they are hatched: red and green can look the same.
+func stacked(s store.Hour, most int, hatch string) string {
+	const top = 166
+	part := func(n, of, height int) int { return int(math.Round(float64(n) / float64(of) * float64(height))) }
+	height := max(2, part(s.Ops, most, top))
+	bad, gap, seam, good := 0, 0, 0, s.Ops-s.Bad()
+	switch {
+	case good == 0:
+		bad = height
+	case s.Bad() > 0 && height >= 8:
+		bad, gap = min(height-2, max(2, part(s.Bad(), most, top))), 1
+	case s.Bad() > 0:
+		bad = min(height-1, max(1, part(s.Bad(), most, top)))
+	}
+	rest := height - bad - gap
+	if height >= 24 && s.PostQuantum > 0 && s.Rest() > 0 {
+		seam = 1
+	}
+	ec := 0
+	if s.Rest() > 0 {
+		if ec = rest; s.PostQuantum > 0 {
+			ec = min(rest-seam-1, max(1, part(s.Rest(), good, rest-seam)))
+		}
+	}
+	out, y := fmt.Sprintf(`<svg height="%d">`, height), 0
+	for _, r := range []struct {
+		class       string
+		height, gap int
+	}{{"bad", bad, gap}, {"ec", ec, seam}, {"pq", rest - ec - seam, 0}} {
+		if r.height > 0 {
+			out += fmt.Sprintf(`<rect class="%s" y="%d" width="100%%" height="%d"/>`, r.class, y, r.height)
+		}
+		y += r.height + r.gap
+	}
+	if bad >= 6 {
+		out += fmt.Sprintf(`<svg height="%d">%s</svg>`, bad, hatch)
+	}
+	return out + "</svg>"
+}
+
+// maxDots is the most operations the chart of an address shows one by one.
 const maxDots = 1000
 
 // activityOp is one operation in the activity chart.
@@ -322,15 +471,12 @@ func (m activityOp) level() int {
 	return level
 }
 
-// activity is the operations of some days, or of the last 24 hours when Days
-// is 0. Marks has all of them. When these are more than maxDots, Counts is
-// read in their place.
+// activity is the operations of an address in some days. Marks has all of them.
+// When these are more than maxDots, Counts is read in their place.
 type activity struct {
 	Now           time.Time
 	Days          int
-	Width, Height int  // the least width the chart is laid out for
-	Phone         int  // the same where only the last seven days have room, 0 when all have
-	Card          bool // in a third of the page
+	Width, Height int // the least width the chart is laid out for
 	Marks         []activityOp
 	Counts        []store.Outcomes
 	List          string // the list of a day: the date is put behind it
@@ -343,26 +489,16 @@ type activityChart struct {
 	Key, HTML template.HTML
 }
 
-// slot is one day or hour of the chart.
+// slot is one day of the chart.
 type slot struct {
 	store.Outcomes
 	marks []activityOp
 }
 
-func (a activity) step() time.Duration {
-	if a.Days == 0 {
-		return time.Hour
-	}
-	return 24 * time.Hour
-}
-
-// slots sorts the operations into the days or hours of the chart, the oldest
-// first. 24 hours reach into 25 of them.
+// slots sorts the operations into the days of the chart, the oldest first.
 func (a activity) slots() []slot {
-	n, step := a.Days, a.step()
-	if n == 0 {
-		n = 25
-	}
+	const step = 24 * time.Hour
+	n := a.Days
 	first := a.Now.UTC().Truncate(step).Add(-step * time.Duration(n-1))
 	out := make([]slot, n)
 	for i := range out {
@@ -380,7 +516,7 @@ func (a activity) slots() []slot {
 	}
 	for _, m := range a.Marks {
 		i := slotOf(m.Time, first, step)
-		if i < 0 || i >= n || a.Days == 0 && a.Now.Sub(m.Time) >= 24*time.Hour {
+		if i < 0 || i >= n {
 			continue
 		}
 		s := &out[i]
@@ -415,15 +551,6 @@ type layout struct {
 }
 
 func (l layout) tight() bool { return l.column < 44 }
-
-// class hands the measures to the stylesheet, which places the dots.
-func (l layout) class(pitch, across, above string) string {
-	out := fmt.Sprintf(" %s%d %s%d", pitch, l.pitch, across, l.across)
-	if l.above {
-		out += " " + above
-	}
-	return out
-}
 
 // write is a number over a day.
 func (l layout) write(n int) string {
@@ -468,18 +595,16 @@ func (a activity) layout(slots []slot, width int) layout {
 	if dots < total {
 		return l
 	}
-	pitches, margin, least := []int{10, 9, 8, 7, 6}, 10.0, 2
-	if a.Days == 0 {
-		least = 1
-	} else if l.column < 50 {
+	pitches, margin := []int{10, 9, 8, 7, 6}, 10.0
+	if l.column < 50 {
 		pitches = append(pitches, 5)
 	}
-	if a.Days > 0 && l.tight() {
+	if l.tight() {
 		margin = 4
 	}
 	for _, pitch := range pitches {
 		widest := max(1, int(l.column-margin)/pitch)
-		for n := min(least, widest); n <= widest; n++ {
+		for n := min(2, widest); n <= widest; n++ {
 			if (most+n-1)/n*pitch <= a.Height-int(l.top) {
 				l.pitch, l.across = pitch, n
 				return l
@@ -493,23 +618,12 @@ func (a activity) layout(slots []slot, width int) layout {
 // there are too many for that. No dot ever stands for several operations.
 func (a activity) Draw() activityChart {
 	slots := a.slots()
-	l, many := a.layout(slots, a.Width), false
-	class, by, few := "dots", "day", slots
-	switch {
-	case a.Days == 0:
-		class, by = "dots wide mid", "hour"
-	case !a.Card:
-		class = "dots wide"
+	l := a.layout(slots, a.Width)
+	many, class := l.pitch == 0, fmt.Sprintf("dots p%d x%d", l.pitch, l.across)
+	if l.above {
+		class += " up"
 	}
-	class += l.class("p", "x", "up")
-	if a.Phone > 0 {
-		few = slots[len(slots)-7:]
-		phone := a.layout(few, a.Phone)
-		class += " few" + phone.class("q", "y", "vp")
-		many = phone.pitch == 0
-		l.top = max(l.top, phone.top)
-	}
-	if many = many || l.pitch == 0; many {
+	if many {
 		class += " many"
 	}
 	most := 1
@@ -517,16 +631,10 @@ func (a activity) Draw() activityChart {
 		most = max(most, s.Ops)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="%s" data-tips role="group" aria-label="Operations by %s">`, class, by)
-	if a.Phone > 0 {
-		fmt.Fprintf(&b, `<p class="vh long">%s</p><p class="vh brief">%s</p>`, inAll(slots, a.Days), inAll(few, len(few)))
-	} else {
-		fmt.Fprintf(&b, `<p class="vh">%s</p>`, inAll(slots, a.Days))
-	}
-	b.WriteString(`<div class="plot">`)
+	fmt.Fprintf(&b, `<div class="%s" data-tips role="group" aria-label="Operations by day"><p class="vh">%s</p><div class="plot">`, class, inAll(slots, a.Days))
 	for i, s := range slots {
 		fmt.Fprintf(&b, `<div class="day" data-day="%s">`, s.Time.Format("2 Jan 2006"))
-		if last := i == len(slots)-1; s.Ops > 0 || last && a.Days > 0 {
+		if last := i == len(slots)-1; s.Ops > 0 || last {
 			a.numbers(&b, l, s, last)
 		}
 		switch {
@@ -536,24 +644,17 @@ func (a activity) Draw() activityChart {
 		default:
 			drawDots(&b, s.marks)
 		}
-		b.WriteString(a.dateText(l, s.Time, i, len(slots)) + "</div>")
+		b.WriteString(dateText(l, s.Time, i, len(slots)) + "</div>")
 	}
 	b.WriteString("</div></div>")
 
-	c := activityChart{Many: many, HTML: template.HTML(b.String()), Key: activityKey(many, a.Card, slots)}
-	c.Note, c.Tip = "One dot per operation", "The highest validation gas at the bottom, failures on top"
-	switch {
-	case c.Many && a.Days == 0:
-		c.Note, c.Tip = "Operations by hour", ""
-	case c.Many:
-		c.Note, c.Tip = "Operations by day", ""
-	case a.Card: // its key has no title
-		c.Note, c.Tip = "By validation gas", "One dot per operation. "+c.Tip
+	c := activityChart{Many: many, HTML: template.HTML(b.String()), Key: activityKey(many, slots)}
+	if many {
+		c.Note = "Operations by day"
+	} else {
+		c.Note, c.Tip = "By validation gas", "One dot per operation. The highest validation gas at the bottom, failures on top\n"
 	}
-	if a.Days == 0 {
-		c.Note += ", UTC"
-	}
-	c.Tip = strings.TrimPrefix(c.Tip+"\nAn operation sent in two bundles counts twice", "\n")
+	c.Tip += "An operation sent in two bundles counts twice"
 	return c
 }
 
@@ -563,11 +664,7 @@ func inAll(slots []slot, days int) string {
 	for _, s := range slots {
 		total, bad = total+s.Ops, bad+s.Bad()
 	}
-	period := plural(days, "day")
-	if days == 0 {
-		period = "24 hours"
-	}
-	return fmt.Sprintf("%s in %s, %s failed or reverted", plural(total, "operation"), period, num(bad))
+	return fmt.Sprintf("%s in %s, %s failed or reverted", plural(total, "operation"), plural(days, "day"), num(bad))
 }
 
 // dayTag is the element with the numbers of a day, whose ground is the whole
@@ -575,25 +672,12 @@ func inAll(slots []slot, days int) string {
 // says more than what is seen.
 func (a activity) dayTag(l layout, s slot, last bool) (open, end string) {
 	name := day(s.Time)
-	if a.Days == 0 {
-		name += ", " + s.Time.Format("15:04")
-	}
-	if last && a.Days > 0 {
+	if last {
 		gone := a.Now.Sub(s.Time)
 		name += fmt.Sprintf(", %dh %02dm of 24h, UTC", int(gone.Hours()), int(gone.Minutes())%60)
 	}
-	says := name + "\n" + plural(s.Ops, "operation")
-	var split []string
-	if s.Failed > 0 {
-		split = append(split, num(s.Failed)+" failed")
-	}
-	if s.Reverted > 0 {
-		split = append(split, num(s.Reverted)+" reverted")
-	}
-	if len(split) > 0 {
-		says += "\n" + strings.Join(split, ", ")
-	}
-	if a.Days == 0 || a.List == "" || s.Ops == 0 {
+	says := name + "\n" + plural(s.Ops, "operation") + split("failed", s.Failed, "reverted", s.Reverted)
+	if a.List == "" || s.Ops == 0 {
 		return `<span class="n" role="img" tabindex="0"` + told(says) + ">", "</span>"
 	}
 	label := told(says)
@@ -603,23 +687,15 @@ func (a activity) dayTag(l layout, s slot, last bool) (open, end string) {
 	return `<a class="n" href="` + escaped(a.List+s.Time.Format("2006-01-02")) + `"` + label + ">", "</a>"
 }
 
-// dateText names a day under the line. Of the hours every third has a name.
-func (a activity) dateText(l layout, t time.Time, i, n int) string {
+// dateText names a day under the line.
+func dateText(l layout, t time.Time, i, n int) string {
 	text, month := strconv.Itoa(t.Day()), t.Format(" Jan")
 	switch {
-	case a.Days == 0 && (t.Hour()%3 != 0 || i == n-1):
-		text = ""
-	case a.Days == 0 && t.Hour() == 0:
-		text = day(t)
-	case a.Days == 0:
-		text = t.Format("15:04")
 	case l.tight():
 	case i == n-1:
 		text = "Today"
 	case i == 0 || t.Day() == 1:
 		text += "<small>" + month + "</small>"
-	case a.Phone > 0 && i == n-7: // the first one there
-		text += `<small class="brief">` + month + "</small>"
 	}
 	return `<span class="d" aria-hidden="true">` + text + "</span>"
 }
@@ -672,9 +748,9 @@ func drawDots(b *strings.Builder, marks []activityOp) {
 	b.WriteString("</div>")
 }
 
-// activityKey says what the marks of the activity chart are. In a card of a
-// third of the page it names only the tones that occur, in short words.
-func activityKey(many, small bool, slots []slot) template.HTML {
+// activityKey says what the marks of the activity chart are. It names only the
+// tones that occur.
+func activityKey(many bool, slots []slot) template.HTML {
 	if many {
 		return `<ul class="key"><li><i class="sq"></i>Operations</li><li><i class="sq no"></i>Failed or reverted</li></ul>`
 	}
@@ -686,16 +762,13 @@ func activityKey(many, small bool, slots []slot) template.HTML {
 		}
 	}
 	out := `<ul class="key">`
-	if !small {
-		out += `<li class="t">Validation gas</li>`
-	}
 	for _, k := range []struct{ tone, item string }{
 		{"v1", `<li><i class="od v1"></i><span>Under </span><span>&lt;</span>100k</li>`},
 		{"v2", `<li><i class="od v2"></i>100k to 1M</li>`},
 		{"v3", `<li><i class="od v3"></i><span>Over </span><span>&gt;</span>1M</li>`},
 		{"bad", `<li class="fl"><i class="od bad v1"></i>Failed or reverted</li>`},
 	} {
-		if !small || seen[k.tone] {
+		if seen[k.tone] {
 			out += k.item
 		}
 	}
