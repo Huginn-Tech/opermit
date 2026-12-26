@@ -181,7 +181,7 @@ type chip struct {
 
 func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	const path = "/operations"
-	p := page{Title: "User operations · Opermit", Heading: "User operations", Menu: "Operations",
+	p := page{Title: "User operations · Opermit", Heading: "User operations", Menu: "User operations",
 		Description: "User operations on QMS Testnet with account, call, outcome, signature, validation gas and fee."}
 	asked, q, blank := r.URL.Query(), url.Values{}, false
 	for _, k := range filterKinds {
@@ -507,7 +507,7 @@ var rankColumns = []rankColumn{
 		func(p store.Party) float64 { return float64(p.Latest.SignatureBytes) }},
 	{"gas", "Latest validation gas", "Of its latest included operation", "e", "gas", func(p store.Party) float64 { return measured(p.Latest.ValidationGas) }},
 	{"median", "Median validation gas", "", "e", "gas", func(p store.Party) float64 { return measured(p.Median) }},
-	{"fees", "Fees paid", "", "e", "fees", func(p store.Party) float64 {
+	{"fees", "Fees paid, QMS", "", "e", "fees", func(p store.Party) float64 {
 		wei, ok := new(big.Float).SetString(p.Fees)
 		if !ok {
 			return math.NaN()
@@ -562,7 +562,7 @@ func (r rankRow) Cell(key string) template.HTML {
 		if r.Fees == "" {
 			return dash
 		}
-		return coinCell(r.Fees)
+		return coinCell(r.Fees, num(r.Fees)+" wei")
 	case "point":
 		if len(r.EntryPoints) == 1 {
 			return address(r.EntryPoints[0], "entrypoint")
@@ -779,7 +779,7 @@ func (b blockRow) Status() template.HTML {
 	for _, outcome := range []string{aa.Failed, aa.Reverted, aa.NotExecuted} {
 		if n := b.Of(outcome); n > 0 {
 			worst = cmp.Or(worst, outcome)
-			others = append(others, num(n)+" "+strings.ToLower(word(outcome)))
+			others = append(others, num(n)+" "+strings.ReplaceAll(outcome, "_", " "))
 		}
 	}
 	return stat(worst, strings.Join(others, ", "))
@@ -801,7 +801,7 @@ type blockList struct {
 }
 
 func (s *server) blocks(w http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Blocks · Opermit", Heading: "Blocks", Note: "With user operations", Menu: "Operations",
+	p := page{Title: "Blocks · Opermit", Heading: "Blocks", Note: "With user operations", Menu: "User operations",
 		Description: "Blocks of QMS Testnet that hold user operations, with bundle transaction, bundler and gas."}
 	before := int64(math.MaxInt64)
 	if v := r.URL.Query().Get("before"); v != "" {
@@ -875,7 +875,7 @@ func (r failureRow) Meaning() string {
 }
 
 func (s *server) reasons(w http.ResponseWriter, r *http.Request) {
-	p := page{Title: "Failure reasons · Opermit", Heading: "Failure reasons", Menu: "Operations",
+	p := page{Title: "Failure reasons · Opermit", Heading: "Failure reasons", Menu: "User operations",
 		Description: "Failure reasons of user operations on QMS Testnet with message, meaning and number of operations."}
 	ctx := r.Context()
 	status, err := s.status(ctx)

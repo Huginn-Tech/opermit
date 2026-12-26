@@ -122,11 +122,15 @@
 .reasons .c-reason { width: 202px; }
 .reasons td:is(.c-reason, .c-meaning) { padding-block: 5px; white-space: normal; }
 .reasons .c-message { width: 342px; }
-.reasons .c-status { width: 100px; }
+.reasons .c-status { width: 136px; }
 .reasons .c-accounts { width: 80px; }
 .reasons .c-ops { width: 92px; }
 .reasons .c-last { width: 92px; }
 
+@media (max-width: 1430px) {
+  .pick.entryPoint { width: 158px; }
+  .pick.entryPoint .of { display: none; }
+}
 @media (max-width: 1420px) {
   .ranks .opt { position: absolute; clip-path: inset(50%); }
   .held { margin-left: 248px; }

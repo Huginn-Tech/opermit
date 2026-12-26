@@ -250,7 +250,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
   border-color: rgb(255 255 255 / .2);
 }
 .nav > :focus-visible { outline: 2px solid var(--bar-ink); outline-offset: -2px; }
-.nav :nth-child(1) { width: 95px; }
+.nav :nth-child(1) { width: 128px; }
 .nav :nth-child(2) { width: 84px; }
 .nav :nth-child(3) { width: 88px; }
 .nav :nth-child(4) { width: 98px; }
@@ -458,7 +458,7 @@ kbd {
   :root { --side: 20px; }
   .top .wrap { gap: 20px; }
 }
-@media (max-width: 1160px) {
+@media (max-width: 1195px) {
   .top .wrap { gap: 16px; }
   .top .end { gap: 8px; }
   .demo { margin-right: 8px; }

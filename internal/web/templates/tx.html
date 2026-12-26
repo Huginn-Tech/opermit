@@ -7,7 +7,7 @@
   </header>
   <dl class="facts">
     <div><dt>Time</dt><dd>{{utc .Time}}<span class="note">{{age .Time " ago"}}</span></dd></div>
-    {{with .Why}}<div class="why"><dt>Reason</dt><dd><b{{if .Raw}} class="raw"{{end}}>{{or .Raw .Label}}</b>{{with .Meaning}}<p>{{.}}</p>{{end}}<p class="then">Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.</p></dd></div>{{end}}
+    {{with .Why}}<div class="why"><dt>Reason</dt><dd><b{{if .Raw}} class="raw"{{end}}>{{or .Raw .Label}}</b>{{with .Meaning}}<p>{{.}}</p>{{end}}<p class="then">State changes were rolled back. The bundler paid the transaction fee.</p></dd></div>{{end}}
   </dl>
   <div class="figs">
     <div><h2>User operations</h2><p class="fig">{{num .Total}}</p></div>

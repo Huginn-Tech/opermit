@@ -3,7 +3,7 @@
   <div><h2 data-tip="Validation gas of all accounts, as a share of all gas used">Validation gas share</h2><p class="fig">{{.Share.Percent}}</p>
     <p class="sub">{{.Share.Validation}} of {{.Share.Used}} gas</p></div>
   <div><h2>Included operations</h2><p class="fig"><a href="/operations?outcome=included">{{num .Included}}</a></p>
-    <p class="sub"><a href="/operations?outcome=reverted">{{num .Reverted}} reverted</a></p></div>
+    <p class="sub"><a href="/operations?outcome=reverted">{{num .Reverted}} in reverted bundles</a></p></div>
   <div><h2 data-tip="Accounts with included operations, and how many of them used more than one signature size">Accounts</h2><p class="fig">{{num .Accounts}}</p>
     <p class="sub">{{num .Several}} with several sizes</p></div>
   <div><h2>Median validation gas</h2><p class="fig">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</p>

@@ -58,7 +58,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 {{define "own code"}}<span data-tip="No separate verifier contract was called{{with .Tip}}
 {{.}}{{end}}">Account code{{with .Precompiles}}<span class="mono opt"> {{.}}</span>{{end}}</span>{{end}}
 
-{{define "coin"}}<span class="coin"{{with .Tip}} data-tip="{{.}}"{{end}}><span>{{with .Zeros}}<span class="zeros">{{.}}</span>{{end}}{{.Digits}}</span> <span class="unit">{{.Unit}}</span></span>{{end}}
+{{define "coin"}}<span class="coin{{if eq .Unit "wei"}} wei{{end}}"{{with .Tip}} data-tip="{{.}}"{{end}}><span>{{with .Zeros}}<span class="zeros">{{.}}</span>{{end}}{{.Digits}}</span>{{with .Unit}} <span class="unit">{{.}}</span>{{end}}</span>{{end}}
 
 {{define "ops"}}<div class="tw"{{with .ID}} id="{{.}}"{{end}}><table class="ops" aria-label="User operations">
 <thead><tr>{{range .Heads}}<th class="o-{{.Key}}{{if .Right}} e{{end}}">{{if .Tip}}<span data-tip="{{.Tip}}">{{.Head}}</span>{{else}}{{.Head}}{{end}}</th>{{end}}</tr></thead>
@@ -100,7 +100,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 {{define "map"}}<details class="map">
   <summary>Contents{{icon "next"}}</summary>
   <nav aria-label="Contents">{{if eq .Tab "Guide"}}<div>
-    <a href="#start">First operation</a><a href="#account">Account check</a>{{if .Data.Schemes}}<a href="#schemes">Signature schemes</a>{{end}}<a href="#contract">ML-DSA-44 account</a>{{if .Data.Bundler}}<a href="#sponsorship">Sponsorship</a>{{end}}<a href="#limits">Limits</a><a href="#contracts">Network and contracts</a></div>
+    <a href="#start">First operation</a><a href="#account">Account check</a>{{if .Data.Schemes}}<a href="#schemes">Signature schemes</a>{{end}}<a href="#contract">ML-DSA-44 account</a>{{if .Data.Bundler}}<a href="#sponsorship">Gas sponsorship</a>{{end}}<a href="#limits">Limits</a><a href="#contracts">Network and contracts</a></div>
     {{- else}}{{range apiGroups .Bundler}}<div>
     <h2><a href="#{{.ID}}">{{.Name}}</a></h2>{{range .Methods}}<a class="mono" href="#{{index . 0}}">{{index . 1}}</a>{{end}}</div>{{end}}{{end}}</nav>
 </details>{{end}}

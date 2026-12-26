@@ -91,7 +91,7 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 	return tryPage{
 		Figures: []tryFigure{
 			figure("create", "Creation gas", "once", "Gas used by the first operation: key contract, account contract, signature check, call and overhead", created),
-			figure("call", "Call gas", "each time", "Gas used by one call of the account: signature check, call and overhead", called),
+			figure("call", "Gas per call", "each time", "Gas used by one call of the account: signature check, call and overhead", called),
 			figure("replace", "Replacement gas", "per key", "Gas used by a key replacement: new key contract, two signature checks, call and overhead", replaced),
 		},
 		Cards: []tryCard{
@@ -108,7 +108,7 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 func trySteps(key, by string) []tryStep {
 	return []tryStep{
 		{"key", key, "1,312 bytes"}, {"pay", "Sponsorship", "SponsorPaymaster"}, {"sign", "Signature", "2,420 bytes, by " + strings.ToLower(by)},
-		{"accept", "Accepted", "Operation hash"}, {"include", "Included", "Block"}, {"final", "Finalized", "Two blocks later"},
+		{"accept", "Accepted", "Operation hash"}, {"include", "Included", "Block"}, {"final", "Finalized", "Block"},
 	}
 }
 

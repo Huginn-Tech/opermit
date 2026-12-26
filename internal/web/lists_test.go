@@ -211,7 +211,7 @@ func TestBlockStatus(t *testing.T) {
 		sign, want string
 	}{
 		{store.Counts{Success: 2}, aa.Success, "Success"},
-		{store.Counts{Reverted: 2}, aa.Reverted, "Reverted"},
+		{store.Counts{Reverted: 2}, aa.Reverted, "Bundle reverted"},
 		{store.Counts{Success: 2, Failed: 1}, aa.Failed, "1 failed"},
 		{store.Counts{Success: 1, Reverted: 1, NotExecuted: 1}, aa.Reverted, "1 reverted, 1 not executed"},
 		{store.Counts{Failed: 1, Reverted: 2}, aa.Failed, "1 failed, 2 reverted"},
@@ -307,14 +307,14 @@ func TestDailyOps(t *testing.T) {
 	today := time.Now().UTC()
 	on := func(before int) string { return day(today.AddDate(0, 0, -before)) }
 	for _, want := range []string{
-		`class="none" data-tip="` + on(3) + "\n0 operations", `height="27" data-tip="` + on(2) + "\n40 operations",
-		`height="14" data-tip="` + on(1), `height="2" data-tip="` + on(0) + "\n1 operation\"", "Last 4 days, most on " + on(2) + ", 40 operations",
+		`class="none" data-tip="` + on(3) + "\n0 operations", `height="21" data-tip="` + on(2) + "\n40 operations",
+		`height="11" data-tip="` + on(1), `height="2" data-tip="` + on(0) + "\n1 operation\"", "Last 4 days, most on " + on(2) + ", 40 operations",
 	} {
 		if !strings.Contains(busy, want) {
 			t.Errorf("no %q in %s", want, busy)
 		}
 	}
-	if !strings.Contains(quiet, `height="27"`) {
+	if !strings.Contains(quiet, `height="21"`) {
 		t.Error("every row has a scale of its own:", quiet)
 	}
 	if none := string(dailyOps(make([]int, 4))); strings.Contains(none, "height") {

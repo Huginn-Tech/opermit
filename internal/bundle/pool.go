@@ -180,9 +180,9 @@ func (b *Bundler) explain(ctx context.Context, op aa.Op, trace *eth.Call, err er
 			why = ": the next one with this key is " + next
 		}
 	case code == "AA32" && b.sponsor.pays(op.Paymaster()):
-		why = ": the approval has ended or is about to, call pm_getPaymasterData again"
+		why = ": the paymaster signature has expired or is about to, call pm_getPaymasterData again"
 	case code == "AA34" && b.sponsor.pays(op.Paymaster()):
-		why = ": the operation was changed after its approval, call pm_getPaymasterData again"
+		why = ": the operation was changed after the paymaster signed it, call pm_getPaymasterData again"
 	}
 	if why == "" {
 		return err

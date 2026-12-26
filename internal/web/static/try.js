@@ -456,7 +456,7 @@ async function send(kind, again = false) {
   }
   card.badge = "pending";
   done(card, "accept", operationLink(card.hash));
-  begin(card, "include", quiet("In the pool"));
+  begin(card, "include", quiet("In the mempool"));
   say("Operation accepted");
   follow(kind);
 }
@@ -498,7 +498,7 @@ async function follow(kind) {
       card.steps.include.value = quiet("Sent in a bundle");
     }
     if (card.op && op?.finalized) {
-      done(card, "final", "Two blocks later");
+      done(card, "final", upTo(op));
       const [usdc, usdt] = kind == "call" && op.call?.to?.includes(router) ? await funds().catch(() => []) : [];
       if (card.hash != id) return;
       if (!card.began) { // sent before this page was opened
@@ -519,6 +519,8 @@ async function follow(kind) {
 }
 
 const inBlock = (op) => ["Block ", link("/block/" + op.blockNumber, num(op.blockNumber))];
+// the last final block, as far as this page knows
+const upTo = (op) => "Up to block " + num(Math.max(state.finalized, op.blockNumber));
 
 function included(kind, op) {
   const card = cards[kind];
@@ -546,7 +548,7 @@ function refused(kind, op) {
   card.badge = op.outcome == "failed" ? "failed" : "reverted";
   card.retry = () => run(kind);
   const took = Date.now() - card.steps.include.since;
-  stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Reverted"}${op.reason ? ": " + op.reason : ""}.` });
+  stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Bundle reverted"}${op.reason ? ": " + op.reason : ""}.` });
   Object.assign(card.steps.include, { value: inBlock(op), time: time(took) });
   show();
 }
@@ -563,6 +565,7 @@ function measure(kind, gas, median) {
 // leave takes the account off the page, before another one stands on it.
 function leave() {
   [exists, number, hash] = [false, 1, ""];
+  open("create");
   for (const [kind, card] of Object.entries(cards)) {
     clear(card);
     measure(kind, card.gas, card.median);
@@ -609,7 +612,7 @@ function present(kind, op, by) {
   for (const step of Object.values(steps)) step.state = "ok";
   write(drawing(card), toBytes(op.userOperation.signature.slice(2)));
   measure(kind, op.actualGasUsed);
-  if (op.finalized) steps.final.value = "Two blocks later";
+  if (op.finalized) steps.final.value = upTo(op);
   else {
     begin(card, "final");
     follow(kind);

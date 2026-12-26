@@ -3,8 +3,43 @@ package store
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+// A change of keys is one that the account logged in the operation, whoever sent it.
+func TestKeyEvents(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	own := testOp{entryPoint: "e", sender: "a", outcome: "success", size: 65}
+	other := testOp{entryPoint: "e", sender: "b", outcome: "success", size: 65}
+	db.insert(t, own, other, other, other)
+	verifier := strings.Repeat("ab", 20)
+	word := strings.Repeat("0", 24) + verifier
+	log := func(address, event, data string) string {
+		return `{"address":"` + address + `","data":"0x` + data + `","topics":["` + event + `"]}`
+	}
+	for tx, logs := range map[string]string{
+		"0x0": log("a", evReplaced, word),
+		"0x1": log("A", evStarted, strings.Repeat("0", 64)+word),
+		"0x2": log("b", evReplaced, word) + "," + log("a", evReplaced, word), // the second is of the next operation
+		"0x3": log("a", evReplaced, word),
+	} {
+		if _, err := db.pool.Exec(ctx, `update bundles set receipt = $2::text::jsonb where tx_hash = $1`, tx, `{"logs":[`+logs+`]}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.pool.Exec(ctx, `update ops set log_start = 0, log_end = 1, call = '{"kind": "call", "to": ["a"]}'`); err != nil {
+		t.Fatal(err)
+	}
+	all, total, err := db.KeyEvents(ctx, "a", 2)
+	var got []string
+	for _, e := range all {
+		got = append(got, e.Op.TxHash+" "+e.Op.Sender+" "+e.Event+" "+e.Verifier)
+	}
+	if want := []string{"0x3 b replaced 0x" + verifier, "0x1 b started 0x" + verifier}; err != nil || total != 3 || !reflect.DeepEqual(got, want) {
+		t.Errorf("%d: %v, %v", total, got, err)
+	}
+}
 
 func TestAddress(t *testing.T) {
 	db, ctx := openTest(t), context.Background()

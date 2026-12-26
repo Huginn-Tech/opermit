@@ -115,22 +115,29 @@ func trimZeros(s string) string {
 	return s
 }
 
-// amount writes wei in QMS with at most so many significant digits, and in gwei
-// below 0.0001 QMS, where the zeros would need more room than the digits.
-func amount(wei string, figures int) (number, unit string) {
+// inQMS is an amount of wei in QMS, 0 when it is none.
+func inQMS(wei string) float64 {
 	n, ok := new(big.Float).SetString(wei)
 	if !ok || n.Sign() <= 0 {
-		return "0", "QMS"
+		return 0
 	}
 	f, _ := n.Float64()
-	f, unit = f/1e18, "QMS"
-	if f < 1e-4 {
-		f, unit = f*1e9, "gwei"
+	return f / 1e18
+}
+
+// amount writes wei in QMS with at most four significant digits, and as wei
+// below 0.000001 QMS. Gwei is for the price of gas only.
+func amount(wei string) (number, unit string) {
+	switch f := inQMS(wei); {
+	case f == 0:
+		return "0", "QMS"
+	case f < 1e-6:
+		return num(wei), "wei"
+	case f >= 1000:
+		return whole(f), "QMS"
+	default:
+		return trimZeros(strconv.FormatFloat(f, 'f', 3-int(math.Floor(math.Log10(f))), 64)), "QMS"
 	}
-	if f >= 1000 {
-		return whole(f), unit
-	}
-	return trimZeros(strconv.FormatFloat(f, 'f', figures-1-int(math.Floor(math.Log10(f))), 64)), unit
 }
 
 // whole writes a number without decimals. A stranger's EntryPoint can report a
@@ -140,24 +147,35 @@ func whole(f float64) string {
 	return s
 }
 
-// coin is an amount with its unit, coinCell one in a column, coinText one
-// without markup. The tooltip has the wei of what is written in gwei.
-func coin(wei string) template.HTML     { return drawCoin(wei, 4, "") }
-func coinCell(wei string) template.HTML { return drawCoin(wei, 3, "") }
+// coin is an amount with its unit, coinText one without markup.
+func coin(wei string) template.HTML {
+	number, unit := amount(wei)
+	return drawCoin(number, unit, "")
+}
 func coinText(wei string) string {
-	number, unit := amount(wei, 4)
+	number, unit := amount(wei)
 	return number + " " + unit
 }
 
-var leadingZeros = regexp.MustCompile(`^0\.0*`)
+// coinCell is an amount in a column with QMS in its head: six decimals, so that
+// the column can be compared.
+func coinCell(wei, tip string) template.HTML {
+	number, _ := amount(wei)
+	switch f := inQMS(wei); {
+	case f == 0 || f >= 1000:
+	case f < 1e-6:
+		number = "<0.000001"
+	default:
+		number = strconv.FormatFloat(f, 'f', 6, 64)
+	}
+	return drawCoin(number, "", tip)
+}
+
+var leadingZeros = regexp.MustCompile(`^(0\.0*|<.*)`)
 
 // drawCoin sets the zeros in front quiet: the size of an amount is seen where
 // the dark digits begin.
-func drawCoin(wei string, figures int, tip string) template.HTML {
-	number, unit := amount(wei, figures)
-	if tip == "" && unit == "gwei" {
-		tip = num(wei) + " wei"
-	}
+func drawCoin(number, unit, tip string) template.HTML {
 	zeros := leadingZeros.FindString(number)
 	return draw("coin", map[string]string{"Zeros": zeros, "Digits": number[len(zeros):], "Unit": unit, "Tip": tip})
 }
@@ -285,7 +303,7 @@ func word(outcome string) string {
 	case aa.Failed:
 		return "Failed"
 	case aa.Reverted:
-		return "Reverted"
+		return "Bundle reverted"
 	}
 	return "Not executed"
 }
@@ -563,7 +581,7 @@ var columns = []column{
 	{"status", "Status", "", false},
 	{"sig", "Signature, bytes", "Size of the signature, with its scheme or verifier", false},
 	{"vgas", "Validation gas", "Gas of the account's validateUserOp call, the calls inside it included", true},
-	{"fee", "Fee", "", true},
+	{"fee", "Fee, QMS", "", true},
 	{"payer", "Fee payer", "", false},
 	{"age", "Age", "", true},
 }
@@ -609,7 +627,7 @@ func (t opTable) Cell(o store.Op, key string) template.HTML {
 		} else if o.Payer() == store.NotCharged {
 			by = "Not charged"
 		}
-		return drawCoin(o.GasCost, 3, num(o.GasCost)+" wei, "+num(o.GasUsed)+" gas\nFee payer: "+by)
+		return coinCell(o.GasCost, num(o.GasCost)+" wei, "+num(o.GasUsed)+" gas\nFee payer: "+by)
 	case "payer":
 		return payer(o)
 	}

@@ -103,3 +103,44 @@ group by 1 order by 1`, append(args, db.firstDay())...)
 	v.Days, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Outcomes])
 	return v, err
 }
+
+// The events of contracts/src/MLDSA44Account.sol.
+const (
+	evReplaced  = "0xed47aea8cff9a888c64c171e7c2a53ceaefad293b4b025bf280c4cc8e7181ddb" // SignerReplaced
+	evStarted   = "0xca8726ebd59db9ac35faf9b663d77e93e4cbe299a77448ad7c353d5844b1da0b" // RecoveryStarted
+	evCancelled = "0x915d67395c872643c398c551d0d2ed701f9936405d339650cda51ecd8c62eca4" // RecoveryCancelled
+)
+
+// KeyEvent is a change of who signs for an account.
+type KeyEvent struct {
+	Op       Op     // with what a line about it shows
+	Event    string // "replaced", or "started" or "cancelled" for a recovery
+	Verifier string // of the new key, if there is one
+}
+
+// KeyEvents returns the latest changes that an account has logged, and how many
+// there are. The call alone proves none: an operation can succeed although a
+// call it made did not.
+func (db *DB) KeyEvents(ctx context.Context, account string, limit int) (all []KeyEvent, total int, err error) {
+	rows, err := db.pool.Query(ctx, `
+select o.tx_hash, o.op_index, coalesce(o.hash, ''), o.sender, b.block_number, b.block_time,
+       case l->'topics'->>0 when $2 then 'replaced' when $3 then 'started' else 'cancelled' end,
+       substr(l->>'data', case l->'topics'->>0 when $3 then 91 else 27 end, 40), count(*) over ()
+from ops o join bundles b using (tx_hash), jsonb_array_elements(b.receipt->'logs') with ordinality x(l, n)
+where ((case when `+included+` then o.call->'to' end) ? $1 or o.sender = $1 and o.call->>'kind' = 'own')
+	and n > o.log_start and n <= o.log_end and lower(l->>'address') = $1 and l->'topics'->>0 in ($2, $3, $4)
+`+newest+`, n desc limit $5`, account, evReplaced, evStarted, evCancelled, limit)
+	if err != nil {
+		return nil, 0, err
+	}
+	all, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (KeyEvent, error) {
+		var e KeyEvent
+		var verifier string
+		err := row.Scan(&e.Op.TxHash, &e.Op.Index, &e.Op.Hash, &e.Op.Sender, &e.Op.Block, &e.Op.Time, &e.Event, &verifier, &total)
+		if len(verifier) == 40 {
+			e.Verifier = "0x" + verifier
+		}
+		return e, err
+	})
+	return all, total, err
+}

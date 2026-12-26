@@ -64,11 +64,12 @@
 .picture .sign { height: 8px; }
 @container (max-width: 454.9px) { .picture:not(.long) .sign { height: 15px; } } /* 65 shapes of 7 px take two lines */
 .picture.long .sign { height: 168px; }
+@media (min-width: 768px) { .picture.long .sign { height: 136px; } }
 html:not(.js) .picture { display: none; }
 
 /* a size, its bar, and under both what checked these signatures */
 .by-size :is(th, td):not(:last-child) { padding-right: 12px; }
-.by-size td { height: 46px; }
+.by-size td { height: 44px; }
 .by-size th:nth-child(2) { width: 80px; }
 .by-size th:nth-child(3) { width: 59px; }
 .by-size th:nth-child(4) { width: 64px; }

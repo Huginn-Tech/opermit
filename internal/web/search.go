@@ -165,7 +165,7 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 // pages are found by their name and by these words.
 var pages = []struct{ text, href, words string }{
 	{"Failed operations", "/operations?outcome=failed", "failed"},
-	{"Reverted operations", "/operations?outcome=reverted", "reverted"},
+	{"Operations in reverted bundles", "/operations?outcome=reverted", "reverted"},
 	{"Successful operations", "/operations?outcome=success", "successful"},
 	{"Sponsored operations", "/operations?payer=paymaster", "sponsored"},
 	{"Post-quantum operations", "/operations?scheme=any", "postquantum"},
@@ -180,7 +180,7 @@ var pages = []struct{ text, href, words string }{
 	{"Factories", "/factories", "factories factory"},
 	{"Failure reasons", "/reasons", "failure reasons errors"},
 	{"REST API", "/api#rest", "api rest"},
-	{"Read RPC", "/api#rpc", "rpc"},
+	{"Bundler API", "/api#bundler", "bundler rpc"},
 	{"Guide", "/developers", "guide developers"},
 	{"Simulate", "/simulate", "simulate simulation"},
 	{"Live demo", "/try", "demo"},

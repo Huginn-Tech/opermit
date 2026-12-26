@@ -4,11 +4,12 @@
 <div class="body">
 {{template "network" .}}
 {{if .Bundler}}<section class="sheet group" id="bundler">
-  <header class="sec"><h2>Bundler</h2><p>POST /rpc</p>
-    <dl class="terms"><div><dt>Address</dt><dd>{{address .Data.Bundler "bundler"}}</dd></div><div><dt>Batch</dt><dd>Up to {{index $l "calls"}} calls</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
+  <header class="sec"><h2>Bundler API</h2><p>POST /rpc</p>
+    <dl class="terms"><div><dt>Address</dt><dd>{{address .Data.Bundler "bundler"}}</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
+  <div class="part"><h3>Send and simulate</h3><p>Batches of up to {{index $l "calls"}}</p></div>
   <details class="method" id="eth_sendUserOperation" open>
-    <summary><h3>eth_sendUserOperation</h3><p>Checks a user operation against ERC-7562, sends it in a bundle and returns its hash.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>The operation stays in the pool for up to {{index $l "minutes"}} minutes.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed, version 0.7, with the fields of <a class="lk" href="https://eips.ethereum.org/EIPS/eip-7769">ERC-7769</a></dd></div>{{template "entry point"}}</dl></div>
+    <summary><h3>eth_sendUserOperation</h3><p>Checks a user operation, sends it in a bundle and returns its hash.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>Checked against <a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562">ERC-7562</a> with these <a class="lk" href="/developers#limits">limits</a>. Stays in the mempool for up to {{index $l "minutes"}} minutes.</p><dl><div><dt><code>userOperation</code></dt><dd>Signed, version 0.7, with the fields of <a class="lk" href="https://eips.ethereum.org/EIPS/eip-7769">ERC-7769</a></dd></div>{{template "entry point"}}</dl></div>
     {{template "example" index $x "send"}}</div>
   </details>
   <details class="method" id="eth_estimateUserOperationGas">
@@ -35,17 +36,15 @@
     {{template "example" index $x "stub"}}</div>
   </details>
   <details class="method" id="pm_getPaymasterData">
-    <summary><h3>pm_getPaymasterData</h3><p>The paymaster's approval, in the fields of <code>pm_getPaymasterStubData</code>.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>The approval is valid for {{index $l "approval"}} minutes and covers every field except the signature.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    <summary><h3>pm_getPaymasterData</h3><p>The paymaster's signature, in the fields of <code>pm_getPaymasterStubData</code>.</p>{{icon "next"}}</summary>
+    <div class="about"><div><p>Valid for {{index $l "approval"}} minutes. Covers every field except the signature of the account.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
     {{template "example" index $x "approval"}}</div>
   </details>
-</section>{{end}}
-
-<section class="sheet group" id="rpc">
-  <header class="sec"><h2>Read RPC</h2><p>POST /rpc</p>
+  <div class="part" id="rpc"><h3>Read</h3><p>Batches of up to {{index $l "batch"}}</p></div>
+{{else}}<section class="sheet group" id="rpc">
+  <header class="sec"><h2>RPC</h2><p>POST /rpc</p>
     <dl class="terms"><div><dt>Batch</dt><dd>Up to {{index $l "batch"}} requests</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
-
-  <details class="method" id="eth_getUserOperationReceipt"{{if not .Bundler}} open{{end}}>
+{{end}}  <details class="method" id="eth_getUserOperationReceipt"{{if not .Bundler}} open{{end}}>
     <summary><h3>eth_getUserOperationReceipt</h3><p>Success, reason, fee, gas used and logs of an included user operation, with the receipt of its transaction.</p>{{icon "next"}}</summary>
     <div class="about"><div><p><code>null</code> until the operation is in a block.{{if .Bundler}} An error with the reason if the bundler dropped it.{{end}}</p><dl><div><dt><code>userOpHash</code></dt><dd>Hash of the user operation</dd></div></dl></div>
     {{template "example" index $x "receipt"}}</div>
@@ -66,7 +65,7 @@
 </section>
 
 <section class="sheet group" id="rest">
-  <header class="sec"><h2>REST</h2><span class="root"><code>{{$base}}/api/v1</code>{{copy (print $base "/api/v1") "URL"}}</span>
+  <header class="sec"><h2>REST API</h2><span class="root"><code>{{$base}}/api/v1</code>{{copy (print $base "/api/v1") "URL"}}</span>
     <dl class="terms"><div><dt>Amounts</dt><dd>Wei, as decimal strings</dd></div><div><dt>Gas</dt><dd>JSON numbers</dd></div><div><dt>API key</dt><dd>None</dd></div></dl></header>
 
   <details class="method" id="operations">

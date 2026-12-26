@@ -3,13 +3,6 @@
 <div class="side">{{template "desk" .}}{{template "map" .}}</div>
 <div class="body">
 {{template "network" .}}
-<div class="figs">
-  {{if .Bundler}}<div><h2>Bundler</h2><p class="fig word"><a href="/api#bundler">Send and simulate</a></p></div>
-  {{with .Data.Bundler}}{{with .Sponsorship}}<div><h2>Sponsorship</h2><p class="fig word"><a href="#sponsorship">{{index $l "sponsored"}} operations a day</a></p></div>{{end}}{{end}}{{end}}
-  <div><h2>Read RPC</h2><p class="fig word"><a href="/api#rpc">Receipts, operations</a></p></div>
-  <div><h2>REST</h2><p class="fig word"><a href="/api#rest">Accounts, validation</a></p></div>
-</div>
-
 <section class="sheet first" id="start">
   <header class="sec"><h2>First operation</h2><div class="acts"><div class="seg" role="radiogroup" aria-label="Language">
     {{range .Data.Languages}}<label><input class="vh" type="radio" name="language" value="{{.Class}}"{{if .Open}} checked{{end}}>{{.Name}}</label>{{end}}</div></div></header>
@@ -65,11 +58,11 @@
 </section>
 
 {{with .Data.Bundler}}<section class="sheet parts" id="sponsorship">
-  <header class="sec"><h2>Sponsorship</h2><p><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7677">ERC-7677</a></p></header>
+  <header class="sec"><h2>Gas sponsorship</h2><p><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7677">ERC-7677</a></p></header>
   {{with .Sponsorship}}<dl class="facts">
     <div><dt>Paymaster</dt><dd>{{address .Paymaster "paymaster" "copy"}}</dd></div>
     <div><dt>Remaining today</dt><dd><span>{{coin .Left}} <span class="dim">of {{coinText .Budget}}</span></span></dd></div>
-    <div><dt>Approval</dt><dd>Valid for {{index $l "approval"}} minutes</dd></div>
+    <div><dt>Paymaster signature</dt><dd>Valid for {{index $l "approval"}} minutes</dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Per account</dt><dd>{{index $l "sponsored"}} operations a day</dd></div>
@@ -80,7 +73,7 @@
     <div><dt>Accounts</dt><dd>Any account on EntryPoint v0.7</dd></div>
     <div><dt>Fees</dt><dd><span><span class="mono">sponsoredFees</span> of <a class="lk mono" href="/sdk/fees.mjs">fees.mjs</a>, in viem and permissionless</span></dd></div>
     <div><dt>Methods</dt><dd><a class="lk mono" href="/api#pm_getPaymasterStubData">pm_getPaymasterStubData</a><a class="lk mono" href="/api#pm_getPaymasterData">pm_getPaymasterData</a></dd></div>
-  </dl>{{else}}<div class="whole">{{empty "Sponsorship not available"}}</div>{{end}}
+  </dl>{{else}}<div class="whole">{{empty "Gas sponsorship not available"}}</div>{{end}}
 </section>{{end}}
 
 <section class="sheet parts" id="limits">
@@ -88,7 +81,7 @@
   <dl class="facts">
     {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">sponsored: {{.Fees.Max}} wei</span>{{end}}</dd></div>
     <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
-    <div><dt>Time in pool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
+    <div><dt>Time in mempool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>

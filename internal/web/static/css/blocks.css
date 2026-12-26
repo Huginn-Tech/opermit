@@ -129,6 +129,7 @@
 .fig.word { font-size: 16px; letter-spacing: 0; } /* 22 px are for numbers */
 .fig :is(small, .unit) { font-size: 13px; font-weight: 400; line-height: 1; letter-spacing: 0; color: var(--ink3); }
 .fig .coin { display: inherit; flex-wrap: inherit; align-items: inherit; gap: inherit; } /* laid out as the figure itself */
+.fig .wei { gap: 4px; letter-spacing: -.02em; } /* up to twelve digits */
 .sub { font-size: 13px; color: var(--ink3); white-space: nowrap; }
 .states + .figs { padding-top: 14px; }
 /* the whole cell opens what its number opens */
@@ -202,7 +203,6 @@ tbody tr:last-child td { border-bottom-color: transparent; }
 :is(th, td).g { padding-left: 14px; } /* a gap after a column of numbers */
 :is(th, td):last-child { padding-right: 0; }
 td.strong { font-weight: 500; }
-td .coin .unit { font-size: 12px; }
 td .lk { padding-block: 10px; }
 /* a ring around a link would be cut by its cell */
 td :is(a, button):focus-visible { margin-inline: -4px; padding-inline: 4px; border-radius: 4px; outline-offset: -2px; }
@@ -568,11 +568,12 @@ tr.current, tr[data-go]:hover {
    Send and "on" and the marks of accounts. */
 @media (max-width: 1430px) {
   .ops .o-block:has(+ .o-call) { display: none; }
-  .ops .opt:not(.unit, .call .tail, .o-payer .tail) { position: absolute; clip-path: inset(50%); }
+  .ops:not(.keys) .opt:not(.unit, .call .tail) { position: absolute; clip-path: inset(50%); }
   .to:has(> .opt) { margin-left: 3px; }
   .ops .glyph { display: none; }
   .o-account { width: 96px; }
-  .o-payer { width: 172px; }
+  .o-sig { width: 146px; }
+  .o-payer { width: 144px; }
   .ops .o-payer { padding-left: 4px; }
 }
 /* an address keeps its "on": two pieces of code side by side read as one */
@@ -584,6 +585,7 @@ tr.current, tr[data-go]:hover {
   .o-payer { display: none; }
   .o-sig { width: 187px; }
   .ops .o-fee:has(+ .o-payer:last-child) { padding-right: 0; }
+  .fig:not(.word) .wei { font-size: 18px; }
 }
 /* From here a table that does not fit scrolls inside its card. --min is the
    least width of its columns. */

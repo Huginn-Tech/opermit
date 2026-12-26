@@ -106,7 +106,7 @@ func TestSimulatePage(t *testing.T) {
 // One limit is for the creation and the validation of a new account. A change
 // ends the approval of a SponsorPaymaster, others may not have one.
 func TestSimulateNewAccount(t *testing.T) {
-	const sponsored = "a new approval from <span class=\"mono\">pm_getPaymasterData</span>, then a new signature."
+	const sponsored = "a new paymaster signature from <span class=\"mono\">pm_getPaymasterData</span>, then a new account signature."
 	h, _ := simulateServer(t, `"result":{"outcome":"rejected","step":"validation","reason":"AA26 over verificationGasLimit","field":"verificationGasLimit",
 		"changes":[{"field":"verificationGasLimit","value":"0x30d40"}],"block":194959,"gas":{"accountCreation":153322,"accountValidation":5476,"preVerification":50000}}`)
 	for paymaster, want := range map[string]bool{"0xFB18d10d985d634d2a539144eab7348ed030843e": true, "0x492263885c6134b307bb8469948e6cdcc5ac3e19": false} {

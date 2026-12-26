@@ -50,7 +50,17 @@
   {{- else if not .Account}}{{template "address accounts" .}}{{end}}
 </section>
 
-<section class="sheet" data-hold>
+{{with .Keys}}<section class="sheet">
+  <header class="sec"><h2>Key changes</h2>{{if gt $.Data.KeyTotal (len .)}}<p class="nest">{{len .}} of {{num $.Data.KeyTotal}}</p>{{end}}</header>
+  <div class="tw"><table class="ops keys" aria-label="Key changes">
+    <thead><tr><th class="o-op">Operation</th><th class="o-call">Event</th><th class="o-status">Sent by</th><th class="o-payer"><span data-tip="Checks the signatures of the new key">Verifier</span></th><th class="o-age e">Age</th></tr></thead>
+    <tbody>{{range .}}
+      <tr data-go><td class="o-op">{{operation .Op}}</td><td class="o-call">{{$.Data.KeyEvent .}}</td><td class="o-status">{{if eq .Op.Sender $.Data.Address}}This account{{else}}{{address .Op.Sender "account"}}{{end}}</td><td class="o-payer">{{address .Verifier "contract"}}</td><td class="o-age e">{{age .Op.Time}}</td></tr>{{end}}
+    </tbody>
+  </table></div>
+</section>
+
+{{end}}<section class="sheet" data-hold>
   <header class="sec"><h2>User operations</h2><button class="new" type="button" data-new hidden></button>
     <div class="acts" id="all" data-live="ops">
     {{if gt .Total (len .Ops)}}{{if .List}}<a class="lk" href="{{.List}}">All {{num .Total}}</a>{{else}}<span class="dim">Latest {{len .Ops}} of {{num .Total}}</span>{{end}}{{end}}</div></header>

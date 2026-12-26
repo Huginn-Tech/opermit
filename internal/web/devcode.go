@@ -279,7 +279,7 @@ func (p developersPage) Languages() []language {
 		all = append(all, language{"curl", "curl", []step{
 			{"Operation", "Your account as sender and an unused nonce key." + check + " An account of <code>key.json</code> is created by <code>opermit-account</code> or the TypeScript program.", curlStart},
 			{"Gas", "With the paymaster's stub and a <a class=\"lk\" href=\"#schemes\">placeholder signature</a>.", curlGas},
-			{"Approval", "For exactly these fields. Any change needs a new one.", curlApproval},
+			{"Paymaster signature", "For exactly these fields. Any change needs a new one.", curlApproval},
 			{"Hash", "The outcome is <code>rejected</code> until the operation is signed.", curlHash},
 			sign,
 			{"Send", "", curlSend},

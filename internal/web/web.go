@@ -88,7 +88,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "static/robots.txt") })
 	mime.AddExtensionType(".mts", "text/plain; charset=utf-8") // some systems take it for a 3D model
 	for _, name := range []string{"mldsa44.mjs", "mldsa44.d.mts", "fees.mjs", "fees.d.mts"} {
-		mux.HandleFunc("GET /sdk/"+name, func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, sdk.Files, name) })
+		mux.HandleFunc("GET /sdk/"+name, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			http.ServeFileFS(w, r, sdk.Files, name)
+		})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/rpc" && !strings.HasPrefix(r.URL.Path, "/api/") {
@@ -233,7 +236,7 @@ const source = ""
 type menuItem struct{ Text, Href string }
 
 var menu = []menuItem{
-	{"Operations", "/operations"}, {"Accounts", "/accounts"}, {"Validation", "/validation"}, {"Paymasters", "/paymasters"},
+	{"User operations", "/operations"}, {"Accounts", "/accounts"}, {"Validation", "/validation"}, {"Paymasters", "/paymasters"},
 	{"Bundlers", "/bundlers"}, {"EntryPoints", "/entrypoints"}, {"Developers", "/developers"},
 }
 

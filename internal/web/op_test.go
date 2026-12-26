@@ -217,9 +217,9 @@ func TestDescription(t *testing.T) {
 			Outcome: aa.Success, Call: &aa.Call{Kind: "send", To: []string{someone}, Value: "0"}, Factory: router, ValidationCalls: recover, SignatureBytes: 65, GasUsed: 9, GasCost: "0"},
 		"Failed: \"low\" <b>ratio. No call, WOTS signature of 1 byte, fee paid by the account.": {
 			Outcome: aa.Failed, Reason: `Vault: "low" <b>ratio.`, Call: none, Scheme: aa.WOTS, SignatureBytes: 1, GasUsed: 9, GasCost: "7"},
-		"Reverted: AA25 Invalid nonce. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.": {
+		"Bundle reverted: AA25 Invalid nonce. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. State changes were rolled back. The bundler paid the transaction fee.": {
 			Outcome: aa.Reverted, Reason: "AA25 invalid account nonce", Call: none, Factory: router, Index: 1, BundleOps: 2, SignatureBytes: 65},
-		"Reverted: Another operation failed. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.": {
+		"Bundle reverted: Another operation failed. No call, signature of 65 bytes. Operation 1 of this bundle caused the revert. State changes were rolled back. The bundler paid the transaction fee.": {
 			Outcome: aa.Reverted, Call: none, Index: 1, BundleOps: 2, SignatureBytes: 65},
 		"Not executed. No call, signature of 0 bytes.": {Outcome: aa.NotExecuted, Call: none},
 		"": {Outcome: aa.Success, Call: none, Block: 6},

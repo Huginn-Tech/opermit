@@ -180,7 +180,7 @@ func shares(counts []int) []string {
 // drawColumns is a row of small columns, one per day, today last. top is the
 // value with the full height.
 func drawColumns(values []float64, tips []string, top float64, label string) template.HTML {
-	const height = 27
+	const height = 21
 	var b strings.Builder
 	for i, v := range values {
 		size := `class="none"`

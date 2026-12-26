@@ -66,7 +66,7 @@ func TestListsAreEscaped(t *testing.T) {
 
 		for role := range addressRoles {
 			clean(t, role+", "+outcome, drawn(t, s, "address", &addressPage{Address: evil, Role: role, List: "/operations?sender=" + evil, Ops: []store.Op{o}, First: o, Drawn: o,
-				Counts: store.Counts{Success: 1}, Sizes: sizes, Everyone: sizes, Called: 1, Figures: store.AddressFigures{Fees: evil, Sponsored: evil, FeeOps: 1, SponsoredOps: 1,
+				Counts: store.Counts{Success: 1}, Sizes: sizes, Everyone: sizes, Called: 1, Keys: []store.KeyEvent{{Op: o, Event: evil, Verifier: evil}}, KeyTotal: 9, Figures: store.AddressFigures{Fees: evil, Sponsored: evil, FeeOps: 1, SponsoredOps: 1,
 					Common: map[string]store.Common{"entrypoint": common, "bundler": common, "paymaster": common, "factory": common, "account": common, "target": common, "self": common, "function": common}}}))
 		}
 		clean(t, "developers", drawPage(t, "developers", true, developersPage{Endpoint: evil, Limits: limits(), Asked: evil, Starter: &starter{evil, evil, evil, evil}}))

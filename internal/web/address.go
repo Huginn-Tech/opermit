@@ -40,6 +40,7 @@ var addressRoles = map[string]addressRole{
 const (
 	addressOps    = 25  // operations in the list
 	longSignature = 200 // a longer signature is drawn as a field, a shorter one as a line
+	keyEvents     = 5   // changes of its keys above the list
 )
 
 // address serves /address/{address} for an address in any role.
@@ -132,6 +133,8 @@ type addressPage struct {
 	Called   int          // operations that call it, 0 for an account that only calls itself
 	Drawn    store.Op     // the one whose signature an account shows
 	Activity *activityChart
+	Keys     []store.KeyEvent // the latest
+	KeyTotal int
 }
 
 func (s *server) loadAddress(ctx context.Context, status store.Status, a, role string) (p addressPage, err error) {
@@ -192,6 +195,9 @@ func (s *server) loadAddress(ctx context.Context, status store.Status, a, role s
 		}
 		if len(whole) > 0 {
 			p.Drawn = whole[0]
+		}
+		if p.Keys, p.KeyTotal, err = s.db.KeyEvents(ctx, a, keyEvents); err != nil {
+			return p, err
 		}
 	}
 	p.Activity, err = s.addressActivity(ctx, f, &p)
@@ -262,6 +268,20 @@ func (p *addressPage) Word() string {
 		return "Address"
 	}
 	return addressRoles[p.Role].Word
+}
+
+// KeyEvent names a change of its keys. Only the end of a recovery replaces them
+// in an operation of another account.
+func (p *addressPage) KeyEvent(e store.KeyEvent) string {
+	switch {
+	case e.Event == "started":
+		return "Recovery started"
+	case e.Event == "cancelled":
+		return "Recovery cancelled"
+	case e.Op.Sender != p.Address:
+		return "Recovery finished"
+	}
+	return "Key replaced"
 }
 
 func (p *addressPage) IsFunction(s store.Shared) bool { return isFunction(s) }

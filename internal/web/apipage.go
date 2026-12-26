@@ -143,7 +143,7 @@ func (s *server) apiPage(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "api", page{
 		Title: "API · Opermit", Heading: "Developers", Menu: "Developers", Tab: "API", Bare: true, Status: status,
-		Description: "Bundler, read RPC and REST methods of Opermit with parameters and example responses.",
+		Description: "Bundler and REST methods of Opermit with parameters and example responses.",
 		Data:        apiData{examples, limits(), s.bundlerAddress(ctx)},
 	})
 }
@@ -172,14 +172,14 @@ type apiGroup struct {
 
 func apiGroups(bundler bool) []apiGroup {
 	groups := []apiGroup{
-		{"bundler", "Bundler", [][2]string{
+		{"bundler", "Bundler API", [][2]string{
 			{"eth_sendUserOperation"}, {"eth_estimateUserOperationGas"}, {"opermit_simulateUserOperation"}, {"pimlico_getUserOperationGasPrice"},
 			{"pm_getPaymasterStubData"}, {"pm_getPaymasterData"},
 		}},
-		{"rpc", "Read RPC", [][2]string{
+		{"rpc", "RPC", [][2]string{
 			{"eth_getUserOperationReceipt"}, {"eth_getUserOperationByHash"}, {"eth_supportedEntryPoints"}, {"eth_chainId"},
 		}},
-		{"rest", "REST", [][2]string{
+		{"rest", "REST API", [][2]string{
 			{"operations", "/operations"}, {"operation", "/operations/{userOpHash}"}, {"bundle", "/bundles/{transactionHash}"},
 			{"account", "/accounts/{address}"}, {"key", "/accounts/{address}/key"}, {"validation", "/validation"}, {"lists", "/{list}"},
 			{"reasons", "/reasons"}, {"blocks", "/blocks"}, {"limits", "/bundler"}, {"status", "/status"},
@@ -191,7 +191,10 @@ func apiGroups(bundler bool) []apiGroup {
 			g.Methods[i][1] = g.Methods[i][0]
 		}
 	}
-	if !bundler {
+	if bundler { // one card, first the methods that send
+		groups[0].Methods = append(groups[0].Methods, groups[1].Methods...)
+		groups = slices.Delete(groups, 1, 2)
+	} else {
 		groups = groups[1:]
 		groups[1].Methods = slices.DeleteFunc(groups[1].Methods, func(m [2]string) bool { return m[0] == "key" || m[0] == "limits" })
 	}

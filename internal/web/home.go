@@ -302,11 +302,11 @@ func apiCalls(base, receipt string) []apiCall {
 		read, params = "eth_chainId", ""
 	}
 	return []apiCall{
-		{"REST", "/api#rest", "Operations, bundles, blocks", "", "/api/v1", "Latest user operation", "curl '" + base + "/api/v1/operations?limit=1'"},
-		{"Read RPC", "/api#rpc", "Operations, receipts", "", "/rpc", read, post(read, params)},
-		{"Bundler", "/api#bundler", "Up to " + strconv.Itoa(bundle.MaxValidationGas/1_000_000) + "M validation gas",
+		{"Bundler API", "/api#bundler", strconv.Itoa(bundle.MaxValidationGas/1_000_000) + "M validation gas",
 			"verificationGasLimit and paymasterVerificationGasLimit together, at most " + num(bundle.MaxValidationGas),
-			"/rpc", "eth_supportedEntryPoints", post("eth_supportedEntryPoints", "")},
+			"/rpc", read, post(read, params)},
+		{"REST API", "/api#rest", "Operations, bundles", "", "/api/v1", "Latest user operation", "curl '" + base + "/api/v1/operations?limit=1'"},
+		{"Account module", "/developers", "For viem", "", "/sdk/mldsa44.mjs", "Download", "curl -O " + base + "/sdk/mldsa44.mjs"},
 	}
 }
 

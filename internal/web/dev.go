@@ -148,6 +148,8 @@ type schemeRow struct {
 	Accounts    int      `json:"accounts"`
 	Sent        int      `json:"sentByBundler"`                  // of all, by the public endpoint
 	Placeholder string   `json:"placeholderSignature,omitempty"` // to estimate gas with
+
+	own bool // the account's own code checked some
 }
 
 // schemes are the most expensive first.
@@ -188,6 +190,7 @@ func (row *schemeRow) add(sizes []store.Size) {
 			row.Low = z.Low
 		}
 		for _, part := range z.Parts {
+			row.own = row.own || part.OwnCode
 			if part.Verifier != "" && !slices.Contains(row.Verifiers, part.Verifier) {
 				row.Verifiers = append(row.Verifiers, part.Verifier)
 			}
@@ -216,17 +219,21 @@ func (row schemeRow) Bytes() string {
 
 // Checker names what checks the signatures.
 func (row schemeRow) Checker() template.HTML {
-	switch len(row.Verifiers) {
-	case 0:
+	if len(row.Verifiers) == 0 {
 		return "Account code"
-	case 1:
-		return address(row.Verifiers[0], "contract")
 	}
+	by := template.HTML(plural(len(row.Verifiers), "verifier"))
 	name := aa.Name(row.Verifiers[0], "contract")
-	if name != "" && !slices.ContainsFunc(row.Verifiers, func(a string) bool { return aa.Name(a, "contract") != name }) {
-		return template.HTML(escaped(fmt.Sprintf("%d × %s", len(row.Verifiers), name)))
+	switch {
+	case len(row.Verifiers) == 1:
+		by = address(row.Verifiers[0], "contract")
+	case name != "" && !slices.ContainsFunc(row.Verifiers, func(a string) bool { return aa.Name(a, "contract") != name }):
+		by = template.HTML(escaped(fmt.Sprintf("%d × %s", len(row.Verifiers), name)))
 	}
-	return template.HTML(plural(len(row.Verifiers), "verifier"))
+	if row.own {
+		by += ", account code"
+	}
+	return by
 }
 
 // placeholder is a signature to estimate gas with.

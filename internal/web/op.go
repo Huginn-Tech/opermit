@@ -106,7 +106,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(p.UserOp, &p.Fields)
 	s.render(w, r, http.StatusOK, "op", page{
-		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "Operations", Description: p.Description(), Data: p, Status: status,
+		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "User operations", Description: p.Description(), Data: p, Status: status,
 	})
 }
 
@@ -232,7 +232,7 @@ func (p opPage) Followed() []template.HTML {
 		cause.Index = p.FailedOp
 		said = append(said, template.HTML(`<a class="lk" href="`+path(cause)+`">Operation `+num(p.FailedOp+1)+`</a> of this bundle caused the revert.`))
 	}
-	said = append(said, "Bundle reverted. State changes were rolled back. The bundler paid the transaction fee.")
+	said = append(said, "State changes were rolled back. The bundler paid the transaction fee.")
 	if used := p.NonceUsed; used != nil && used.Block > p.Block {
 		if used.Hash == p.Hash {
 			said = append(said, "This operation was included later, in block "+block(used.Block)+".")
@@ -606,7 +606,7 @@ func (p opPage) Limits() []field {
 	for _, f := range [][2]string{
 		{"Call gas limit", "callGasLimit"}, {"Verification gas limit", "verificationGasLimit"}, {"Pre-verification gas", "preVerificationGas"},
 		{"Paymaster verification gas limit", "paymasterVerificationGasLimit"}, {"PostOp gas limit", "paymasterPostOpGasLimit"},
-		{"Max fee", "maxFeePerGas"}, {"Max priority fee", "maxPriorityFeePerGas"},
+		{"Max fee per gas", "maxFeePerGas"}, {"Max priority fee per gas", "maxPriorityFeePerGas"},
 	} {
 		n, ok := new(big.Int).SetString(strings.TrimPrefix(p.Fields[f[1]], "0x"), 16)
 		switch {
@@ -698,7 +698,7 @@ type waitPage struct {
 
 func (s *server) waiting(w http.ResponseWriter, r *http.Request, code int, p waitPage) {
 	s.render(w, r, code, "pending", page{
-		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "Operations", Data: p,
+		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "User operations", Data: p,
 	})
 }
 
@@ -808,7 +808,7 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "tx", page{
-		Title: "Bundle " + short(hash) + " · Opermit", Heading: "Bundle transaction", Menu: "Operations",
+		Title: "Bundle " + short(hash) + " · Opermit", Heading: "Bundle transaction", Menu: "User operations",
 		Data: p, Status: status,
 	})
 }
@@ -863,7 +863,7 @@ func (s *server) block(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, r, http.StatusOK, "block", page{
-		Title: "Block " + num(number) + " · Opermit", Heading: "Block " + num(number), Menu: "Operations", Data: p, Status: status,
+		Title: "Block " + num(number) + " · Opermit", Heading: "Block " + num(number), Menu: "User operations", Data: p, Status: status,
 	})
 }
 

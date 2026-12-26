@@ -69,14 +69,14 @@
   position: relative;
   z-index: 1;
   align-self: flex-start;
-  height: 27px;
-  margin-top: -4px;
+  height: 21px;
+  margin-top: 3px;
   container-type: inline-size;
 }
 .trend .cols {
   justify-content: flex-end;
   gap: 1px;
-  height: 27px;
+  height: 21px;
   border: 0;
 }
 .trend .cols svg { flex: none; width: var(--bar); }

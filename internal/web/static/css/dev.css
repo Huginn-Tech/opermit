@@ -87,8 +87,11 @@
 .dev .terms div { display: flex; gap: 8px; }
 .dev .terms dt { color: var(--ink3); }
 
-.dev .method { margin-inline: calc(var(--pad) * -1); border-top: 1px solid var(--line); }
-.dev .sec + .method { border-top: 0; }
+.dev :is(.method, .part) { margin-inline: calc(var(--pad) * -1); border-top: 1px solid var(--line); }
+.dev .sec + :is(.method, .part), .dev .part + .method { border-top: 0; }
+/* the methods of one endpoint, by what they are for */
+.dev .part { display: flex; align-items: baseline; gap: 14px; padding: 16px var(--pad) 5px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.dev .part h3 { font: 600 13px/20px var(--sans); color: var(--ink); }
 .dev .method summary { display: grid; grid-template-columns: 316px minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 11px var(--pad); }
 .dev .method:last-child:not([open]) summary { border-radius: 0 0 var(--r) var(--r); }
 .dev .method summary:hover { background: var(--sunk); }
@@ -177,7 +180,7 @@
 .dev .asks .needs { margin-top: 4px; }
 
 .dev .t-scheme { width: 120px; }
-.dev .t-by { width: 212px; }
+.dev .t-by { width: 276px; }
 .dev .t-bytes { width: 150px; }
 .dev .t-gas { width: 110px; }
 .dev .keys { padding: 10px 0 4px; border-top: 1px solid var(--line); font-size: 13px; }

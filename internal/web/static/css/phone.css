@@ -43,6 +43,8 @@
   .figs > div:is(.wide, :last-child:nth-child(odd)) { grid-column: span 2; }
   .fig { flex-wrap: wrap; row-gap: 0; }
   .fig.word { font-size: 14px; }
+  .fig:not(.word) .wei { font-size: 16px; }
+  .fig.word .wei { font-size: 13px; }
 
   .gas .inner.end td:nth-child(n) { height: auto; padding: 0; }
 
@@ -67,6 +69,7 @@
   .ops .o-status { flex: 1 1 0; order: 5; }
   .ops .o-vgas { order: 6; }
   .ops .vgas { min-width: 0; margin-left: 0; }
+  .ops .vgas::after { content: " validation gas"; font-size: 12px; font-weight: 400; color: var(--ink3); }
   .ops .stat { height: 26px; }
   .ops td.empty:nth-child(n) { flex-basis: 100%; height: auto; }
 }
