@@ -7,6 +7,8 @@
 const at = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const calm = matchMedia("(prefers-reduced-motion: reduce)"), phone = matchMedia("(max-width: 767px)");
+const replaceKeys = "0xb67c23c3"; // the function of the account
+const sponsors = ["0xfb18d10d985d634d2a539144eab7348ed030843e", "0xd9591c3d386ee885a1589b69731f80e72f02a8ee"]; // each a SponsorPaymaster
 const nothing = { create: "The account was not created.", call: "The call was not made.", replace: "The key was not replaced." };
 
 // What the page knows
@@ -583,14 +585,13 @@ async function recall(nonce) {
     await sleep(3000);
   }
   for (const card of Object.values(cards)) if (!card.op) clear(card);
-  // A replacement calls the factory too, for the contract of the new key.
-  const { accountFactory } = await kit, kindOf = (o) => o.factory ? "create" : o.call?.to?.includes(accountFactory.toLowerCase()) ? "replace" : "call";
+  const kindOf = (o) => o.factory ? "create" : o.call?.selector == replaceKeys ? "replace" : "call";
   let by = number; // the key that signed, from the newest operation back
   const latest = {};
   for (const o of operations) {
     const kind = kindOf(o);
     if (kind == "replace") by--;
-    latest[kind] ||= { o, by };
+    latest[kind] ||= { o, by: kind == "create" ? 1 : by }; // a recovery replaces the key as well, and is not in this list
   }
   for (const [kind, { o, by }] of Object.entries(latest)) present(kind, (await api("operations/" + o.userOpHash)).operations[0], by);
   open(operations.length ? kindOf(operations[0]) : "create");
@@ -605,7 +606,7 @@ function present(kind, op, by) {
   label(kind, by);
   if (kind == "call") [called, card.text] = [true, deed(op.userOperation.callData)];
   steps.key.value = steps.key.name == "Key " + number ? hashText(hash) : quiet("Replaced");
-  steps.pay.value = op.paymaster ? link("/address/" + op.paymaster, "SponsorPaymaster") : "Paid by the account";
+  steps.pay.value = op.paymaster ? link("/address/" + op.paymaster, sponsors.includes(op.paymaster) ? "SponsorPaymaster" : short(op.paymaster)) : "Paid by the account";
   steps.sign.value = steps.sign.bytes;
   steps.accept.value = operationLink(op.userOpHash);
   steps.include.value = inBlock(op);

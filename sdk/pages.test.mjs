@@ -24,6 +24,13 @@ test('ages and durations', () => {
     assert.equal(time(ms), text);
 });
 
+test('the live demo knows the contracts by the names of the site', () => {
+  const script = read('static/try.js'), names = read('../aa/names.go');
+  const sponsors = script.match(/const sponsors = \[(.+?)\]/)[1].match(/0x\w{40}/g);
+  assert.deepEqual(names.match(/0x\w{40}(?=": "SponsorPaymaster")/g).sort(), sponsors.sort());
+  assert.ok(read('try.go').includes(script.match(/const replaceKeys = ("\w+")/)[1]));
+});
+
 test('the live demo knows the words of the bundler', () => {
   const words = [...read('static/try.js').matchAll(/if \(\/(.+?)\/\.test\(text\)/g)].map(m => m[1]);
   const go = ['', '../bundle/'].flatMap(dir => readdirSync(new URL(dir, web))

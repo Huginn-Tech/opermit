@@ -231,7 +231,7 @@ func headers(next http.Handler) http.Handler {
 
 // source is the address of the public repository. The footer links to it, and
 // to its license, when it is set.
-const source = ""
+const source = "https://github.com/Huginn-Tech/opermit"
 
 type menuItem struct{ Text, Href string }
 
