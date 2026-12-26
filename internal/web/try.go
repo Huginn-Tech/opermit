@@ -95,19 +95,19 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 			figure("replace", "Replacement gas", "per key", "Gas used by a key replacement: new key contract, two signature checks, call and overhead", replaced),
 		},
 		Cards: []tryCard{
-			{"create", "Creation", "Stores the public key, creates the account and makes its first call.", trySteps("Key 1", "Key 1")},
-			{"call", "Call", "Claims 25 kUSDC and swaps 10 kUSDC for kUSDT.", trySteps("Key 1", "Key 1")},
-			{"replace", "Key replacement", "The address stays. Both keys sign, then the new one takes over.", trySteps("Key 2", "Key 1")},
+			{"create", "Creation", "Stores the public key, creates the account and makes its first call.", trySteps("Key 1", "key 1")},
+			{"call", "Call", "Claims 25 kUSDC and swaps 10 kUSDC for kUSDT.", trySteps("Key 1", "key 1")},
+			{"replace", "Key replacement", "The address stays. Both keys sign, then the new one takes over.", trySteps("Key 2", "keys 1 and 2")},
 		},
 		Latest: blocks,
 	}
 }
 
 // trySteps are the steps of an operation, each with what will stand there. key
-// is the one it brings or uses, by the one that signs.
+// is the one it brings or uses, by who signs.
 func trySteps(key, by string) []tryStep {
 	return []tryStep{
-		{"key", key, "1,312 bytes"}, {"pay", "Sponsorship", "SponsorPaymaster"}, {"sign", "Signature", "2,420 bytes, by " + strings.ToLower(by)},
+		{"key", key, "1,312 bytes"}, {"pay", "Sponsorship", "SponsorPaymaster"}, {"sign", "Signature", "By " + by},
 		{"accept", "Accepted", "Operation hash"}, {"include", "Included", "Block"}, {"final", "Finalized", "Block"},
 	}
 }

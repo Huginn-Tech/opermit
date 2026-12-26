@@ -115,11 +115,13 @@ function show() {
   Object.values(cards).forEach(showCard);
 }
 
-// label names the key an operation brings or uses, and the one that signs it.
+// label names the key an operation brings or uses, and who signs. The next key
+// signs too, in the call data of its replacement.
 function label(kind, by = number) {
-  const { key, sign } = cards[kind].steps;
-  key.name = "Key " + (kind == "replace" ? by + 1 : by);
-  sign.hint = "2,420 bytes, by key " + by;
+  const { key, sign } = cards[kind].steps, next = kind == "replace" && by + 1;
+  key.name = "Key " + (next || by);
+  sign.hint = next ? `By keys ${by} and ${next}` : "By key " + by;
+  sign.bytes = next ? ["2 × 2,420 bytes", quiet(", both keys")] : ["2,420 bytes", quiet(", by key " + by)];
 }
 
 function showCard(card) {
@@ -412,7 +414,7 @@ async function run(kind) {
     op.signature = await account.signUserOperation(request);
     ms = performance.now() - ms;
     card.sent = { ...op, entryPointAddress: account.entryPoint.address };
-    done(card, id, signed(number), ms);
+    done(card, id, card.steps.sign.bytes, ms);
     write(drawing(card), toBytes(op.signature.slice(2)));
     // The file of the next key comes before the operation that puts it in use.
     if (kind == "replace" && saved.has(hash) && !saved.has(next)) save(next, number + 1);
@@ -422,8 +424,6 @@ async function run(kind) {
   }
   await send(kind);
 }
-
-const signed = (by) => ["2,420 bytes", quiet(", by key " + by)];
 
 // went asks the chain whether an earlier operation did it: one whose reply was
 // lost. A call leaves nothing behind but its nonce, which is used.
@@ -606,7 +606,7 @@ function present(kind, op, by) {
   if (kind == "call") [called, card.text] = [true, deed(op.userOperation.callData)];
   steps.key.value = steps.key.name == "Key " + number ? hashText(hash) : quiet("Replaced");
   steps.pay.value = op.paymaster ? link("/address/" + op.paymaster, "SponsorPaymaster") : "Paid by the account";
-  steps.sign.value = signed(by);
+  steps.sign.value = steps.sign.bytes;
   steps.accept.value = operationLink(op.userOpHash);
   steps.include.value = inBlock(op);
   for (const step of Object.values(steps)) step.state = "ok";

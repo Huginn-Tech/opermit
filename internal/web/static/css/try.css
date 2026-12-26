@@ -61,6 +61,8 @@
 .try .both .steps b { font-size: 13px; font-weight: 400; color: var(--ink3); }
 .try .both .steps span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .try .both .steps span.dim { font-size: 13px; }
+/* the key is left out where it has no room beside the size */
+.try .both [data-step="sign"] > span:has(.dim) { display: flex; flex-wrap: wrap; height: 19px; line-height: 19px; }
 .try .both .steps em { font-size: 13px; font-style: normal; font-variant-numeric: tabular-nums; color: var(--ink3); }
 .try .both .steps [data-state="bad"] > span { font-weight: 500; color: var(--bad); }
 .try .both .steps .drawn { display: block; height: 100px; }
