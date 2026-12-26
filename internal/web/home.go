@@ -547,7 +547,7 @@ func keyOf(parts ...store.Cost) string {
 		for _, c := range p.Latest.ValidationCalls {
 			switch {
 			case p.Verifier == "" || c.To != p.Verifier:
-			case c.Selector == aa.VerifyWithKey:
+			case c.Selector == aa.VerifyWithKey, c.Selector == aa.VerifyHash:
 				of = "call"
 			case c.Selector == aa.Verify:
 				of = "stored"

@@ -35,6 +35,8 @@ func TestNamed(t *testing.T) {
 		"simulate":        {Kind: "Page", Text: "Simulate", Href: "/simulate", Whole: true},
 		"user operations": {Kind: "Page", Text: "User operations", Href: "/operations", Whole: true},
 		"live demo":       {Kind: "Page", Text: "Live demo", Href: "/try", Whole: true},
+
+		"sponsorpaymaster 843e": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xfb18…843e", Href: "/address/0xfb18d10d985d634d2a539144eab7348ed030843e"},
 	} {
 		if got := named(typed, terms, reasons); len(got) == 0 || got[0] != want {
 			t.Errorf("%s: got %+v", typed, got)

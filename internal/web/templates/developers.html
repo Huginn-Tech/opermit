@@ -79,8 +79,8 @@
 <section class="sheet parts" id="limits">
   <header class="sec"><h2>Limits</h2></header>
   <dl class="facts">
-    {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">sponsored: {{.Fees.Max}} wei</span>{{end}}</dd></div>
-    <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">sponsored: {{.Fees.Tip}} wei</span>{{end}}</dd></div>{{end}}
+    {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">{{.Fees.Max}} wei when sponsored</span>{{end}}</dd></div>
+    <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">{{.Fees.Tip}} wei when sponsored</span>{{end}}</dd></div>{{end}}
     <div><dt>Time in mempool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>

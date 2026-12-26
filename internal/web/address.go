@@ -80,8 +80,12 @@ func (s *server) address(w http.ResponseWriter, r *http.Request) {
 		}
 		p = &kept
 	}
-	if role == "account" {
+	switch p.Word() {
+	case "Account":
 		p.State = s.accountState(r.Context(), a)
+	case "Contract":
+		st := s.accountState(r.Context(), a)
+		p.NoCode = st != nil && st.Code == 0
 	}
 	s.render(w, r, http.StatusOK, "address", page{
 		Title: cmp.Or(p.Name(), p.Word()) + " " + short(a) + " · Opermit", Heading: p.Word(), Menu: addressRoles[role].Menu, Status: showing(status, p.Status), Data: p,
@@ -121,6 +125,7 @@ type addressPage struct {
 	Address, Role string          // the role as store.Role has it
 	Status        store.Status    // that all of this was loaded with
 	Validates     bool            // only validations called it
+	NoCode        bool            // the chain has none there, whatever it was sent
 	List          string          // path of the list of its operations
 	State         *bundle.Account // nil when it is not known
 
@@ -251,13 +256,15 @@ func (s *server) addressActivity(ctx context.Context, f store.Filter, p *address
 func (p *addressPage) Total() int   { return p.Counts.Of("") }
 func (p *addressPage) Name() string { return aa.Name(p.Address, p.Role) }
 
+func (addressPage) Explorer() string { return explorer }
+
 // Word is the role as a word. A contract is an address with code: validation
 // ran it and it is no precompile, or an operation called a function of it. One
 // that was only sent something may have none.
 func (p *addressPage) Word() string {
 	code := true
 	switch {
-	case p.Role == "":
+	case p.Role == "", p.NoCode:
 		code = false
 	case p.Validates:
 		code = slices.ContainsFunc(p.Ops[0].ValidationCalls, func(c aa.CallStat) bool { return c.To == p.Address && c.Name == "" })

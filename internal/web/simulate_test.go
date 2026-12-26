@@ -70,6 +70,12 @@ func TestSimulatePage(t *testing.T) {
 	if strings.Contains(page, "style=") {
 		t.Error("an inline style, which the policy refuses")
 	}
+	// The signatures of a template hold when its changes give the operation back.
+	const again = "The changed operation needs a new signature."
+	restored, _ := simulateServer(t, strings.Replace(refusedAnswer, "0x1645eb", "0x180000", 1))
+	if !strings.Contains(page, again) || strings.Contains(visit(restored, "/simulate?t=gas"), again) {
+		t.Error("asks for a signature at the wrong time")
+	}
 	calls := got.all()
 	if len(calls) != 1 || !strings.HasSuffix(calls[0], `"0x30fa1"]`) || !strings.Contains(calls[0], "opermit_simulateUserOperation") {
 		t.Fatalf("the bundler got %d calls", len(calls))

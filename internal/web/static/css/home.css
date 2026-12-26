@@ -127,7 +127,8 @@ html:not(.js) .picture { display: none; }
 .ends p { align-self: end; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
 .ends p a { margin-right: 10px; font-weight: 500; }
 .ends p span { font-size: 13px; }
-.ends code { grid-column: 1; align-self: start; line-height: 20px; color: var(--ink2); }
+.ends code { grid-column: 1; align-self: start; display: flex; line-height: 20px; color: var(--ink2); }
+.ends code span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ends div { grid-area: 1 / 2 / 3; display: flex; gap: 2px; margin-right: -8px; }
 .ends .copy { height: 30px; margin: 0; }
 

@@ -89,6 +89,7 @@ func TestAddressWord(t *testing.T) {
 		{addressPage{}, "Address"},
 		{addressPage{Role: "contract", Figures: sent}, "Address"},
 		{addressPage{Role: "contract", Figures: called}, "Contract"},
+		{addressPage{Role: "contract", Figures: called, NoCode: true}, "Address"},
 		{addressPage{Role: "account"}, "Account"},
 	} {
 		if got := c.page.Word(); got != c.want {

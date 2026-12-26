@@ -345,7 +345,12 @@ func (s *server) indexedAccount(ctx context.Context, a string) (*accountCheck, e
 func (s *server) accountFigures(ctx context.Context, a string, ops []store.Op) (c accountCheck, err error) {
 	c.Address = a
 	f := signedBy(a)
-	c.Last, c.EntryPoint = ops[0].Time, ops[0].EntryPoint
+	c.EntryPoint = ops[0].EntryPoint
+	latest, err := s.db.List(ctx, store.Filter{Sender: a}, 1) // of any outcome, as the count is
+	if err != nil || len(latest) == 0 {
+		return c, err
+	}
+	c.Last = latest[0].Time
 	count, err := s.db.Count(ctx, f)
 	if err != nil {
 		return c, err

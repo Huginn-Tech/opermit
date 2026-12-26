@@ -209,7 +209,7 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 		}
 	}
 	for _, a := range aa.Named() {
-		if name := aa.Name(a, "contract"); has(name) {
+		if name := aa.Name(a, "contract"); has(name) || word && flat.Replace(strings.ToLower(name))+a[38:] == typed {
 			kind := "Contract"
 			if aa.IsVerifier(a) {
 				kind = "Verifier"

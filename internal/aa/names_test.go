@@ -138,7 +138,7 @@ func TestScheme(t *testing.T) {
 	}
 	// cut where the tracer cuts it
 	hashed := func(hash, output string) eth.Call {
-		return eth.Call{To: sphincs, Input: verifyHash + strings.Repeat("7", 128) + hash[2:], Output: output}
+		return eth.Call{To: sphincs, Input: VerifyHash + strings.Repeat("7", 128) + hash[2:], Output: output}
 	}
 	reverted := verified(hash, oneWord)
 	reverted.Error = "execution reverted"
@@ -170,7 +170,7 @@ func TestScheme(t *testing.T) {
 		}
 	}
 	// The tracer keeps an input as far as accepted reads it.
-	for _, selector := range []string{Verify, VerifyWithKey, verifyHash} {
+	for _, selector := range []string{Verify, VerifyWithKey, VerifyHash} {
 		if !strings.Contains(eth.Tracer["tracer"], "'"+selector+"': ") {
 			t.Errorf("the tracer does not know %s", selector)
 		}

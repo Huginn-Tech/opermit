@@ -222,6 +222,12 @@ func TestSimulateOp(t *testing.T) {
 			changed: "verificationGasLimit=1458235 callGasLimit=14035 preVerificationGas=96452",
 		},
 		{
+			name:    "no gas limits, nor the paymaster's",
+			without: []string{"callGasLimit", "verificationGasLimit", "preVerificationGas", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit"},
+			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field callGasLimit", Field: "callGasLimit", Execution: &Execution{Success: true}},
+			changed: "verificationGasLimit=1458235 paymasterVerificationGasLimit=24742 callGasLimit=14035 paymasterPostOpGasLimit=50000 preVerificationGas=96452",
+		},
+		{
 			name:    "no fees",
 			without: []string{"maxFeePerGas", "maxPriorityFeePerGas"},
 			want:    Simulation{Outcome: Rejected, Step: StepFields, Code: -32602, Reason: "missing field maxFeePerGas", Field: "maxFeePerGas", Execution: &Execution{Success: true}},

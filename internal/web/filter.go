@@ -75,6 +75,9 @@ func filter(q url.Values) (f store.Filter, wrong string) {
 		if p.name != "reason" && (strings.HasPrefix(v, "0x") || strings.HasPrefix(v, "0X")) {
 			v = strings.ToLower(v)
 		}
+		if p.name == "scheme" {
+			v = strings.ReplaceAll(v, " ", "+") // SPHINCS+ as it is typed into a URL
+		}
 		switch {
 		case v == "":
 		case p.valid(v):

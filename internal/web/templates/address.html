@@ -1,5 +1,5 @@
 {{define "main"}}{{with .Data}}{{if not .Ops}}<div id="page" data-live="ops">
-<section class="sheet">{{template "address head" $}}{{if eq .Role "verifier"}}{{empty "No signatures checked"}}{{else}}{{empty "No user operations"}}{{end}}</section>
+<section class="sheet">{{template "address head" $}}{{if eq .Role "verifier"}}{{empty "No signatures checked"}}{{else}}{{empty "No user operations from or to this address"}}{{end}}</section>
 </div>{{else}}<div id="page">
 <section class="sheet">
   {{- template "address head" $}}
@@ -73,7 +73,7 @@
   {{- with .State}}{{with .Delegate}}<span class="tag pair">Delegated code{{address . "contract"}}</span>{{end}}{{end}}
   <span id="also" data-live="ops">{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{end}}</span>
   <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
-    {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{end}}</div></header>{{end}}{{end}}
+    {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{else}}<a class="btn" href="{{.Explorer}}/address/{{.Address}}">QMSScan</a>{{end}}</div></header>{{end}}{{end}}
 
 {{define "address count"}}{{$p := .}}<a href="{{.List}}">{{num .Total}}</a>
 {{- if or .Counts.Failed .Counts.Reverted}}<small>

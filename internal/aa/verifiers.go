@@ -61,7 +61,7 @@ var (
 	VerifyWithKey = Selector("verify(uint8,bytes,bytes,bytes)")
 
 	// The one of the SPHINCS+ verifier: both halves of the key, then the message.
-	verifyHash = Selector("verify(bytes32,bytes32,bytes32,bytes)")
+	VerifyHash = Selector("verify(bytes32,bytes32,bytes32,bytes)")
 
 	validateSignature = Selector("validateSignature(address,bytes32,bytes)")
 
@@ -115,7 +115,7 @@ func identify(validation *eth.Call, hash string, signature []byte) (verifier, sc
 // validators answer with ERC-4337 validation data, where zero is a match.
 func matched(c *eth.Call) bool {
 	switch callSelector(c) {
-	case Verify, VerifyWithKey, verifyHash:
+	case Verify, VerifyWithKey, VerifyHash:
 		return c.Error == "" && c.Output == oneWord
 	case validateSignature:
 		return c.Error == "" && c.Output == zeroWord
@@ -133,7 +133,7 @@ func accepted(c *eth.Call, hash string) bool {
 	switch callSelector(c) {
 	case validateSignature:
 		return hashIn(c) == hash
-	case verifyHash:
+	case VerifyHash:
 		return eth.Hex(d.word(64)) == hash
 	case VerifyWithKey:
 		if d.big(0).Sign() != 0 { // another scheme than ML-DSA-44

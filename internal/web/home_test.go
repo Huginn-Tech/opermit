@@ -219,6 +219,7 @@ func TestKeyOf(t *testing.T) {
 		{[]store.Cost{stored, stored}, "stored"},
 		{[]store.Cost{inCall, stored}, ""},
 		{[]store.Cost{{Scheme: aa.LMS}}, "stored"},
+		{[]store.Cost{checked(unnamed, aa.VerifyHash)}, "call"},
 		{[]store.Cost{checked(hashBased1, "0x971604c6")}, ""},
 	} {
 		if got := keyOf(c.parts...); got != c.want {

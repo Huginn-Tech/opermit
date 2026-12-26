@@ -91,7 +91,7 @@
     <header class="sec"><h2>API</h2><a class="lk" href="/api">All methods</a></header>
     <ul class="ends">{{range .Calls}}
       <li><p><a class="lk" href="{{.Href}}">{{.Name}}</a><span class="dim"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Text}}</span></p>
-        <code>{{$.Data.Host}}{{.Path}}</code>
+        <code><span>{{$.Data.Host}}</span>{{.Path}}</code>
         <div><span data-tip="{{.Call}}">{{copy .Curl (print "curl command, " .Name) "curl"}}</span><span data-tip="{{$.Base}}{{.Path}}">{{copy (print $.Base .Path) (print "URL, " .Name) "URL"}}</span></div></li>{{end}}
     </ul>
   </div>

@@ -40,6 +40,7 @@ type simulatePage struct {
 type sample struct {
 	Key, Name, Text string
 	Block           int64
+	Signed          string // the operation as it was signed
 }
 
 // simulated is an answer beside the operation it is for, in the form that the
@@ -143,6 +144,13 @@ func (p simulatePage) State() string {
 		return "Block " + num(p.At)
 	}
 	return "Block " + num(p.At) + ", " + time.Unix(p.AtTime, 0).UTC().Format("2 Jan 15:04")
+}
+
+// Signed reports whether the changes give back the operation of a template,
+// whose signatures are still there.
+func (p simulatePage) Signed() bool {
+	text := change(p.Text, strings.Fields(p.Answer.Use()))
+	return slices.ContainsFunc(p.Templates, func(t sample) bool { return t.Signed == text })
 }
 
 // Current reports whether the text is that of a template.
@@ -336,13 +344,14 @@ func (s *server) samples(ctx context.Context) ([]sample, error) {
 		return nil, err
 	}
 	text := operationText(*o)
-	all := []sample{{"valid", "Valid", text, o.Block - 1}}
+	all := []sample{{"valid", "Valid", text, o.Block - 1, text}}
 	if end := strings.LastIndexByte(text, '"') - 400; end > strings.Index(text, `"signature"`)+400 {
 		bit, _ := strconv.ParseUint(text[end:end+1], 16, 8)
-		all = append(all, sample{"signature", "Wrong signature", text[:end] + strconv.FormatUint(bit^1, 16) + text[end+1:], o.Block - 1})
+		all = append(all, sample{"signature", "Wrong signature", text[:end] + strconv.FormatUint(bit^1, 16) + text[end+1:], o.Block - 1, text})
 	}
 	if o, err = s.simulatable(ctx, sampledGas); o != nil {
-		all = append(all, sample{"gas", "Low gas limit", change(operationText(*o), []string{"verificationGasLimit", "0x927c0"}), o.Block - 1})
+		text = operationText(*o)
+		all = append(all, sample{"gas", "Low gas limit", change(text, []string{"verificationGasLimit", "0x927c0"}), o.Block - 1, text})
 	}
 	return all, err
 }

@@ -25,7 +25,7 @@
     <div><dt>Signature</dt><dd>{{num .Op.SignatureBytes}} bytes <span>{{.Op.Checked}}</span></dd></div>
     {{with .Reason}}<div class="why"><dt>Reason</dt><dd><b class="raw">{{.}}</b>{{with $a.Meaning}}<p>{{.}}</p>{{end}}</dd></div>{{end}}
     {{if .Stopped}}<div><dt>Stopped at</dt><dd>{{with .Within}}<span class="mono">{{.}}</span>{{icon "next"}}{{end}}<span>{{.At}}</span>{{with .Said}}<span class="bad">{{.}}</span>{{end}}</dd></div>{{end}}
-    {{with .Proposed}}<div class="change"><dt>Change</dt><dd>{{range .}}<span class="to"><span class="mono">{{.Field}}</span>{{with .Was}}<span class="dim">{{.}}</span>{{icon "next"}}{{end}}<b>{{.Value}}</b></span>{{end}}<button class="btn" form="simulate" name="use" value="{{$a.Use}}">Use</button>{{if $a.Op.SignatureBytes}}<p>The changed operation needs a new {{if $a.Approved}}paymaster signature from <span class="mono">pm_getPaymasterData</span>, then a new account {{end}}signature.</p>{{end}}</dd></div>{{end}}
+    {{with .Proposed}}<div class="change"><dt>Change</dt><dd>{{range .}}<span class="to"><span class="mono">{{.Field}}</span>{{with .Was}}<span class="dim">{{.}}</span>{{icon "next"}}{{end}}<b>{{.Value}}</b></span>{{end}}<button class="btn" form="simulate" name="use" value="{{$a.Use}}">Use</button>{{if and $a.Op.SignatureBytes (not $.Data.Signed)}}<p>The changed operation needs a new {{if $a.Approved}}paymaster signature from <span class="mono">pm_getPaymasterData</span>, then a new account {{end}}signature.</p>{{end}}</dd></div>{{end}}
     {{if eq .Outcome "accepted"}}<div><dt>Valid until</dt><dd>{{.Until}}</dd></div>{{end}}
   </dl>
   {{.States}}

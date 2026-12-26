@@ -16,6 +16,9 @@ import (
 // router is the UniswapV2Router02 that the call of this page swaps on.
 const router = "0xb425a4454917be86c8799daa4101afa53a5fd237"
 
+// replaceKeys is the function of the account that puts another key in place.
+const replaceKeys = "0xb67c23c3"
+
 // tryFigure is an amount of gas that the page replaces with the visitor's own
 // as soon as there is one. Until then it is the median of many accounts.
 type tryFigure struct {
@@ -70,8 +73,8 @@ func (s *server) loadTry(ctx context.Context, status store.Status) (tryPage, err
 	if err != nil {
 		return tryPage{}, err
 	}
-	// A replacement is the call that has the factory publish another key.
-	replaced, err := s.db.List(ctx, store.Filter{Target: account.Factory, Scheme: aa.MLDSA44, Outcome: aa.Success}, 100)
+	// A replacement has the factory publish the other key. So does a recovery.
+	replaced, err := s.db.List(ctx, store.Filter{Target: account.Factory, Call: replaceKeys, Scheme: aa.MLDSA44, Outcome: aa.Success}, 100)
 	if err != nil {
 		return tryPage{}, err
 	}
@@ -80,6 +83,7 @@ func (s *server) loadTry(ctx context.Context, status store.Status) (tryPage, err
 	if err != nil {
 		return tryPage{}, err
 	}
+	called = slices.DeleteFunc(called, func(o store.Op) bool { return o.Factory != "" }) // which creates the account too
 	return newTryPage(created, called, replaced, latest(blocks, status.Finalized)), nil
 }
 

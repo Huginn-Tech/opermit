@@ -270,7 +270,10 @@ func changes(s *Simulation, op aa.Op, price eth.Fees, gas *aa.Gas) []Change {
 	}
 	if strings.HasPrefix(s.Reason, "preVerificationGas must be") || incomplete && signed && op.PreVerificationGas.Sign() == 0 {
 		least := s.Gas.PreVerification + preVerificationMargin
-		if gas != nil {
+		switch {
+		case gas != nil && incomplete:
+			least = gas.PreVerification
+		case gas != nil:
 			least = max(least, gas.PreVerification)
 		}
 		propose("preVerificationGas", least)
