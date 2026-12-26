@@ -118,7 +118,7 @@ type caller struct {
 func clientOf(r *http.Request) netip.Prefix {
 	peer, _ := netip.ParseAddrPort(r.RemoteAddr)
 	addr := peer.Addr().Unmap()
-	if f := r.Header.Get("X-Forwarded-For"); f != "" && (addr.IsLoopback() || addr.IsPrivate()) {
+	if f := strings.Join(r.Header.Values("X-Forwarded-For"), ","); f != "" && (addr.IsLoopback() || addr.IsPrivate()) {
 		if a, err := netip.ParseAddr(strings.TrimSpace(f[strings.LastIndexByte(f, ',')+1:])); err == nil {
 			addr = a.Unmap()
 		}

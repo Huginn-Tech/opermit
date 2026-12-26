@@ -485,6 +485,13 @@ func TestClientOf(t *testing.T) {
 	if got := clientOf(r).String(); got != "2001:db8:0:1::/64" {
 		t.Errorf("IPv6 from our proxy: got %s", got)
 	}
+	// HAProxy adds a line of its own after those of the client.
+	r = request("127.0.0.1:1000", "")
+	r.Header.Add("X-Forwarded-For", "198.51.100.7")
+	r.Header.Add("X-Forwarded-For", "203.0.113.5")
+	if got := clientOf(r).String(); got != "203.0.113.5/32" {
+		t.Errorf("two lines: got %s", got)
+	}
 }
 
 func TestSizeLimits(t *testing.T) {
