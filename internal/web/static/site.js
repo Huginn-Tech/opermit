@@ -11,21 +11,18 @@ const say = (text) => { get("#say").textContent = text; };
 const all = (selector, from = document) =>
   [...(from.matches?.(selector) ? [from] : []), ...from.querySelectorAll(selector)];
 
-// Theme. No choice means that of the system. The file is loaded in the
+// Theme. Dark, unless the visitor chose light. The file is loaded in the
 // head without defer, so this part runs before the first paint.
-
-const systemDark = matchMedia("(prefers-color-scheme: dark)");
 
 function readTheme() {
   let theme;
   try { theme = localStorage.theme; } catch {}
-  if (theme == "light" || theme == "dark") root.dataset.theme = theme;
+  if (theme == "light") root.dataset.theme = theme;
   else delete root.dataset.theme;
 }
 
 function switchTheme() {
-  const dark = root.dataset.theme ? root.dataset.theme == "dark" : systemDark.matches;
-  const theme = dark == systemDark.matches ? (dark ? "light" : "dark") : "";
+  const theme = root.dataset.theme ? "" : "light";
   try { localStorage.theme = theme; } catch {}
   root.classList.add("switching");
   if (theme) root.dataset.theme = theme;
@@ -326,7 +323,6 @@ function drawSignature(canvas) {
 const drawSignatures = () => all("canvas[data-sig]").forEach(drawSignature);
 const sized = new ResizeObserver((entries) => entries.forEach((e) => drawSignature(e.target))); // the first time too
 new MutationObserver(drawSignatures).observe(root, { attributeFilter: ["data-theme"] });
-systemDark.addEventListener("change", drawSignatures);
 
 // Live. /live says where the chain and the index stand. When that differs
 // from what the page was made from, the page is asked for again and its

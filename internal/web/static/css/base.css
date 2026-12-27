@@ -65,7 +65,7 @@
 @property --b4 { syntax: "<color>"; inherits: true; initial-value: #000; }
 
 :root {
-  color-scheme: light dark;
+  color-scheme: dark;
 
   --page: light-dark(#e2e6e4, #090c0b);
   --sheet: light-dark(#fff, #161b19);
@@ -138,7 +138,6 @@
   --mono: "Chivo Mono", "Mono fallback", "Courier New", monospace; /* none with a slashed zero */
 }
 [data-theme="light"] { color-scheme: light; }
-[data-theme="dark"] { color-scheme: dark; }
 
 
 /* base */
