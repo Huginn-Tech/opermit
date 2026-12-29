@@ -180,9 +180,17 @@
   .try .mine .held-key:not(.second) .note { line-height: 18px; text-align: right; text-wrap: balance; white-space: normal; }
 }
 
-/* A phone: the operation at work stands under the account, with all its steps
-   before the drawing. */
+/* A phone: the operation at work stands under the key, with all its steps before
+   the drawing, so that they and the buttons are in one window. The wallet is a
+   card under it. */
 @media (max-width: 767px) {
+  .try { display: flex; flex-direction: column; }
+  .try .mine { display: contents; }
+  .try .own-key, .try .mine .second { margin: var(--gap) 0 0; border: 1px solid var(--edge); border-radius: var(--r); background: var(--sheet); }
+  .try .own-key { padding: 0 var(--pad); }
+  .try .mine .second { order: 1; }
+  .try .costs { order: 2; }
+
   .try .costs > div:not(.wide):nth-child(n):nth-child(n) { grid-column: auto; }
   .try .costs .latest .fig { flex-wrap: nowrap; } /* an age of minutes stays on the line */
   .try .costs .latest > :first-child { flex: none; }
@@ -193,14 +201,14 @@
   .try .mine .sec h2.addr { grid-row: 1 / 3; grid-column: 2; width: 21ch; max-width: none; height: 40px; letter-spacing: 0; word-break: break-all; }
   .try .mine #about { grid-row: 2; grid-column: 2 / -1; padding: 0; line-height: 20px; }
   .try .mine .addr + #about { grid-row: 1 / 3; grid-column: 3; align-self: center; overflow: visible; }
-  .try .mine .acts { grid-column: 1 / -1; display: grid; grid-template-columns: 116fr 116fr 92fr; gap: 6px; width: 100%; margin: 12px 0 0; }
+  .try .mine .acts { scroll-margin-top: -8px; grid-column: 1 / -1; display: grid; grid-template-columns: 116fr 116fr 92fr; gap: 6px; width: 100%; margin: 12px 0 0; }
   .try .mine .sec.id .btn { gap: 6px; width: auto; height: 44px; font-size: 13px; }
 
   .try .mine .held-key { flex-wrap: wrap; gap: 0 10px; height: auto; padding-top: 8px; }
   .try .mine .held-key > :not(.note) { height: 28px; line-height: 28px; }
   .try .mine .held-key .tag { height: 22px; line-height: 20px; }
   .try .mine .held-key .note { flex: 0 0 100%; height: 36px; margin: 4px 0 8px; line-height: 18px; white-space: normal; text-wrap: balance; }
-  .try .mine #public { height: 64px; }
+  .try .mine #public { height: 56px; }
 
   .try .mine .second { grid-template-columns: auto minmax(0, 1fr) 108px; grid-template-rows: 22px 26px 36px; gap: 0 10px; height: 102px; padding-block: 8px; }
   .try .mine .second > :not(.note) { height: 22px; line-height: 22px; }

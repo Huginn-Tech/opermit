@@ -240,6 +240,11 @@ function open(kind) {
   }
 }
 
+// bring scrolls to where the visitor goes on, on a phone: its window is shorter than the page.
+function bring(el, block) {
+  if (phone.matches) el.scrollIntoView({ block, behavior: calm.matches ? "auto" : "smooth" });
+}
+
 // Bytes. Before there are any, each has a point.
 
 const toBytes = (hex) => Uint8Array.from(hex.match(/[0-9a-f]{2}/gi), (b) => parseInt(b, 16));
@@ -493,6 +498,7 @@ async function connect(to) {
   busy = "";
   turn("wallet");
   show();
+  if (wallet) bring(get(".mine .acts"), "nearest"); // the next step
   say(joined || (wallet ? wallet.name + " connected" : "Cancelled"));
 }
 
@@ -536,7 +542,8 @@ async function seek() {
     try { return holds(addresses(await Promise.race([w.provider.request({ method: "eth_accounts" }), sleep(3000)])), need) && w; } catch {}
   }));
   const to = has.find(Boolean);
-  if (!to || wallet || second != need) return;
+  if (wallet || second != need) return;
+  if (!to) return bring(at("wallet"), "center"); // the next step, and it says why the others are off
   [wallet, joined] = [{ ...to, address: need, silent: true }, ""];
   root.dataset.busy = "";
   show();
@@ -776,7 +783,7 @@ async function run(kind) {
   [busy, notice, wrong] = [kind, "", false];
   open(kind);
   if (kind == "call" && cards.replace.press == "Continue") clear(cards.replace); // its file is handed over again
-  if (phone.matches) get(by ? ".mine .acts" : ".mine").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
+  bring(get(".mine .acts"), "start");
   let id = request ? "sign" : "key", key = null, next = hash;
   try {
     const m = await ask(card, id, start);
