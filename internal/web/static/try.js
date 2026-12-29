@@ -108,7 +108,7 @@ function time(ms) {
 function show() {
   put(at("address"), address || "New account");
   at("address").classList.toggle("addr", !!address);
-  once(at("about"), address, () => address ? copyOf("address", address) : "No wallet or balance needed");
+  once(at("about"), address || !!wallet, () => address ? copyOf("address", address) : wallet ? "No balance needed" : "No wallet or balance needed");
   put(at("number"), "Key " + number);
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
