@@ -37,6 +37,8 @@ type server struct {
 	tokens  cache         // what tokens say of themselves, by address
 	held    atomic.Int32  // requests waiting in live
 	closing chan struct{} // closed when the server stops
+
+	latest atomic.Pointer[store.Status] // of a page, for fail
 }
 
 // Serve runs the HTTP server until ctx ends. The RPC forwards to the bundle
@@ -224,6 +226,15 @@ func (s *server) static(w http.ResponseWriter, r *http.Request) {
 // policy lets a page load only our own files, without inline script or style.
 const policy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
+// browser is the answer to somebody who asked for a page, see fail.
+type browser struct {
+	http.ResponseWriter
+	host string
+}
+
+// Unwrap lets rpc set its deadlines.
+func (b browser) Unwrap() http.ResponseWriter { return b.ResponseWriter }
+
 // headers adds the security headers to every response.
 func headers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,6 +243,9 @@ func headers(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if strings.Contains(r.Header.Get("Accept"), "text/html") {
+			w = browser{w, r.Host}
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), from{}, clientOf(r))))
 	})
 }
@@ -296,6 +310,7 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 			return
 		}
 	}
+	s.latest.Store(&p.Status)
 	p.Base, p.Query = "https://"+r.Host, r.URL.Query().Get("q")
 	p.Live, p.Bundler = liveNow(p.Status), s.bundler != nil
 	block := "layout"
@@ -316,15 +331,31 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 	w.Write(buf.Bytes())
 }
 
+// fail says that there is no answer now: to a browser on a page, which needs
+// nothing from the database, and to a script in a line of text.
 func (s *server) fail(w http.ResponseWriter, err error) {
+	what, code := "Temporarily unavailable", http.StatusServiceUnavailable
 	if refused(err) {
-		http.Error(w, "Too many requests at a time. Try again shortly.", http.StatusTooManyRequests)
-		return
-	}
-	if !errors.Is(err, context.Canceled) { // the visitor left
+		what, code = "Too many requests at a time", http.StatusTooManyRequests
+	} else if !errors.Is(err, context.Canceled) { // the visitor left
 		slog.Error("web", "err", err)
 	}
-	http.Error(w, "Temporarily unavailable. Try again shortly.", http.StatusServiceUnavailable)
+	const next = "Try again shortly."
+	b, asked := w.(browser)
+	if status := s.latest.Load(); asked && status != nil {
+		var buf bytes.Buffer
+		if err := s.pages["missing"].ExecuteTemplate(&buf, "layout", page{
+			Title: what + " · Opermit", Heading: what, Status: *status, Base: "https://" + b.host, Live: liveNow(*status), Bundler: s.bundler != nil,
+			Data: map[string]string{"Title": strings.TrimSuffix(next, "."), "Text": ""},
+		}); err == nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.WriteHeader(code)
+			w.Write(buf.Bytes())
+			return
+		}
+	}
+	http.Error(w, what+". "+next, code)
 }
 
 // missing answers that something ("Operation") does not exist. value is what

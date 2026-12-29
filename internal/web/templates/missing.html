@@ -1,6 +1,6 @@
-{{/* Something that does not exist (404), or a value that no list has (400). */}}
+{{/* Something that does not exist (404), a value that no list has (400), or no answer now (429, 503). */}}
 {{define "main"}}{{with .Data}}<section class="sheet">
 {{with .Value}}<header class="sec id"><span class="hash cut">{{.}}</span></header>{{end}}
 {{empty .Title .Text}}
-<div class="more"><a class="btn" href="{{.Href}}">{{.Back}}</a></div>
+{{if .Href}}<div class="more"><a class="btn" href="{{.Href}}">{{.Back}}</a></div>{{end}}
 </section>{{end}}{{end}}

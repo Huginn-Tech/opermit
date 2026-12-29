@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -70,6 +71,39 @@ func TestNewestBlock(t *testing.T) {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("%s: %d", path, got)
 		}
+	}
+}
+
+// A browser gets a page when there is no answer, without the database. A script
+// gets a line of text.
+func TestFail(t *testing.T) {
+	s := &server{}
+	h := s.handler()
+	ask := func(path, accept string) *httptest.ResponseRecorder {
+		r, w := httptest.NewRequest(http.MethodGet, path, nil), httptest.NewRecorder()
+		r.Header.Set("Accept", accept)
+		h.ServeHTTP(w, r)
+		return w
+	}
+	const html, line = "text/html,*/*;q=0.8", "Temporarily unavailable. Try again shortly.\n"
+	if got := ask("/operations", html); got.Code != http.StatusServiceUnavailable || got.Body.String() != line {
+		t.Errorf("before any page: %d %s", got.Code, got.Body)
+	}
+	s.latest.Store(&store.Status{Head: 191002})
+	got := ask("/operations", html)
+	if text := got.Body.String(); got.Code != http.StatusServiceUnavailable || got.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		!strings.Contains(text, "<h1>Temporarily unavailable</h1>") || !strings.Contains(text, "Try again shortly") || !strings.Contains(text, "191,002") || strings.Contains(text, `class="more"`) {
+		t.Errorf("a browser: %d %s", got.Code, text)
+	}
+	if got := ask("/operations", "*/*"); got.Code != http.StatusServiceUnavailable || got.Body.String() != line {
+		t.Errorf("a script: %d %s", got.Code, got.Body)
+	}
+	if got := ask("/api/v1/status", html); got.Code != http.StatusServiceUnavailable || got.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("the API: %d %s", got.Code, got.Body)
+	}
+	w := httptest.NewRecorder()
+	if s.fail(browser{w, ""}, errLoads); w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "<h1>Too many requests at a time</h1>") {
+		t.Errorf("too many: %d %s", w.Code, w.Body)
 	}
 }
 
