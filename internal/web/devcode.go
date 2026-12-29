@@ -109,16 +109,20 @@ const (
 	nodePackages = "Node.js 20.19 or later" + powershell
 )
 
+// typescriptKey is only for a new account: another key does not sign for one
+// that exists.
+const typescriptKey = `if (!existsSync('key.json')) { // the only copy of the key
+  const made = opermit.keyFile({ key: opermit.generate() })
+  writeFileSync('key.json', JSON.stringify(made), { mode: 0o600 })
+}
+`
+
 const typescriptProgram = `import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { createClient, http } from 'viem'
 import { createBundlerClient } from 'viem/account-abstraction'
 import * as opermit from './mldsa44.mjs'
 
-if (!existsSync('key.json')) { // the only copy of the key
-  const made = opermit.keyFile({ key: opermit.generate() })
-  writeFileSync('key.json', JSON.stringify(made), { mode: 0o600 })
-}
-const file = opermit.readKeyFile(readFileSync('key.json', 'utf8'))
+` + typescriptKey + `const file = opermit.readKeyFile(readFileSync('key.json', 'utf8'))
 
 const client = createClient({ chain: opermit.qms, transport: http() })
 const account = await opermit.toAccount(client, file)`
@@ -134,7 +138,8 @@ const bundler = createBundlerClient({
 })
 const hash = await bundler.sendUserOperation({ ` + operation + ` })
 console.log('{site}/op/' + hash)
-await bundler.waitForUserOperationReceipt({ hash })`
+const { success } = await bundler.waitForUserOperationReceipt({ hash })
+console.log(success)`
 }
 
 const ownInstall = `curl -O {site}/sdk/fees.mjs
@@ -238,11 +243,26 @@ type step struct {
 	Code string
 }
 
+// guided is an operation as the programs send it: a new ML-DSA-44 account calls
+// itself, and the paymaster pays.
+const guided = "0x96dd3e0e1eb4385de99ac3c30e82171bf5b965b84a9967d55d4cc550b827ee3d"
+
+// Prints is the operation in the output of a command, or empty. The programs in
+// TypeScript and in Go print the same: its address, and whether it succeeded.
+func (x step) Prints() string {
+	if x.Code == "node first.mjs" || x.Code == "go run ." {
+		return guided
+	}
+	return ""
+}
+
+func (p developersPage) Site() string { return strings.TrimSuffix(p.Endpoint, "/rpc") }
+
 // Languages leaves out curl without an account to show it with or a sponsor.
 func (p developersPage) Languages() []language {
 	fill := []string{
 		"{endpoint}", p.Endpoint, "{entryPoint}", entryPoint, "{node}", nodeRPC,
-		"{chain}", strconv.Itoa(chainID), "{chainHex}", quantity(chainID), "{site}", strings.TrimSuffix(p.Endpoint, "/rpc"),
+		"{chain}", strconv.Itoa(chainID), "{chainHex}", quantity(chainID), "{site}", p.Site(),
 	}
 	typescript := typescriptProgram + bundlerClient("opermit.sponsoredFees", "calls: [{ to: account.address }]")
 	all := []language{
@@ -313,6 +333,7 @@ func (p developersPage) own(opermit string) []step {
 		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>. If a wallet holds the ECDSA key, open the file in the <a class=\"lk\" href=\"/try\">live demo</a>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
 	case c.Contract.Key != "":
 		install.Note, install.Code = nodePackages, typescriptInstall
+		opermit = strings.NewReplacer("existsSync, readFileSync, writeFileSync", "readFileSync", typescriptKey, "").Replace(opermit)
 		return []step{install, {"Program", "<code>own.mjs</code><br>With the key file of " + address(c.Address, "account") + " as <code>key.json</code>.", opermit}, run}
 	}
 	known := []string{"{account}", aa.Checksum(c.Address)}

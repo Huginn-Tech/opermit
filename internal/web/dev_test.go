@@ -147,6 +147,18 @@ func TestLanguages(t *testing.T) {
 	if n := len(p.Languages()) - len(developersPage{}.Languages()); n != 1 {
 		t.Errorf("%d languages need an account and a sponsor", n)
 	}
+	// What a run prints stands under it, and only the command is copied.
+	page := drawPage(t, "developers", true, p)
+	for _, command := range []string{"node first.mjs", "go run ."} {
+		_, run, _ := strings.Cut(page, `<pre tabindex="0">`+command+"</pre>")
+		run, _, _ = strings.Cut(run, "</div>")
+		if !strings.Contains(run, `data-copy="`+command+`"`) || !strings.Contains(run, `<a class="lk" href="/op/`+guided+`">https://example.org/op/`+guided+"</a>\ntrue</pre>") {
+			t.Errorf("%s prints %s", command, run)
+		}
+	}
+	if n := strings.Count(page, guided); n != 4 {
+		t.Errorf("the example is %d times on the page", n)
+	}
 	// A key file signs alone only for an account with one key.
 	for signature, want := range map[string]string{
 		"": "SIG=0x...", eth.Hex(account.PlaceholderFor(false)): "key.json", eth.Hex(account.PlaceholderFor(true)): "SIG=0x...",
@@ -310,6 +322,9 @@ func TestOwnAccount(t *testing.T) {
 		var code string
 		for _, x := range own.Steps {
 			code += x.Code + "\n"
+		}
+		if c.name == "our own" && strings.Contains(code, "existsSync") {
+			t.Errorf("%s: the program makes another key: %s", c.name, code)
 		}
 		for _, want := range c.want {
 			if !strings.Contains(code, want) {

@@ -69,6 +69,7 @@
 }
 .dev .cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .dev .cmd .copy { margin: 6px 6px 0 0; }
+.dev .cmd .reply { grid-column: 1 / -1; border-top: 1px solid var(--cell); white-space: pre-wrap; overflow-wrap: anywhere; } /* what the command prints */
 .dev .strip { display: flex; align-items: center; height: 36px; padding: 0 6px 0 14px; border-bottom: 1px solid var(--cell); }
 .dev pre + .strip { border-top: 1px solid var(--cell); }
 .dev .strip h4 { flex: 1; margin: 0; font: 500 13px/20px var(--sans); }
@@ -147,8 +148,8 @@
 .dev .step h3 { margin-top: 9px; font: 500 14px/20px var(--sans); }
 .dev .step p { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .dev .step code { font-size: 12px; color: var(--ink2); }
-/* the programs scroll */
-.dev .langs pre { max-height: 390px; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
+/* The programs in TypeScript are in sight to their end, where they send. The one in Go scrolls and ends on a whole line. */
+.dev .langs pre { max-height: 466px; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
 
 .dev .tries { display: flex; gap: 16px; margin-left: auto; }
 .dev .ask { display: flex; gap: 8px; }

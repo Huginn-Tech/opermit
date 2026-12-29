@@ -8,7 +8,8 @@
     {{range .Data.Languages}}<label><input class="vh" type="radio" name="language" value="{{.Class}}"{{if .Open}} checked{{end}}>{{.Name}}</label>{{end}}</div></div></header>
   <div class="langs">{{range .Data.Languages}}
     <div class="{{.Class}}">{{range .Steps}}
-      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0">{{.Code}}</pre>{{copy .Code (print .Name " code")}}</div></div>{{end}}
+      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0">{{.Code}}</pre>{{copy .Code (print .Name " code")}}{{with .Prints}}<pre class="reply" tabindex="0"><a class="lk" href="/op/{{.}}">{{$p.Site}}/op/{{.}}</a>
+true</pre>{{end}}</div></div>{{end}}
     </div>{{end}}
   </div>
 </section>
