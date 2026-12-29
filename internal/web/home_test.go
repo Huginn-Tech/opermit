@@ -137,6 +137,7 @@ func TestKnownReasons(t *testing.T) {
 		{Raw: "AA25 invalid account nonce", Outcomes: both, Ops: 9},
 		{Raw: "AA23 reverted: account: prefund failed", Outcomes: reverted, Ops: 7},
 		{Raw: "AA23 reverted: Visit example.org", Outcomes: reverted, Ops: 4},
+		{Raw: "AA23 reverted: account: no", Outcomes: reverted, Ops: 1},
 		{Raw: "execution reverted", Outcomes: failed, Ops: 3},
 		{Raw: "out of gas", Outcomes: failed, Ops: 2},
 	})
@@ -145,16 +146,20 @@ func TestKnownReasons(t *testing.T) {
 		ops   int
 		href  string
 	}{
-		{"AA23 Validation reverted", 11, "/reasons"},
 		{"AA25 Invalid nonce", 9, "/operations?reason=AA25+invalid+account+nonce"},
+		{"AA23 Prefund failed", 7, "/operations?reason=AA23+reverted%3A+account%3A+prefund+failed"},
+		{"AA23 Validation reverted", 5, "/reasons"},
 		{"Call reverted", 3, "/operations?reason=execution+reverted"},
 		{"Out of gas", 2, "/operations?reason=out+of+gas"},
 	}
 	if len(rows) != len(want) {
 		t.Fatalf("got %d rows", len(rows))
 	}
-	if m := rows[0].Meaning; m != "The account's validation reverted." {
+	if m := rows[2].Meaning; m != "The account's validation reverted." {
 		t.Errorf("messages of accounts are explained as %q", m)
+	}
+	if name := reasonLabel(rows[1].Raw, nil); name != rows[1].Label {
+		t.Errorf("the lists call %q %q", rows[1].Label, name)
 	}
 	for i, w := range want {
 		if r := rows[i]; r.Label != w.label || r.Ops != w.ops || r.Href != w.href {
@@ -254,7 +259,7 @@ func TestPercentOfRow(t *testing.T) {
 func TestOwnWords(t *testing.T) {
 	for _, c := range [][3]string{
 		{aa.Failed, "Visit example.org", ""}, {aa.Failed, "AA23 reverted: Visit example.org", ""}, {aa.Failed, "out of gas", "out of gas"}, {aa.Failed, "execution reverted", "execution reverted"},
-		{aa.Reverted, "Visit example.org", ""}, {aa.Reverted, "AA23 reverted: Visit example.org", "AA23"}, {aa.Reverted, "EntryPoint: invalid nonce", "EntryPoint: invalid nonce"}, {aa.Success, "", ""}, {aa.Failed, "", ""},
+		{aa.Reverted, "Visit example.org", ""}, {aa.Reverted, "AA23 reverted: Visit example.org", "AA23"}, {aa.Reverted, "AA23 reverted: account: prefund failed", "AA23 reverted: account: prefund failed"}, {aa.Reverted, "EntryPoint: invalid nonce", "EntryPoint: invalid nonce"}, {aa.Success, "", ""}, {aa.Failed, "", ""},
 	} {
 		if got := ownWords(store.Op{Outcome: c[0], Reason: c[1]}); got != c[2] {
 			t.Errorf("%s %q: %q", c[0], c[1], got)

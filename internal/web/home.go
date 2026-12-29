@@ -372,12 +372,17 @@ func ownWords(o store.Op) string {
 // known explains a message without the words a contract added, or returns nil
 // when all of it is a contract's own.
 func known(f store.Failure) *aa.Reason {
-	const plain = "execution reverted"
+	const (
+		plain = "execution reverted"
+		// the one message behind a code whose cause was read in a trace: the
+		// account had too little to pay the EntryPoint
+		prefund = "AA23 reverted: account: prefund failed"
+	)
 	for _, outcome := range f.Outcomes {
 		r := aa.ReasonOf(outcome, f.Raw)
 		switch {
 		case r == nil || r.Meaning == "":
-		case r.Code != "":
+		case r.Code != "" && f.Raw != prefund:
 			bare := aa.ReasonOf(outcome, r.Code)
 			bare.Meaning = r.Meaning
 			return bare
