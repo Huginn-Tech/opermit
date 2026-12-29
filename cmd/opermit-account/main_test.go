@@ -399,6 +399,12 @@ func TestFirstUse(t *testing.T) {
 	refused(t, "damaged", "show", "bad.json")
 	os.WriteFile("bad.json", bytes.Replace(before, []byte("mldsaSeed"), []byte("noSeed"), 1), 0o600)
 	refused(t, "holds no private key", "show", "bad.json")
+
+	// Of an account with a wallet the file has only one of the two keys.
+	os.WriteFile("wallet.json", bytes.Replace(before, []byte(`"mldsaSeed"`), []byte(`"ecdsa": "`+beef+`", "mldsaSeed"`), 1), 0o600)
+	for _, args := range [][]string{{"show", "wallet.json"}, {"send", "wallet.json"}, {"rotate", "wallet.json", "next.json"}, {"new", "--recovery", "wallet.json", "next.json"}} {
+		refused(t, "a wallet signs for as well", args...)
+	}
 }
 
 func TestRotate(t *testing.T) {

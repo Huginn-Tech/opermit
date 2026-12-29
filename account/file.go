@@ -23,6 +23,7 @@ type file struct {
 	Recovery    string `json:"recovery,omitempty"` // left out: the one in FactoryData, or none
 	MLDSASeed   string `json:"mldsaSeed"`
 	ECDSAKey    string `json:"ecdsaKey,omitempty"`
+	Wallet      string `json:"ecdsa,omitempty"` // address of a second key that a wallet holds
 }
 
 // Save writes the account to a new file that only its owner can read. It never
@@ -72,6 +73,9 @@ func Load(name string) (*Account, error) {
 	var f file
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("%s is not a key file", name) // the parser's message could quote it
+	}
+	if f.Wallet != "" {
+		return nil, fmt.Errorf("%s is for an account that a wallet signs for as well. Open it in the live demo or use the JavaScript module", name)
 	}
 	bad := func(field string) (*Account, error) {
 		return nil, fmt.Errorf("%s is damaged: its %s is not valid. Use a copy of the file", name, field)
