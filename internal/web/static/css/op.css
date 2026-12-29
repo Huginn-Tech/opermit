@@ -18,6 +18,7 @@
 
 /* how much a call asked for, at the end of its line */
 .lines .asks { margin-left: auto; }
+.lines .at { display: contents; }
 
 .verdict .six { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 4px 0 6px; }
 .verdict .six .states { padding-top: 11px; }
@@ -165,9 +166,18 @@
   .over:not(:has(.drawn)) .facts > div { grid-template-columns: 140px minmax(0, 1fr); } /* the last list stands under both */
   .drawn .name { width: 114px; }
 }
+/* the ends of an address behind a name in the line of a call; its link and its button have all of it */
+@media (min-width: 980px) and (max-width: 1360px) {
+  .verdict .lines:has(.asks) .adr span:has(+ .ends) { display: none; }
+  .verdict .lines:has(.asks) .ends { display: inline; }
+}
+@media (max-width: 979px) {
+  .verdict .lines .adr span:has(+ .ends) { display: none; }
+  .verdict .lines .ends { display: inline; }
+}
 @media (max-width: 1100px) {
   .lines .asks { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--ink2); }
-  .verdict .several .lines p + p { margin-top: 6px; }
+  .lines:has(.asks) p + p { margin-top: 6px; }
 }
 @media (max-width: 1000px) {
   .transfers th.amount { width: 24%; }
@@ -185,6 +195,8 @@
   .transfers td:nth-child(3)::before { content: "From "; color: var(--ink3); }
   .transfers td:nth-child(4)::before { content: "To "; color: var(--ink3); }
   .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }
+  .lines .at { display: inline-flex; align-items: center; gap: 10px; min-width: 0; } /* "on" stays with its contract, "with" with its amount */
+  .lines .at > .dim { flex: none; align-self: start; }
   .gas.uncharged .share { display: none; } /* no head says what it is a share of */
   .gas tr:last-child { border-bottom: 0; }
   .over .facts dd { white-space: normal; }

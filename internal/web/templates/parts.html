@@ -11,8 +11,8 @@
 {{define "address tip"}}{{if or .Also (not .Full)}} data-tip="{{.Address}}{{with .Also}}
 {{.}}{{end}}"{{end}}{{end}}
 
-{{define "address text"}}{{.Mark}}{{with .Name}}<span>{{.}}</span>{{end}}
-{{- if .Full}}{{if .Name}} {{end}}<span class="mono">{{.Address}}</span>
+{{define "address text"}}{{.Mark}}{{with .Name}}<span>{{.}}{{if $.Full}} {{end}}</span>{{end}}
+{{- if .Full}}<span class="mono">{{.Address}}</span>{{if .Name}}<span class="mono ends">{{short .Address}}</span>{{end}}
 {{- else if not .Name}}<span class="mono">{{short .Address}}</span>
 {{- else if .Tail}}<span class="mono tail opt"> {{.Tail}}</span>{{end}}
 {{- end}}
@@ -42,14 +42,14 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 
 {{/* One call an account was asked to make, with a link to its target. */}}
 {{define "request"}}
-{{- if .Text}}<span>{{.Text}}</span>{{if .Sends}} <span class="dim">with</span> {{.Amount}}{{end}}
-{{- else if .Message}}<span>Message “{{.Message}}”</span> <span class="dim">to</span> {{address .To "contract" "full" "copy"}}{{if .Sends}} <span class="dim">with</span> {{.Amount}}{{end}}
+{{- if .Text}}<span>{{.Text}}</span>{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}
+{{- else if .Message}}<span>Message “{{.Message}}”</span> {{template "target" .}}{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}
 {{- else if .Function}}{{if not .Name}}<span class="dim">Function</span> {{end}}<span class="mono">{{or .Name .Function}}</span>
-  {{- if .Own}} <span class="dim">on the account</span>{{else}} <span class="dim">on</span> {{template "target" .}}{{if .Sends}} <span class="dim">with</span> {{.Amount}}{{end}}{{end}}
-{{- else}}<span>{{if .Sends}}Send {{.Amount}}{{else}}Empty call{{end}}</span> <span class="dim">to</span> {{template "target" .}}{{end}}
+  {{- if .Own}} <span class="dim">on the account</span>{{else}} {{template "target" .}}{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}{{end}}
+{{- else}}<span>{{if .Sends}}Send {{.Amount}}{{else}}Empty call{{end}}</span> {{template "target" .}}{{end}}
 {{- end}}
 
-{{define "target"}}{{if .Self}}<span>itself</span>{{else}}{{address .To "contract" "full" "copy"}}{{end}}{{end}}
+{{define "target"}}<span class="at"><span class="dim">{{if .Function}}on{{else}}to{{end}}</span> {{if .Self}}<span>itself</span>{{else}}{{address .To "contract" "full" "copy"}}{{end}}</span>{{end}}
 
 {{define "signature"}}<span class="sig"><span>{{num .Bytes}}</span> <span class="by">{{.By}}</span></span>{{end}}
 

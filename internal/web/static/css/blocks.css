@@ -296,6 +296,7 @@ tr.current, tr[data-go]:hover {
 /* addresses, copy */
 
 .adr { white-space: nowrap; }
+.adr .ends { display: none; } /* of an address behind a name, for places without room for all of it */
 .glyph { display: inline-block; margin-right: 8px; vertical-align: -3px; fill: var(--g0); }
 .glyph g { fill: var(--g1); }
 .glyph g + g { fill: var(--g2); }

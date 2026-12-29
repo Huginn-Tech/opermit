@@ -46,6 +46,25 @@ func TestValues(t *testing.T) {
 	}
 }
 
+// Behind a name stands an address with its ends, of which the stylesheet hides
+// one: nobody sees or hears both.
+func TestFullAddress(t *testing.T) {
+	const named = "0xb425a4454917be86c8799daa4101afa53a5fd237"
+	for a, want := range map[string]string{
+		named:   `<span>UniswapV2Router02 </span><span class="mono">` + named + `</span><span class="mono ends">0xb425…d237</span></a><button class="copy" type="button" data-copy="` + named + `"`,
+		someone: `<span class="mono">` + someone + `</span></a><button class="copy" type="button" data-copy="` + someone + `"`,
+	} {
+		if got := string(address(a, "contract", "full", "copy")); !strings.Contains(got, want) {
+			t.Errorf("%s: %s", a, got)
+		}
+	}
+	for _, rule := range []string{".adr .ends { display: none; }", ".adr span:has(+ .ends) { display: none; }", ".c-name span:has(+ .ends) { display: none; }"} {
+		if !strings.Contains(string(style), rule) {
+			t.Errorf("style.css has no %q", rule)
+		}
+	}
+}
+
 // What a contract says must not become markup.
 func TestOperationIsEscaped(t *testing.T) {
 	const evil = `"><script>x</script>`

@@ -170,6 +170,8 @@
   .ranks { --min: 0; }
   .ranks:nth-child(n) .c-name { width: 317px; }
   .ranks .c-name .mono { font-size: 12px; }
+  .c-name span:has(+ .ends) { display: none; }
+  .c-name .ends { display: inline; }
   .accounts :is(.c-fees, .c-gas), .entrypoints .c-accounts, .blocks-list .c-bundler { display: none; }
   .reasons { --min: 0; }
   .reasons .c-reason { width: 250px; }
