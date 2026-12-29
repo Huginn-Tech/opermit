@@ -81,7 +81,14 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 		s.missing(w, r, "User operation", hash, "This transaction has no user operation at index "+at+".")
 		return
 	case len(ops) == 0:
-		s.waiting(w, r, http.StatusNotFound, waitPage{hash, nil})
+		switch bundled, err := s.bundle(r.Context(), status, hash); {
+		case err != nil:
+			s.fail(w, err)
+		case bundled.Total > 0:
+			elsewhere(w, r, "/tx/"+hash)
+		default:
+			s.waiting(w, r, http.StatusNotFound, waitPage{hash, nil})
+		}
 		return
 	}
 	p := opPage{Op: ops[0], finalized: status.Finalized}
@@ -852,6 +859,29 @@ func (p txPage) Why() *aa.Reason {
 	return aa.ReasonOf(aa.Reverted, p.BundleReason)
 }
 
+// bundle is empty when no transaction with operations has the hash. The page of
+// an unknown operation asks for it with every block, so that is kept too.
+func (s *server) bundle(ctx context.Context, status store.Status, hash string) (txPage, error) {
+	return kept(ctx, s.cache.visitors(), status, "tx "+hash, func(ctx context.Context) (txPage, error) {
+		ops, err := s.db.OpsByTx(ctx, hash)
+		if len(ops) == 0 {
+			return txPage{}, err
+		}
+		return txPage{ops[0], groupOf(ops)}, err
+	})
+}
+
+// isOperation reports whether /op has a page for the hash: that of an operation
+// in the index or of one the bundler has accepted.
+func (s *server) isOperation(ctx context.Context, hash string) (bool, error) {
+	ops, err := s.db.OpsByHash(ctx, hash)
+	if err != nil || len(ops) > 0 {
+		return err == nil, err
+	}
+	accepted, err := s.pending(ctx, hash)
+	return accepted != nil, err
+}
+
 func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 	hash := strings.ToLower(r.PathValue("hash"))
 	if !isHash.MatchString(hash) {
@@ -863,19 +893,20 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	p, err := kept(r.Context(), s.cache.visitors(), status, "tx "+hash, func(ctx context.Context) (txPage, error) {
-		ops, err := s.db.OpsByTx(ctx, hash)
-		if len(ops) == 0 {
-			return txPage{}, err
-		}
-		return txPage{ops[0], groupOf(ops)}, err
-	})
+	p, err := s.bundle(r.Context(), status, hash)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
 	if p.Total == 0 {
-		s.missing(w, r, "Bundle transaction", hash, "No user operations with this hash.")
+		switch found, err := s.isOperation(r.Context(), hash); {
+		case err != nil:
+			s.fail(w, err)
+		case found:
+			elsewhere(w, r, "/op/"+hash)
+		default:
+			s.missing(w, r, "Bundle transaction", hash, "No user operations with this hash.")
+		}
 		return
 	}
 	s.render(w, r, http.StatusOK, "tx", page{

@@ -24,7 +24,8 @@ type match struct {
 const maxMatches = 8
 
 // search leads to the match when there is only one or one was typed
-// completely, and shows a page with all of them otherwise. The script asks for
+// completely, and to the page of an operation for a whole hash that nobody
+// knows. Otherwise it shows a page with all matches. The script asks for
 // the block "part-matches" while somebody types.
 func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	typed := strings.TrimSpace(r.URL.Query().Get("q"))
@@ -40,10 +41,14 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 	code := http.StatusOK
 	if !r.URL.Query().Has("part") {
 		if len(found) == 1 || len(found) > 1 && found[0].Whole {
-			http.Redirect(w, r, found[0].Href, http.StatusFound)
+			elsewhere(w, r, found[0].Href)
 			return
 		}
 		if len(found) == 0 {
+			if m := inText.FindStringSubmatch(strings.ToLower(typed)); m != nil && len(m[1]) == 64 {
+				elsewhere(w, r, "/op/0x"+m[1]) // which waits for it
+				return
+			}
 			code = http.StatusNotFound
 		}
 	}

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -325,6 +326,60 @@ func TestDescription(t *testing.T) {
 		o.Sender = someone
 		if got := (opPage{Op: o, finalized: 5}).Description(); got != want {
 			t.Errorf("got  %q\nwant %q", got, want)
+		}
+	}
+}
+
+// A whole hash leads to the page of its kind, whichever address it was put
+// into, in one step.
+func TestHashes(t *testing.T) {
+	ctx, db := context.Background(), openTest(t)
+	hash := func(digit string) string { return "0x" + strings.Repeat(digit, 64) }
+	tx, op, accepted, nobody := hash("a"), hash("b"), hash("c"), hash("d")
+	if err := db.Save(ctx, []store.Block{{Number: 7, Time: time.Now(), Bundles: []store.Bundle{{
+		TxHash: tx, EntryPoint: bundle.EntryPoint, GasPrice: new(big.Int), Receipt: json.RawMessage("null"),
+		Result: &aa.Result{Success: true, FailedOp: -1, Ops: []aa.OpResult{{Op: aa.Op{Sender: someone, Nonce: new(big.Int)}, Hash: op, Outcome: aa.Success}}},
+	}}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddPoolOp(ctx, store.PoolOp{Hash: accepted, Sender: someone, Nonce: "1", UserOp: json.RawMessage("{}")}, ""); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{db: db, rpcDB: db}
+	h := s.handler()
+	for path, want := range map[string]struct {
+		to   string // or the page itself
+		code int
+		has  string
+	}{
+		"/op/" + op:       {"", 200, "Succeeded"},
+		"/tx/" + op:       {"/op/" + op, 200, "Succeeded"},
+		"/tx/" + tx:       {"", 200, "Bundle transaction"},
+		"/op/" + tx:       {"/tx/" + tx, 200, "Bundle transaction"},
+		"/op/" + accepted: {"", 200, "Pending"},
+		"/tx/" + accepted: {"/op/" + accepted, 200, "Pending"},
+		"/op/" + nobody:   {"", 404, `<a class="btn" href="/operations">All user operations</a>`},
+		"/tx/" + nobody:   {"", 404, "No user operations with this hash"},
+
+		"/op/0x" + strings.ToUpper(tx[2:]):           {"/tx/" + tx, 200, "Bundle transaction"},
+		"/search?q=" + tx:                            {"/tx/" + tx, 200, "Bundle transaction"},
+		"/search?q=" + accepted:                      {"/op/" + accepted, 200, "Pending"},
+		"/search?q=" + nobody:                        {"/op/" + nobody, 404, "with this hash yet"},
+		"/search?q=+" + strings.ToUpper(nobody[2:]):  {"/op/" + nobody, 404, "with this hash yet"},
+		"/search?q=https://example.org/op/" + nobody: {"/op/" + nobody, 404, "with this hash yet"},
+		"/search?part=matches&q=" + nobody:           {"", 200, "No match"},
+		"/search?q=" + nobody[:65]:                   {"", 404, "No match"},
+		"/search?q=" + nobody + "d":                  {"", 404, "No match"},
+	} {
+		got := get(h, path)
+		if to := got.Header().Get("Location"); to != want.to || to != "" && (got.Code != 302 || got.Header().Get("Cache-Control") != "no-cache") {
+			t.Errorf("%s: %d to %q, %v", path, got.Code, to, got.Header())
+		}
+		if want.to != "" {
+			got = get(h, want.to)
+		}
+		if got.Code != want.code || !strings.Contains(got.Body.String(), want.has) {
+			t.Errorf("%s ends at %d without %q", path, got.Code, want.has)
 		}
 	}
 }

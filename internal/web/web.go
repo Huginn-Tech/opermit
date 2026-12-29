@@ -160,6 +160,13 @@ func moved(w http.ResponseWriter, r *http.Request, to string) {
 	http.Redirect(w, r, to, http.StatusMovedPermanently)
 }
 
+// elsewhere leads to the page of what was asked for. No cache keeps that: a hash
+// that is not known yet can turn out to be one of a bundle.
+func elsewhere(w http.ResponseWriter, r *http.Request, to string) {
+	w.Header().Set("Cache-Control", "no-cache")
+	http.Redirect(w, r, to, http.StatusFound)
+}
+
 // The stylesheets that make up style.css, in the order that decides between
 // rules of equal weight.
 var sheets = []string{"base", "blocks", "charts", "home", "op", "lists", "address", "dev", "simulate", "try", "phone"}
