@@ -24,6 +24,7 @@ let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
 const saved = new Set(); // hashes of the keys that are in a file
 const made = new Set();  // hashes of the keys this page made
+const seen = new Set();  // hashes of the next keys whose file the visitor has found
 
 const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card, {
   el,
@@ -107,7 +108,7 @@ function show() {
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
   // the new one.
-  const main = address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
+  const main = !busy && replace.press ? "replace" : address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
   put(at("replace"), !busy && replace.press || "Replace key");
   for (const id of ["file", "next", "replace"]) at(id).classList.toggle("main", id == main);
@@ -246,14 +247,30 @@ function stop(kind, id, no, then = nothing[kind]) {
   say(card.says);
 }
 
-// rest is a stop that is no failure: the next press goes on from here.
-function rest(kind, id, says, press) {
-  const card = cards[kind];
-  Object.assign(card.steps[id], { state: "wait", time: "" });
-  Object.assign(card, { says, press, retry: () => run(kind) });
+// The next key is in a file before it is in use. No browser tells a page whether
+// it stored a file, so the visitor looks for it, and only then presses Continue.
+function hand(next) {
+  const card = cards.replace, n = number + 1, name = element("a", fileName(n, next), { href: "#", className: "lk" });
+  name.addEventListener("click", (e) => {
+    e.preventDefault();
+    save(next, n);
+  });
+  save(next, n);
+  const says = element("span", `Key ${n} downloads as `);
+  says.append(name, ". If it is in your downloads, press Continue. If not, press its name.");
+  let last = Date.now();
+  const retry = () => {
+    const soon = Date.now() - last < 1000; // a double click or a held key is still the press before
+    last = Date.now();
+    if (soon) return;
+    seen.add(next);
+    run("replace");
+  };
+  Object.assign(card.steps.key, { state: "wait", time: "" });
+  Object.assign(card, { says, press: "Continue", retry });
   busy = "";
   show();
-  say(says);
+  say(says.textContent);
 }
 
 // The account
@@ -400,12 +417,7 @@ async function run(kind) {
     const next = key ? hold(m, key, card.next) : hash;
     if (key) made.add(next);
     ms = performance.now() - ms;
-    // The next key is in a file before it is in use. No browser tells a page
-    // whether it stored a file, so the visitor looks.
-    if (kind == "replace" && !saved.has(next)) {
-      save(next, number + 1);
-      return rest(kind, id, `Key ${number + 1} downloads as ${fileName(number + 1)}. If it is in your downloads, press Continue.`, "Continue");
-    }
+    if (kind == "replace" && !seen.has(next)) return hand(next);
     if (file && await ask(card, id, () => went(kind))) return await resume();
     if (kind == "create" && key) {
       use(next);
@@ -515,7 +527,7 @@ async function follow(kind) {
       const life = found.pool.reason?.match(/^not included within \d+ minutes/);
       card.badge = "dropped";
       card.retry = () => run(kind);
-      return stop(kind, "include", { word: "Dropped", says: life ? "N" + life[0].slice(1) + "." : "Dropped before inclusion." });
+      return stop(kind, "include", { word: "Dropped", says: life ? "N" + life[0].slice(1) + "." : "Dropped before inclusion." }, kind == "create" && exists ? "The account exists." : undefined);
     } else if (found.pool?.state == "sent" && !card.op) {
       card.steps.include.value = quiet("Sent in a bundle");
     }
@@ -643,10 +655,11 @@ function present(kind, op, by) {
 
 // Key files
 
-const fileName = (n) => `opermit-${address.slice(0, 10)}-key-${n}.json`;
+// With a piece of the key's hash no two keys have files of one name.
+const fileName = (n, id) => `opermit-${address.slice(0, 10)}-key-${n}-${id.slice(2, 6)}.json`;
 function save(id = hash, n = number) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(held.get(id), null, 2) + "\n"], { type: "application/json" }));
-  element("a", "", { href: url, download: fileName(n) }).click();
+  element("a", "", { href: url, download: fileName(n, id) }).click();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
   saved.add(id);
   show();
