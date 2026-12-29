@@ -133,7 +133,7 @@ function show() {
   at("next").setAttribute("aria-disabled", asking != "next" && (!!busy || lost()));
   at("replace").setAttribute("aria-disabled", asking != "replace" && (!!busy || !ready || lost()));
   at("file").setAttribute("aria-disabled", !file && !!busy);
-  create.text = (file ? second : wallet && !wallet.silent) ? "Stores both keys, creates the account and makes its first call. The wallet approves once." : create.first;
+  create.text = (file || create.op ? second : wallet && !wallet.silent) ? "Stores both keys, creates the account and makes its first call. The wallet approves once." : create.first;
   replace.text = hybrid() ? "The address and the wallet stay. A new key file is downloaded, and the wallet approves twice." : replace.first;
   if (!create.began && !create.op) label("create", 1);
   if (!call.began && !call.op) label("call");
@@ -632,7 +632,7 @@ const kit = import(get("[data-kit]").dataset.kit);
 kit.catch(() => {}); // told when it is needed
 let chain, bundler;
 async function start() {
-  const m = await kit;
+  const m = await kit.catch(() => { throw new Refusal("Not loaded", "The page did not load completely. Reload it."); });
   chain ||= m.createClient({ chain: m.qms, transport: m.http() });
   bundler ||= m.createBundlerClient({
     client: chain,
@@ -763,6 +763,7 @@ async function run(kind) {
   label(kind);
   [busy, notice, wrong] = [kind, "", false];
   open(kind);
+  if (kind == "call" && cards.replace.press == "Continue") clear(cards.replace); // its file is handed over again
   if (phone.matches) get(by ? ".mine .acts" : ".mine").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
   let id = request ? "sign" : "key", key = null, next = hash;
   try {
@@ -1005,6 +1006,8 @@ function forget() {
   wipe(at("public"));
   leave();
   [address, file, called, notice, wrong] = ["", null, false, "", false];
+  balance(0, [0n, 0n]);
+  cards.call.text = firstCall;
   history.replaceState(null, "", location.pathname);
   at("mark").replaceWith(blank.cloneNode(true));
 }
