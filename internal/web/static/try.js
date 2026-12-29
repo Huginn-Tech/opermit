@@ -382,6 +382,7 @@ async function run(kind) {
   clear(card);
   if (kind == "call") card.text = called ? "Swaps between kUSDC and kUSDT." : firstCall; // until its data says more
   card.began = Date.now();
+  card.by = hash;
   label(kind);
   [busy, notice, wrong] = [kind, "", false];
   open(kind);
@@ -449,9 +450,9 @@ async function run(kind) {
 // went asks the chain whether an earlier operation did it: one whose reply was
 // lost. A call leaves nothing behind but its nonce, which is used.
 async function went(kind) {
-  const known = hash, { sent } = cards[kind];
+  const { sent, by } = cards[kind];
   await look();
-  if (known != hash || kind == "create" && exists) return true;
+  if (kind == "create" ? exists : by != hash) return true;
   if (kind != "call" || !sent) return false;
   const account = await (await kit).toAccount(chain, file);
   return await account.getNonce({ key: sent.nonce >> 64n }) > sent.nonce;
@@ -460,8 +461,8 @@ async function went(kind) {
 // resume shows the account as the chain has it. Its key can be another one by
 // now: replaced in another tab, it is not in this page.
 async function resume(nonce) {
-  await recall(nonce);
   if (!file) tell(`The key was replaced. Open the file of key ${number}.`);
+  await recall(nonce);
 }
 
 async function send(kind, again = false) {
@@ -603,7 +604,6 @@ async function recall(nonce) {
     if (!nonce || operations.some((o) => o.nonce == nonce)) break;
     await sleep(3000);
   }
-  for (const card of Object.values(cards)) if (!card.op) clear(card);
   const kindOf = (o) => o.factory ? "create" : o.call?.selector == replaceKeys ? "replace" : "call";
   let by = number; // the key that signed, from the newest operation back
   const latest = {};
@@ -612,7 +612,9 @@ async function recall(nonce) {
     if (kind == "replace") by--;
     latest[kind] ||= { o, by: kind == "create" ? 1 : by }; // a recovery replaces the key as well, and is not in this list
   }
-  for (const [kind, { o, by }] of Object.entries(latest)) present(kind, (await api("operations/" + o.userOpHash)).operations[0], by);
+  for (const last of Object.values(latest)) last.o = (await api("operations/" + last.o.userOpHash)).operations[0];
+  for (const card of Object.values(cards)) if (!card.op) clear(card); // not before all of it is here
+  for (const [kind, { o, by }] of Object.entries(latest)) present(kind, o, by);
   open(operations.length ? kindOf(operations[0]) : "create");
   busy = "";
   show();
@@ -699,8 +701,8 @@ async function visit() {
 at("next").addEventListener("click", () => {
   if (busy) return;
   const kind = exists && file ? "call" : "create";
-  if (cards[kind].retry) return cards[kind].retry();
   if (exists && !file) leave(); // an account without its key stays as it is; this is a new one
+  if (cards[kind].retry) return cards[kind].retry();
   run(kind);
 });
 at("replace").addEventListener("click", () => {
