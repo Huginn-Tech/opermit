@@ -67,25 +67,25 @@
 @media (min-width: 768px) { .picture.long .sign { height: 136px; } }
 html:not(.js) .picture { display: none; }
 
-/* a size, its bar, and under both what checked these signatures */
-.by-size :is(th, td):not(:last-child) { padding-right: 12px; }
-.by-size td { height: 44px; }
-.by-size th:nth-child(2) { width: 80px; }
-.by-size th:nth-child(3) { width: 59px; }
-.by-size th:nth-child(4) { width: 64px; }
-.by-size .size { display: grid; grid-template-columns: minmax(50px, auto) minmax(0, 1fr); align-items: center; line-height: 18px; }
-.by-size .size .bar { height: 9px; }
-.by-size .size .lk { padding-block: 0; }
-.by-size .size small {
+/* a scheme, its bar, and under both the size of its signatures */
+.by-scheme :is(th, td):not(:last-child) { padding-right: 12px; }
+.by-scheme td { height: 44px; }
+.by-scheme th:nth-child(2) { width: 80px; }
+.by-scheme th:nth-child(3) { width: 59px; }
+.by-scheme th:nth-child(4) { width: 64px; }
+.by-scheme .name { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; line-height: 18px; }
+.by-scheme .name .bar { height: 9px; }
+.by-scheme .name .lk { padding-block: 0; }
+.by-scheme .name small {
   grid-column: 1 / -1;
   width: fit-content;
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-size: 12px;
   line-height: 16px;
+  color: var(--ink3);
 }
-.by-size .size small, .by-size .size small :is(.lk, .mono) { font-size: 12px; color: var(--ink3); }
-.by-size .size small .lk:hover, .by-size .size small .lk:hover .mono { color: var(--link); }
 
 /* the table stands in its live element as it would in the card itself */
 .sheet:has(> .live:last-child) { padding-bottom: 3px; }
@@ -164,11 +164,11 @@ html:not(.js) .picture { display: none; }
 }
 /* 1280 with a scroll bar */
 @media (min-width: 1241px) and (max-width: 1295px) {
-  .by-size td:first-child { padding-right: 3px; }
+  .by-scheme td:first-child { padding-right: 3px; }
 }
 @media (max-width: 1240px) {
   #signatures { grid-template-columns: 96px 77px minmax(87px, auto) minmax(max-content, 1fr) auto 58px; column-gap: 10px; }
-  .by-size :is(th, td):nth-child(3) { display: none; }
+  .by-scheme :is(th, td):nth-child(3) { display: none; }
   .by-reason th:nth-child(3) { width: 62px; }
   .ends p span { display: none; }
   .payers .ring { gap: 14px; }

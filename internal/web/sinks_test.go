@@ -54,7 +54,7 @@ func TestListsAreEscaped(t *testing.T) {
 		sizes := []store.Size{{Bytes: 300, Cost: cost, Parts: []store.Cost{cost, cost}}}
 		common := store.Common{Top: []store.Shared{{Value: evil, Version: evil, Ops: 2}, {Value: evil, Ops: 1}}, All: 9}
 
-		home := &homeData{Overview: store.Overview{Ops: 1, Days: make([]store.DayFigures, store.Days)}, Latest: opTable{Ops: []store.Op{o}, Columns: allColumns}, Sizes: mostUsed(sizes),
+		home := &homeData{Overview: store.Overview{Ops: 1, Days: make([]store.DayFigures, store.Days)}, Latest: opTable{Ops: []store.Op{o}, Columns: allColumns}, Schemes: schemeCosts([]store.Scheme{{Name: evil, Ops: 9, Median: 3, Gas: 5}}, []store.Size{{Bytes: 65, Cost: store.Cost{Ops: 9, Median: 3}}}),
 			Signatures: []written{{Op: o, Kind: evil, Bytes: evil}}, Roles: []roleRow{{Name: "Bundlers", Href: "/bundlers", Role: "bundler", Total: 1, Address: evil, Ops: 1}},
 			Reasons: []reasonRow{{Reason: &aa.Reason{Raw: evil, Label: evil, Meaning: evil}, Href: "/operations?reason=" + url.QueryEscape(evil)}}}
 		home.Totals = totals(home.Overview)

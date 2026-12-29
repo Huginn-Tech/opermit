@@ -78,7 +78,7 @@ func TestStats(t *testing.T) {
 	if got, err := db.Totals(ctx); err != nil || got != (Totals{Accounts: 2, Sizes: 2, Median: 31}) {
 		t.Errorf("totals: %+v, %v", got, err)
 	}
-	if got, err := db.Schemes(ctx); err != nil || len(got) != 2 || got[0].Ops != 1 || got[1].Name != aa.MLDSA44 || got[1].Low != 2420 || got[1].High != 2420 {
+	if got, err := db.Schemes(ctx); err != nil || len(got) != 2 || got[0].Ops != 1 || got[1].Name != aa.MLDSA44 || got[1].Share != 64.5 || got[1].Low != 2420 || got[1].High != 2420 {
 		t.Errorf("schemes: %+v, %v", got, err)
 	}
 

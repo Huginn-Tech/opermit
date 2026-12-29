@@ -33,8 +33,7 @@ type homeData struct {
 	Totals []total
 
 	Signatures  []written
-	Sizes       []sizeRow // the five used most, the most expensive first
-	SizeCount   int
+	Schemes     []schemeCost
 	Latest      opTable
 	Days, Hours activityChart
 	Reasons     []reasonRow
@@ -128,15 +127,14 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	if err != nil {
 		return nil, err
 	}
-	included, err := s.totals(ctx, status)
+	schemes, err := s.schemeSums(ctx, status)
 	if err != nil {
 		return nil, err
 	}
-	d.SizeCount = included.Sizes
 	if d.Signatures, err = s.latestSignatures(ctx, ops, sizes); err != nil {
 		return nil, err
 	}
-	d.Sizes = mostUsed(sizes)
+	d.Schemes = schemeCosts(schemes, sizes)
 
 	reasons, err := s.failures(ctx, status)
 	if err != nil {
@@ -308,21 +306,24 @@ type sizeRow struct {
 	Href    string
 	Checked template.HTML // what checked the signatures
 	Percent string
-	Bar     template.HTML
 	Also    template.HTML // the precompiles called
 	Key     string        // where the public key is
 	OwnKey  bool          // the row of the size does not say so for this part
 }
 
 func newSizeRow(bytes int, c store.Cost, query string) sizeRow {
-	r := sizeRow{Bytes: bytes, Cost: c, Href: fmt.Sprintf("/operations?outcome=included&size=%d%s", bytes, query), Percent: pct(c.Share, 100)}
+	return sizeRow{Bytes: bytes, Cost: c, Href: fmt.Sprintf("/operations?outcome=included&size=%d%s", bytes, query), Percent: percentOf(c.Gas, c.Share)}
+}
+
+// percentOf writes the share of an amount of gas.
+func percentOf(gas, share float64) string {
 	switch {
-	case c.Gas == 0:
-		r.Percent = "–"
-	case c.Share < 0.05:
-		r.Percent = "<0.1%"
+	case gas == 0:
+		return "–"
+	case share < 0.05:
+		return "<0.1%"
 	}
-	return r
+	return pct(share, 100)
 }
 
 // checkedBy names what checked the signatures of a verifier's row.
@@ -416,34 +417,6 @@ func checkers(parts []store.Cost) (text, list string) {
 	return plural(verifiers, "verifier") + others, strings.Join(lines, "\n")
 }
 
-// mostUsed are the five sizes with the most operations.
-func mostUsed(sizes []store.Size) []sizeRow {
-	sizes = slices.Clone(sizes)
-	slices.SortStableFunc(sizes, func(a, b store.Size) int { return b.Ops - a.Ops })
-	sizes = sizes[:min(5, len(sizes))]
-	slices.SortStableFunc(sizes, func(a, b store.Size) int { return cmp.Compare(b.Median, a.Median) })
-	var rows []sizeRow
-	for _, s := range sizes {
-		r := newSizeRow(s.Bytes, s.Cost, "")
-		r.Bar = drawBar(s.Median, sizes[0].Median, gasTone(s.Median))
-		if len(s.Parts) == 1 {
-			r.Checked = cmp.Or(signedWith(s.Scheme, s.Latest), dash)
-		} else {
-			text, list := checkers(s.Parts)
-			first := s.Parts[0].Verifier
-			if name := aa.Name(first, "contract"); name != "" && !slices.ContainsFunc(s.Parts, func(c store.Cost) bool { return aa.Name(c.Verifier, "contract") != name }) {
-				text = fmt.Sprintf("%d × %s", len(s.Parts), name)
-			}
-			r.Checked = template.HTML(fmt.Sprintf(`<a class="lk" href="/validation#%d" data-tip="%s">%s</a>`, s.Bytes, escaped(list), escaped(text)))
-			if s.Scheme != "" {
-				r.Checked = scheme(s.Scheme, list)
-			}
-		}
-		rows = append(rows, r)
-	}
-	return rows
-}
-
 // validationPage is what validation.html shows.
 type validationPage struct {
 	Status  store.Status // that all of this was loaded with
@@ -504,9 +477,10 @@ func (s *server) loadValidation(ctx context.Context, status store.Status) (*vali
 // schemeCost is the validation gas of a scheme. ECDSA is not one in the data: its
 // row is the short signature size used most.
 type schemeCost struct {
-	Name, Bytes, Href string
-	Ops               int
-	Median            int64
+	Name, Bytes, Href, Percent string
+	Ops                        int
+	Median                     int64
+	Bar                        template.HTML
 }
 
 // schemeCosts are the four schemes used most, the most expensive first, and
@@ -515,7 +489,8 @@ func schemeCosts(schemes []store.Scheme, sizes []store.Size) []schemeCost {
 	var rows []schemeCost
 	for _, x := range schemes { // the most used first
 		if x.Name != "" && len(rows) < 4 {
-			rows = append(rows, schemeCost{x.Name, span(x.Low, x.High), "/operations?outcome=included&scheme=" + url.QueryEscape(x.Name), x.Ops, x.Median})
+			rows = append(rows, schemeCost{Name: x.Name, Bytes: span(x.Low, x.High), Href: "/operations?outcome=included&scheme=" + url.QueryEscape(x.Name),
+				Percent: percentOf(x.Gas, x.Share), Ops: x.Ops, Median: x.Median})
 		}
 	}
 	slices.SortStableFunc(rows, func(a, b schemeCost) int { return cmp.Compare(b.Median, a.Median) })
@@ -526,11 +501,19 @@ func schemeCosts(schemes []store.Scheme, sizes []store.Size) []schemeCost {
 		}
 	}
 	if short.Ops > 0 {
-		row := schemeCost{"Other", num(short.Bytes), newSizeRow(short.Bytes, short.Cost, "").Href, short.Ops, short.Median}
+		size := newSizeRow(short.Bytes, short.Cost, "")
+		row := schemeCost{Name: "Other", Bytes: num(short.Bytes), Href: size.Href, Percent: size.Percent, Ops: short.Ops, Median: short.Median}
 		if short.ECDSA {
 			row.Name = "ECDSA"
 		}
 		rows = append(rows, row)
+	}
+	var top int64
+	for _, r := range rows {
+		top = max(top, r.Median)
+	}
+	for i := range rows {
+		rows[i].Bar = drawBar(rows[i].Median, top, gasTone(rows[i].Median))
 	}
 	return rows
 }

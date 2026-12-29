@@ -29,16 +29,16 @@
     </div>
     {{else}}{{empty "No user operations"}}{{end}}
   </div>
-  <div class="even" id="sizes" data-live="ops">
-    <header class="sec"><h2>Validation gas by signature size</h2><a class="lk" href="/validation">All {{.SizeCount}}</a></header>
-    <div class="tw"><table class="by-size" aria-label="Validation gas by signature size">
-      <thead><tr><th><span data-tip="Size of the signature, with its scheme or verifier">Signature, bytes</span></th>
+  <div class="even" id="schemes" data-live="ops">
+    <header class="sec"><h2>Validation gas by scheme</h2><a class="lk" href="/validation">Validation</a></header>
+    <div class="tw"><table class="by-scheme" aria-label="Validation gas by scheme">
+      <thead><tr><th>Signature scheme</th>
         <th class="e"><span data-tip="Median validation gas of the included operations">Median</span></th>
         <th class="e"><span data-tip="Share of the validation gas of all included operations">Share</span></th>
         <th class="e"><span data-tip="Included operations">Operations</span></th></tr></thead>
-      <tbody>{{range .Sizes}}
-        <tr data-go data-id="{{.Bytes}}">
-          <td><div class="size"><a class="lk" href="{{.Href}}">{{num .Bytes}}</a>{{.Bar}}<small>{{.Checked}}</small></div></td>
+      <tbody>{{range .Schemes}}
+        <tr data-go data-id="{{.Name}}">
+          <td><div class="name"><a class="lk" href="{{.Href}}">{{.Name}}</a>{{.Bar}}<small>{{.Bytes}} bytes</small></div></td>
           <td class="e strong">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</td>
           <td class="e">{{.Percent}}</td>
           <td class="e">{{num .Ops}}</td></tr>{{else}}

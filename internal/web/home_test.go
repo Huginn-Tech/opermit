@@ -82,7 +82,7 @@ func TestCostRows(t *testing.T) {
 }
 
 func TestSchemeCosts(t *testing.T) {
-	schemes := []store.Scheme{{Ops: 60}, {Name: aa.MLDSA44, Ops: 40, Median: 900, Low: 2420, High: 3040}, {Name: aa.LMS, Ops: 9, Median: 100, Low: 2508, High: 2508},
+	schemes := []store.Scheme{{Ops: 60}, {Name: aa.MLDSA44, Ops: 40, Median: 900, Gas: 36_000, Share: 90, Low: 2420, High: 3040}, {Name: aa.LMS, Ops: 9, Median: 100, Low: 2508, High: 2508},
 		{Name: aa.WOTS, Ops: 7, Median: 300}, {Name: aa.SPHINCS, Ops: 3, Median: 400}, {Name: "New", Ops: 1, Median: 999}}
 	ecdsa := testCost(hashBased1, 5, 30)
 	ecdsa.ECDSA = true
@@ -98,10 +98,10 @@ func TestSchemeCosts(t *testing.T) {
 	if got := names(rows); got != "ML-DSA-44 SPHINCS+ WOTS LMS ECDSA" {
 		t.Fatalf("got %s", got)
 	}
-	if want := (schemeCost{aa.MLDSA44, "2,420 to 3,040", "/operations?outcome=included&scheme=ML-DSA-44", 40, 900}); rows[0] != want {
+	if want := (schemeCost{aa.MLDSA44, "2,420 to 3,040", "/operations?outcome=included&scheme=ML-DSA-44", "90.0%", 40, 900, drawBar(900, 900, "v1")}); rows[0] != want {
 		t.Errorf("got %+v, want %+v", rows[0], want)
 	}
-	if want := (schemeCost{"ECDSA", "65", "/operations?outcome=included&size=65", 5, 30}); rows[4] != want {
+	if want := (schemeCost{"ECDSA", "65", "/operations?outcome=included&size=65", "1.0%", 5, 30, drawBar(30, 900, "v1")}); rows[4] != want {
 		t.Errorf("got %+v, want %+v", rows[4], want)
 	}
 	if rows[1].Href != "/operations?outcome=included&scheme=SPHINCS%2B" {
@@ -265,16 +265,6 @@ func TestKeyOf(t *testing.T) {
 		if got := keyOf(c.parts...); got != c.want {
 			t.Errorf("%d: got %q, want %q", i, got, c.want)
 		}
-	}
-}
-
-func TestMostUsed(t *testing.T) {
-	var sizes []store.Size
-	for i := range 7 {
-		sizes = append(sizes, size(100+i, testCost(unnamed, i+1, int64(1000-i))))
-	}
-	if rows := mostUsed(sizes); len(rows) != 5 || rows[0].Bytes != 102 || rows[4].Bytes != 106 {
-		t.Fatalf("got %v", rows)
 	}
 }
 

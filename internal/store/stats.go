@@ -356,13 +356,15 @@ type Scheme struct {
 	Ops, Accounts int
 	Median        int64
 	Gas           float64
-	Low, High     int // signature bytes
+	Share         float64 // of the sum over all operations, percent
+	Low, High     int     // signature bytes
 }
 
 // Schemes returns the sum of all schemes, and then each, most used first.
 func (db *DB) Schemes(ctx context.Context) ([]Scheme, error) {
 	rows, err := db.site.Query(ctx, `
 select coalesce(o.scheme, ''), count(*)::int, count(distinct o.sender)::int, `+median+`, coalesce(sum(`+validationGas+`), 0)::float8,
+       coalesce(100 * sum(`+validationGas+`) / nullif((select sum(`+validationGas+`) from ops o where `+included+`), 0), 0)::float8,
        coalesce(min(o.signature_bytes), 0), coalesce(max(o.signature_bytes), 0)
 from ops o where o.scheme is not null and `+included+`
 group by grouping sets ((), (o.scheme)) order by grouping(o.scheme) desc, 2 desc, 1`)
