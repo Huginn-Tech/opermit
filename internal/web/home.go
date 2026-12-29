@@ -114,7 +114,7 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	for i, o := range ops {
 		ops[i].Reason = ownWords(o)
 	}
-	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: allColumns}
+	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: "op account call status sig vgas payer age"} // nearly every fee is below what a column can show
 	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
 		d.receipt = ops[i].Hash
 	}

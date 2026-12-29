@@ -122,6 +122,7 @@
 .reasons .c-reason { width: 202px; }
 .reasons td:is(.c-reason, .c-meaning) { padding-block: 5px; white-space: normal; }
 .reasons .c-message { width: 342px; }
+.reasons .stat.bad { color: var(--ink2); font-weight: 400; } /* every row failed: the mark is enough */
 .reasons .c-status { width: 136px; }
 .reasons .c-accounts { width: 80px; }
 .reasons .c-ops { width: 92px; }
