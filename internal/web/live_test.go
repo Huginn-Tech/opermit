@@ -59,12 +59,23 @@ func TestLiveFails(t *testing.T) {
 }
 
 func TestLate(t *testing.T) {
+	s := &server{}
+	s.handler()
 	for _, c := range []struct {
 		age  time.Duration
 		late bool
-	}{{9 * time.Second, false}, {80 * time.Second, false}, {2 * time.Minute, true}} {
-		if l := liveNow(store.Status{Time: time.Now().Add(-c.age)}); l.Late != c.late {
+		tip  string
+	}{{9 * time.Second, false, "Latest block"}, {80 * time.Second, false, "Latest block"}, {2 * time.Minute, true, "No new blocks"}} {
+		l := liveNow(store.Status{Time: time.Now().Add(-c.age)})
+		if l.Late != c.late {
 			t.Errorf("block %v old: late is %v", c.age, l.Late)
+		}
+		var b strings.Builder
+		if err := s.pages["missing"].ExecuteTemplate(&b, "layout", page{Live: l}); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), `data-tip="`+c.tip+`"><b>QMS`) {
+			t.Errorf("block %v old: no tooltip %q", c.age, c.tip)
 		}
 	}
 }

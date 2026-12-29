@@ -491,6 +491,7 @@ tr.current, tr[data-go]:hover {
 
 /* pressed: last, so that no hover rule wins over it */
 :is(button, .btn, .seg > *):active { background: var(--line); }
+.btn.main:not([aria-disabled="true"]):active { background: var(--link); }
 .top button:active { background: var(--bar-line); }
 
 

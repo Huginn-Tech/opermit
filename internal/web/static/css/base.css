@@ -290,7 +290,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
   border-radius: 50%;
   background: var(--bar-ok);
 }
-.late .net::before { background: var(--bar-late); }
+.late .net::before { background: none; box-shadow: inset 0 0 0 2px var(--bar-late); } /* a shape of its own, not a color alone */
 .net :is(b, i) { font-weight: 500; font-style: normal; }
 .net span { min-width: 56px; color: var(--bar-ink2); }
 .net:hover span {

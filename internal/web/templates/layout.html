@@ -34,7 +34,7 @@
   <div class="end">
     <button class="icon look" type="button" aria-label="Search" data-tip="Search /">{{icon "find"}}</button>
     <a class="demo" href="/try"{{if eq .Menu "Live demo"}} aria-current="true"{{end}}>Live demo</a>
-    <a class="net" href="/block/{{.Status.Head}}" data-tip="Latest block"><b>QMS<i> Testnet</i></b><span data-head>{{num .Status.Head}}</span></a>
+    <a class="net" href="/block/{{.Status.Head}}" data-tip="{{if .Live.Late}}No new blocks{{else}}Latest block{{end}}"><b>QMS<i> Testnet</i></b><span data-head>{{num .Status.Head}}</span></a>
     <button class="icon theme" type="button" aria-label="Switch between light and dark">{{icon "theme"}}</button>
   </div>
 </div></header>

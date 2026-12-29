@@ -392,12 +392,11 @@ async function poll() {
 function connected(yes, late) {
   misses = yes ? 0 : misses + 1;
   const { classList } = document.body, lost = misses > 1;
-  if (lost != classList.contains("lost")) {
-    say(lost ? "Connection lost" : "Connected");
-    get(".net").dataset.tip = lost ? "Connection lost" : "Latest block";
-  }
+  if (lost != classList.contains("lost")) say(lost ? "Connection lost" : "Connected");
   classList.toggle("lost", lost);
-  if (yes || lost) classList.toggle("late", lost || late);
+  if (!yes && !lost) return;
+  classList.toggle("late", lost || late);
+  get(".net").dataset.tip = lost ? "Connection lost" : late ? "No new blocks" : "Latest block";
 }
 
 // follow brings the page to the state of an answer. A page of another build
@@ -537,7 +536,9 @@ function arrive(el, next) {
 async function showMore(link) {
   if (extending) return;
   extending = true;
-  const el = link.closest("[data-live]"), keyboard = link.matches(":focus-visible");
+  const el = link.closest("[data-live]"), keyboard = link.matches(":focus-visible"), text = link.textContent;
+  link.style.width = link.offsetWidth + "px";
+  const slow = setTimeout(() => say(link.textContent = "Loading"), 300);
   try {
     const next = (await load(link.href)).getElementById(el.id), has = new Set(ids(el)), y = scrollY;
     const rows = all("tr[data-id]", next).filter((row) => !has.has(row.dataset.id));
@@ -549,13 +550,13 @@ async function showMore(link) {
   } catch (error) {
     if (error.message == "another build") location.href = link.href;
     else {
-      const text = link.textContent;
-      link.style.width = link.offsetWidth + "px";
+      clearTimeout(slow);
       say(link.textContent = "No response");
       await new Promise((done) => setTimeout(done, 1500));
       link.textContent = text;
     }
   }
+  clearTimeout(slow);
   extending = false;
 }
 
@@ -671,6 +672,11 @@ document.addEventListener("visibilitychange", () => {
   if (outdated && !misses && spare()) location.reload(); // out of sight, so nobody sees it change
 });
 addEventListener("online", poll);
+addEventListener("offline", () => { // the browser knows it at once, a request only after its time
+  misses = 1;
+  connected(false);
+  leave?.abort("no answer");
+});
 for (const kind of ["pointermove", "pointerdown", "keydown", "scroll"]) {
   addEventListener(kind, () => { touched = Date.now(); }, { capture: true, passive: true });
 }
