@@ -23,6 +23,7 @@ let notice = "";      // stands in place of the line about the key
 let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
 const saved = new Set(); // hashes of the keys that are in a file
+const made = new Set();  // hashes of the keys this page made
 
 const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card, {
   el,
@@ -379,11 +380,13 @@ async function run(kind) {
     const m = await ask(card, id, start);
     if (file && await ask(card, id, () => went(kind))) return await resume();
     let ms = performance.now();
-    // A replacement that failed has left a file with the next key: that key is used again.
-    const left = kind == "replace" && [...held].find(([id, of]) => saved.has(id) && of.account == address && of.epoch == number);
+    // A replacement that failed has left the next key in this page: that key is
+    // used again. One from a file is not, since anyone can write a file.
+    const left = kind == "replace" && [...held].find(([id, of]) => made.has(id) && of.account == address && of.epoch == number);
     const key = left ? m.fromSeed(toBytes(left[1].mldsaSeed)) : kind == "call" || kind == "create" && file ? null : m.generate();
     card.next = key && kind == "create" ? m.keyFile({ key }) : file;
     const next = key ? hold(m, key, card.next) : hash;
+    if (key) made.add(next);
     ms = performance.now() - ms;
     if (kind == "create" && key) {
       use(next);
