@@ -264,6 +264,9 @@ func kind(o store.Op) string {
 	return "Signature"
 }
 
+// validationLimit says what the public endpoint accepts.
+var validationLimit = "verificationGasLimit and paymasterVerificationGasLimit together, at most " + num(bundle.MaxValidationGas)
+
 // apiCall is a way into the API with a call that can be run as it is.
 type apiCall struct{ Name, Href, Text, Tip, Path, Call, Curl string }
 
@@ -276,8 +279,7 @@ func apiCalls(base, receipt string) []apiCall {
 		read, params = "eth_chainId", ""
 	}
 	return []apiCall{
-		{"Bundler API", "/api#bundler", strconv.Itoa(bundle.MaxValidationGas/1_000_000) + "M validation gas",
-			"verificationGasLimit and paymasterVerificationGasLimit together, at most " + num(bundle.MaxValidationGas),
+		{"Bundler API", "/api#bundler", gasName(bundle.MaxValidationGas) + " validation gas", validationLimit,
 			"/rpc", read, post(read, params)},
 		{"REST API", "/api#rest", "Operations, bundles", "", "/api/v1", "Latest user operation", "curl '" + base + "/api/v1/operations?limit=1'"},
 		{"Account module", "/developers", "For viem", "", "/sdk/mldsa44.mjs", "Download", "curl -O " + base + "/sdk/mldsa44.mjs"},

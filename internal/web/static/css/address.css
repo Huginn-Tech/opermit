@@ -91,7 +91,7 @@ a.give:hover { color: var(--link); }
   .t3 .siz th:last-child { width: 68px; }
   .t3 .siz .by { font-size: 13px; }
 }
-@media (max-width: 1265px) {
+@media (min-width: 1101px) and (max-width: 1265px), (max-width: 359px) {
   .t3 .siz .by { position: absolute; clip-path: inset(50%); }
 }
 @media (max-width: 1260px) {
@@ -100,6 +100,7 @@ a.give:hover { color: var(--link); }
 /* on a phone the verifier stands under the size, and the precompiles are on
    the page of each operation */
 @media (max-width: 767px) {
+  .t3 .siz td:first-child { padding-right: 8px; } /* "Account code" whole at 360 px */
   .siz.wide { --min: 0; }
   .siz.wide :is(thead, tbody) { display: block; }
   .siz.wide tr { display: grid; grid-template-columns: minmax(0, 1fr) 98px 74px; }

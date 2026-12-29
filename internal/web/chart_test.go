@@ -6,11 +6,13 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
 	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
@@ -69,10 +71,10 @@ func TestShares(t *testing.T) {
 
 func TestGasScale(t *testing.T) {
 	s := newGasScale(0, 5494, 5_872_280)
-	if s.at(10_000_000) != "100" || len(s.ticks()) != 4 {
+	if s.at(bundle.MaxValidationGas) != "100" || !slices.Equal(s.ticks(), []int64{10_000, 100_000, 1_000_000}) {
 		t.Errorf("scale %v, ticks %v", s, s.ticks())
 	}
-	if wide := newGasScale(900, 20_000_000); wide.low != 2 || wide.high != 8 || wide.ticks()[0] != 1000 {
+	if wide := newGasScale(900, 2*bundle.MaxValidationGas); wide.low != 2 || wide.high != 8 || wide.ticks()[0] != 1000 || !strings.Contains(string(wide.Head()), ">100M</text>") {
 		t.Errorf("wide scale %v, ticks %v", wide, wide.ticks())
 	}
 	if lane := string(s.Lane(0, 0, 0)); strings.Contains(lane, "circle") || strings.Contains(lane, "NaN") {
@@ -81,8 +83,16 @@ func TestGasScale(t *testing.T) {
 	if lane := string(s.Lane(7000, 7000, 7000)); strings.Contains(lane, "range") {
 		t.Errorf("one value has no range: %s", lane)
 	}
-	if head := string(s.Head()); !strings.Contains(head, `<text x="61.71%" y="12" data-tip="ERC-7562`) {
+	if head := string(s.Head()); !strings.Contains(head, `<text class="shared" x="`+s.at(sharedLimit)+`%" y="12" data-tip="ERC-7562`) || !strings.Contains(head, "Public endpoint\n"+validationLimit+`">`+gasName(bundle.MaxValidationGas)+"</text>") {
 		t.Errorf("no limit in %s", head)
+	}
+	for v, want := range map[int64]string{900: "900", 500_000: "500k", 12_000_000: "12M", 12_500_000: "12.5M", 1e9: "1B"} {
+		if got := gasName(v); got != want {
+			t.Errorf("%d: got %s, want %s", v, got, want)
+		}
+	}
+	if !strings.Contains(string(validationKey), "Opermit limit</a> "+gasName(bundle.MaxValidationGas)) {
+		t.Errorf("no limit in %s", validationKey)
 	}
 	wellFormed(t, s.Head()+s.Lane(5494, 27_548, 44_676)+validationKey)
 }

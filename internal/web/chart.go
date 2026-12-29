@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
 	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
@@ -204,20 +205,25 @@ type gasScale struct{ low, high float64 } // powers of ten
 // share, the verificationGasLimit of an operation has to be below it.
 const (
 	sharedLimit = 500_000
-	sharedTip   = "ERC-7562, shared mempool&#10;verificationGasLimit below 500,000"
+	sharedTip   = "ERC-7562, shared mempool\nverificationGasLimit below 500,000"
 )
 
-// newGasScale reaches from 4,000 to 10 million gas, and further when a value
-// needs it.
+// endpointTip says what bundle.MaxValidationGas is of.
+var endpointTip = "Public endpoint\n" + validationLimit
+
+// newGasScale reaches from 4,000 gas to what the public endpoint accepts, and
+// further when a value needs it.
 func newGasScale(values ...int64) gasScale {
-	s := gasScale{math.Log10(4000), 7}
+	s := gasScale{math.Log10(4000), math.Log10(bundle.MaxValidationGas)}
 	for _, v := range values {
 		if v > 0 {
 			p := math.Log10(float64(v))
 			if p < s.low {
 				s.low = math.Floor(p)
 			}
-			s.high = max(s.high, math.Ceil(p))
+			if p > s.high {
+				s.high = math.Ceil(p)
+			}
 		}
 	}
 	return s
@@ -228,13 +234,29 @@ func (s gasScale) at(gas int64) string {
 	return px((math.Log10(float64(gas)) - s.low) / (s.high - s.low) * 100)
 }
 
-// ticks are the powers of ten inside the scale.
+// ticks are the powers of ten inside the scale, but none so close to the limit of
+// the endpoint that their names would touch.
 func (s gasScale) ticks() []int64 {
 	var out []int64
 	for p := math.Floor(s.low) + 1; p <= s.high; p++ {
-		out = append(out, int64(math.Round(math.Pow(10, p))))
+		if math.Abs(p-math.Log10(bundle.MaxValidationGas)) > 0.2 {
+			out = append(out, int64(math.Round(math.Pow(10, p))))
+		}
 	}
 	return out
+}
+
+// gasName is a round amount of gas in few letters.
+func gasName(v int64) string {
+	switch {
+	case v >= 1e9:
+		return px(float64(v)/1e9) + "B"
+	case v >= 1e6:
+		return px(float64(v)/1e6) + "M"
+	case v >= 1e3:
+		return px(float64(v)/1e3) + "k"
+	}
+	return num(v)
 }
 
 // Head names the lines of the scale, for the head of the column.
@@ -242,19 +264,10 @@ func (s gasScale) Head() template.HTML {
 	var b strings.Builder
 	b.WriteString(`<div class="scale"><svg class="lane head">`)
 	for _, v := range s.ticks() {
-		name := num(v)
-		for _, u := range []struct {
-			size int64
-			name string
-		}{{1e9, "B"}, {1e6, "M"}, {1e3, "k"}} {
-			if v >= u.size {
-				name = num(v/u.size) + u.name
-				break
-			}
-		}
-		fmt.Fprintf(&b, `<text x="%s%%" y="12">%s</text>`, s.at(v), name)
+		fmt.Fprintf(&b, `<text x="%s%%" y="12">%s</text>`, s.at(v), gasName(v))
 	}
-	fmt.Fprintf(&b, `<text x="%s%%" y="12" data-tip="%s">500k</text></svg></div>`, s.at(sharedLimit), sharedTip)
+	fmt.Fprintf(&b, `<text class="shared" x="%s%%" y="12" data-tip="%s">%s</text>`, s.at(sharedLimit), sharedTip, gasName(sharedLimit))
+	fmt.Fprintf(&b, `<text x="%s%%" y="12" data-tip="%s">%s</text></svg></div>`, s.at(bundle.MaxValidationGas), endpointTip, gasName(bundle.MaxValidationGas))
 	return template.HTML(b.String())
 }
 
@@ -274,7 +287,9 @@ func (s gasScale) Lane(low, median, high int64) template.HTML {
 	for _, v := range s.ticks() {
 		fmt.Fprintf(&b, `<rect class="tick" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(v))
 	}
-	fmt.Fprintf(&b, `<rect class="tick limit" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(sharedLimit))
+	for _, v := range []int64{sharedLimit, bundle.MaxValidationGas} {
+		fmt.Fprintf(&b, `<rect class="tick limit" x="%s%%" y="-1" width="1" height="100%%"/>`, s.at(v))
+	}
 	if median > 0 {
 		b.WriteString(`<line class="lead" x2="100%" y1="50%" y2="50%"/>`)
 		if low > 0 && low < high {
@@ -776,4 +791,5 @@ func activityKey(many bool, slots []slot) template.HTML {
 }
 
 // validationKey says what the marks of a lane are.
-const validationKey template.HTML = `<ul class="key"><li><i class="range"></i>Lowest to highest</li><li><i class="median"></i>Median</li><li class="erc"><i class="limit"></i><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562#limitations" data-tip="` + sharedTip + `">ERC-7562 limit</a></li></ul>`
+var validationKey = template.HTML(`<ul class="key"><li><i class="range"></i>Lowest to highest</li><li><i class="median"></i>Median</li><li class="erc"><i class="limit"></i><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562#limitations" data-tip="` + sharedTip + `">ERC-7562 limit</a> ` + gasName(sharedLimit) + `</li>` +
+	`<li class="erc"><i class="limit"></i><a class="lk" href="/developers#limits" data-tip="` + endpointTip + `">Opermit limit</a> ` + gasName(bundle.MaxValidationGas) + `</li></ul>`)
