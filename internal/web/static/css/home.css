@@ -262,7 +262,7 @@ html:not(.js) .picture { display: none; }
   .sizes tr:not(.part) td:nth-child(5) { grid-column: 2 / -1; }
   .sizes .part:not(.keyed) td:nth-child(3) { display: none; }
   .sizes .keyed td:nth-child(3) { order: 3; grid-column: 1 / -1; }
-  .sizes .part td:nth-child(9) { order: 1; font-size: 12px; line-height: 18px; text-align: left; }
+  .sizes .part td:nth-child(9) { order: 1; font-size: 12px; line-height: 18px; text-align: left; overflow: visible; }
   .figs.totals > div:nth-child(n) { grid-column: auto; }
   .figs.totals > div:last-child { grid-column: 1 / -1; }
   .activity .sec p { min-width: 170px; } /* both notes need the same room */
