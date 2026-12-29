@@ -27,5 +27,5 @@ SOFTWARE.
 */
 // `npm run build` writes this as internal/web/static/mldsa44.js. CI checks that the file there is the result.
 export * from './mldsa44.mjs';
-export { createClient, http } from 'viem';
+export { createClient, getAddress, http } from 'viem';
 export { createBundlerClient } from 'viem/account-abstraction';

@@ -87,6 +87,15 @@ node example.mjs
 
 To keep the key in an HSM or KMS, pass a signer: `{ publicKey, sign }` to `toAccount`, or a `crypto.Signer` to the Go package `account`. `sdk/openssl.mjs` is an example that signs with OpenSSL 3.5.
 
+A wallet can hold the second key of a new account. Every operation then needs both signatures, and the wallet signs the 32-byte hash of the operation:
+
+```js
+const signMessage = ({ message }) => provider.request({ method: 'personal_sign', params: [message.raw, address] });
+const key = { ...generate(), ecdsa: { address, signMessage } };
+const file = keyFile({ key }); // the wallet is named in it, its key is not
+const account = await toAccount(client, file, key);
+```
+
 ## Self-hosting
 
 You need an archive node with the `debug` namespace enabled. In a clone of this repository, run:

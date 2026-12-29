@@ -11,8 +11,8 @@ import { shake128, shake256 } from '@noble/hashes/sha3.js';
 import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
 import {
   bytesToHex, concat, decodeFunctionData, defineChain, encodeAbiParameters, encodeFunctionData,
-  getAddress, getContractAddress, hashMessage, hashTypedData, hexToBytes, isAddress, keccak256, parseAbi, toHex,
-  zeroAddress, zeroHash,
+  getAddress, getContractAddress, hashMessage, hashTypedData, hexToBytes, isAddress, keccak256, pad, parseAbi,
+  slice, toHex, zeroAddress, zeroHash,
 } from 'viem';
 import { entryPoint07Abi, entryPoint07Address, getUserOperationHash, toSmartAccount } from 'viem/account-abstraction';
 import { getBlock, getCode, readContract } from 'viem/actions';
@@ -59,7 +59,36 @@ export const fromSeed = seed => {
 /** Signs a 32-byte hash as a raw message with an empty context. */
 export const sign = (seed, hash) => bytesToHex(fromSeed(seed).sign(hexToBytes(hash)));
 
-const signWith = async (key, hash) => bytesToHex(await key.sign(hexToBytes(hash)));
+// Both keys sign the same hash, the second one with the prefix of personal_sign. `of` is what was hashed, for a
+// signMessage that shows it.
+async function signWith(client, key, hash, of) {
+  const signature = bytesToHex(await key.sign(hexToBytes(hash)));
+  if (!key.ecdsa) return signature;
+  const second = rsv(await key.ecdsa.signMessage({ message: { raw: hash }, ...of }));
+  // The account would only answer that the signature is wrong. ecrecover says who signed, or nothing.
+  const data = concat([hashMessage({ raw: hash }), pad(slice(second, 64)), slice(second, 0, 64)]);
+  const by = await client.request({ method: 'eth_call', params: [{ to: ecrecover, data }, 'latest'] });
+  if (!/^0x0{24}[0-9a-f]{40}$/i.test(by)) throw new Error('Not an ECDSA signature: it names no address');
+  const address = getAddress(slice(by, 12)), expected = getAddress(key.ecdsa.address);
+  if (address !== expected) throw new Error(`Signed by another address, ${address} instead of ${expected}`);
+  return concat([signature, second]);
+}
+
+const ecrecover = pad('0x01', { size: 20 });
+const order = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n; // of secp256k1
+
+// r, s and v as the account takes them: s in the lower half, v 27 or 28. Wallets also give v as 0 or 1.
+function rsv(signature) {
+  const [, r, b, c] = /^0x([0-9a-f]{64})([0-9a-f]{64})([0-9a-f]{2})?$/i.exec(signature) ?? [];
+  let s = BigInt(`0x${b ?? 0}`), v = parseInt(c, 16);
+  if (!c) [s, v] = [BigInt.asUintN(255, s), Number(s >> 255n)]; // 64 bytes: v is the first bit of s (EIP-2098)
+  if (v < 2) v += 27;
+  if (s > order / 2n) [s, v] = [order - s, 55 - v];
+  if (!r || s <= 0n || v !== 27 && v !== 28) throw new Error('Not an ECDSA signature of 65 bytes');
+  return concat([`0x${r}`, toHex(s, { size: 32 }), toHex(v)]);
+}
+
+const isSeed = text => /^[0-9a-f]{64}$/i.test(text);
 const secretOf = ({ seed }) => seed && { mldsaSeed: bytesToHex(seed).slice(2) };
 
 const Q = 8380417;
@@ -122,11 +151,22 @@ function sampleNTT(rho, column, row) {
 }
 
 // A key as an account stores it. The factory deploys key contracts at addresses that follow from their code.
-function signer(factory, code) {
+function signer(factory, code, ecdsa = zeroAddress) {
   const key = getContractAddress({
     opcode: 'CREATE2', from: factory, salt: zeroHash, bytecode: concat(['0x61504180600a3d393df3', code]),
   });
-  return { verifier, key, keyHash: keccak256(code), ecdsa: zeroAddress };
+  return { verifier, key, keyHash: keccak256(code), ecdsa };
+}
+
+// The arguments of the call that creates the account of a key file, if it has them.
+const created = ({ factoryData }) => factoryData ? decodeFunctionData({ abi, data: factoryData }).args : [];
+
+// Returns the address of the second key, if there is one. File and key have to agree on it.
+function secondKey(file, key) {
+  const named = file.ecdsa && getAddress(file.ecdsa), given = key.ecdsa && getAddress(key.ecdsa.address);
+  if (named && !given) throw new Error(`This account needs a signature of ${named} as well: pass a key with \`ecdsa\``);
+  if (named !== given) throw new Error(`The key file names ${named ?? 'no second key'}, the key has ${given}`);
+  return given;
 }
 
 /** The address of the account that this call of the factory creates. */
@@ -146,17 +186,21 @@ export function accountAddress({ chainId, factory, factoryData }) {
  * The key file of a new account, as opermit-account writes it. Save it before anything is sent: it holds the
  * secret, and the address, which does not follow from the key once that has been replaced. `recovery` is the
  * public key of the recovery key, which can put a new key in place of a lost one. Of a key without a seed the
- * file holds no secret.
+ * file holds no secret, and of a second key, `ecdsa`, only the address: from then on both have to sign.
  */
 export function keyFile({ key, chainId = qms.id, factory = accountFactory, recovery }) {
+  const ecdsa = key.ecdsa ? getAddress(key.ecdsa.address) : zeroAddress;
+  if (key.ecdsa && ecdsa === zeroAddress) throw new Error('The zero address cannot sign');
+  if (key.ecdsa && recovery)
+    throw new Error('The recovery key of an account with two keys needs two as well: use opermit-account new --ecdsa');
   const { key: at, keyHash } = signer(factory, expandKey(key.publicKey));
   const by = recovery ? keccak256(encode([signerType], [signer(factory, expandKey(recovery))])) : zeroHash;
   const factoryData = encodeFunctionData({
-    abi, functionName: 'createAccount', args: [at, keyHash, zeroAddress, by, 0n],
+    abi, functionName: 'createAccount', args: [at, keyHash, ecdsa, by, 0n],
   });
   return {
     chainId, account: accountAddress({ chainId, factory, factoryData }), factory: getAddress(factory), factoryData,
-    ...secretOf(key),
+    ...(key.ecdsa && { ecdsa }), ...secretOf(key),
   };
 }
 
@@ -169,9 +213,18 @@ export function readKeyFile(text) {
   try {
     file = JSON.parse(text);
     good = Number.isSafeInteger(file.chainId) && isAddress(file.account) && isAddress(file.factory)
-      && (file.mldsaSeed === undefined || /^[0-9a-f]{64}$/i.test(file.mldsaSeed))
+      && (file.mldsaSeed === undefined || isSeed(file.mldsaSeed))
       && (!file.factoryData || accountAddress(file) === getAddress(file.account));
-  } catch {} // the parser's message could quote the secret
+    // A second key stays for good and has no recovery key beside it, so the address commits to both.
+    // Files with ecdsaKey are refused below.
+    const [, , ecdsa, recovery] = created(file);
+    good &&= file.ecdsa !== undefined
+      ? isAddress(file.ecdsa) && ecdsa === getAddress(file.ecdsa) && ecdsa !== zeroAddress
+        && recovery === zeroHash && file.recovery === undefined
+      : !file.factoryData || !!file.ecdsaKey || ecdsa === zeroAddress;
+  } catch { // the parser's message could quote the secret
+    good = false;
+  }
   if (!good) throw new Error('This is not a key file, or it is damaged');
   if (file.ecdsaKey) throw new Error('This account needs an ECDSA signature as well: use opermit-account');
   return file;
@@ -180,16 +233,20 @@ export function readKeyFile(text) {
 /**
  * The account of a key file for viem's bundler client. Its first operation creates it. `client` reads the chain.
  * `key` signs when the file holds no seed: `sign` takes the 32 bytes to sign as they are and returns the signature.
+ * If the file names a second key, `key` has `ecdsa` too: its address and signMessage, as an account of viem has them.
  */
-export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBytes(`0x${file.mldsaSeed}`))) {
+export function toAccount(client, file, key) {
+  // viem's message would quote it.
+  if (file.mldsaSeed !== undefined && !isSeed(file.mldsaSeed)) throw new Error('This key file is damaged');
+  key ??= file.mldsaSeed && fromSeed(hexToBytes(`0x${file.mldsaSeed}`));
   if (!key) throw new Error('This key file holds no seed: pass the key that signs');
-  const { account: address, chainId, factory } = file;
+  const { account: address, chainId, factory } = file, second = secondKey(file, key);
 
   // ERC-1271: the account checks a hash that names itself, the chain and its current keys.
   const signHash = async hash => {
     const exists = await getCode(client, { address });
     const epoch = exists ? await readContract(client, { abi, address, functionName: 'epoch' }) : 0n;
-    return signWith(key, keccak256(encode(['bytes32', 'uint256', 'address', 'uint64', 'bytes32'],
+    return signWith(client, key, keccak256(encode(['bytes32', 'uint256', 'address', 'uint64', 'bytes32'],
       [keccak256(toHex('MLDSA44Account.message')), BigInt(chainId), address, epoch, hash])));
   };
 
@@ -199,10 +256,8 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
     getAddress: async () => address,
     getFactoryArgs: async () => {
       const code = expandKey(key.publicKey);
-      const [at, , ecdsa, recovery, salt] =
-        file.factoryData ? decodeFunctionData({ abi, data: file.factoryData }).args : [];
-      // An account with an ECDSA key as well is made by opermit-account, which checks that its recovery has two keys too.
-      if (at !== signer(factory, code).key || ecdsa !== zeroAddress)
+      const [at, , ecdsa, recovery, salt] = created(file);
+      if (at !== signer(factory, code).key || ecdsa !== (second ?? zeroAddress))
         throw new Error('The account does not exist, and this key file cannot create it');
       return {
         factory,
@@ -217,17 +272,17 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
         ? encodeFunctionData({ abi, functionName: 'execute', args: Object.values(args[0]) })
         : encodeFunctionData({ abi, functionName: 'executeBatch', args: [args] });
     },
-    getStubSignature: async () => placeholder,
+    getStubSignature: async () => second ? `${placeholder}${'55'.repeat(64)}1b` : placeholder,
     signUserOperation: async op => {
       // The same limits as in account/client.go.
       const gas = ['preVerificationGas', 'verificationGasLimit', 'callGasLimit', 'paymasterVerificationGasLimit',
         'paymasterPostOpGasLimit'].reduce((sum, name) => sum + (op[name] ?? 0n), 0n);
       if (gas > 1n << 24n || op.maxFeePerGas > 100_000_000_000n)
         throw new Error('The operation would cost far more than usual: check the bundler and the RPC');
-      return signWith(key, getUserOperationHash({
-        chainId, entryPointAddress: entryPoint07Address, entryPointVersion: '0.7',
-        userOperation: { ...op, sender: address },
-      }));
+      const operation = { ...op, sender: address };
+      return signWith(client, key, getUserOperationHash({
+        chainId, entryPointAddress: entryPoint07Address, entryPointVersion: '0.7', userOperation: operation,
+      }), { operation });
     },
     sign: ({ hash }) => signHash(hash),
     signMessage: ({ message }) => signHash(hashMessage(message)),
@@ -238,19 +293,23 @@ export function toAccount(client, file, key = file.mldsaSeed && fromSeed(hexToBy
 /**
  * Hands an account over to another key. Returns the key file for the new key, to be saved first, and the
  * calls for sendUserOperation, which the present key signs. The recovery key stays the one the key file names:
- * an endpoint that names another could take the account over with it.
+ * an endpoint that names another could take the account over with it. A second key stays as well, and signs that
+ * the new key works, so `key` has the same `ecdsa`.
  */
 export async function replaceKey(client, file, key) {
   const { mldsaSeed, ...rest } = file, { account: address, chainId, factory } = file;
-  const code = expandKey(key.publicKey), next = signer(factory, code);
+  const code = expandKey(key.publicKey), next = signer(factory, code, secondKey(file, key));
   const [epoch, recovery] = await Promise.all(
     ['epoch', 'recovery'].map(functionName => readContract(client, { abi, address, functionName })));
-  const known = file.recovery ?? (file.factoryData ? decodeFunctionData({ abi, data: file.factoryData }).args[3] : zeroHash);
-  if (recovery !== known)
-    throw new Error('The chain names another recovery key than the key file: use opermit-account rotate --recovery');
+  const known = file.ecdsa ? zeroHash : file.recovery ?? created(file)[3] ?? zeroHash;
+  if (recovery !== known) {
+    const text = 'The chain names another recovery key than the key file';
+    throw new Error(file.ecdsa ? text : `${text}: use opermit-account rotate --recovery`);
+  }
   // The new key proves itself, so that a wrong one cannot lock the account.
-  const proof = await signWith(key, keccak256(encode(['bytes32', 'uint256', 'address', 'uint64', signerType, 'bytes32'],
-    [keccak256(toHex('MLDSA44Account.proof')), BigInt(chainId), address, epoch, next, recovery])));
+  const hash = keccak256(encode(['bytes32', 'uint256', 'address', 'uint64', signerType, 'bytes32'],
+    [keccak256(toHex('MLDSA44Account.proof')), BigInt(chainId), address, epoch, next, recovery]));
+  const proof = await signWith(client, key, hash, { next, recovery, epoch, account: address });
   return {
     file: { ...rest, epoch: Number(epoch) + 1, ...secretOf(key) },
     calls: [
