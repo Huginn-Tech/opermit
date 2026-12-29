@@ -267,8 +267,10 @@ html:not(.js) .picture { display: none; }
   .figs.totals > div:last-child { grid-column: 1 / -1; }
   .activity .sec p { min-width: 170px; } /* both notes need the same room */
   .activity .key { gap: 14px; }
-  #signatures p + p { display: none; }
-  #signatures p + p + .lk { margin-left: auto; }
+  /* both notes share the second line */
+  #signatures .sec { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  #signatures .sec > p { grid-row: 2; margin: 0; }
+  #signatures .sec > .lk { justify-self: end; }
   /* the kind and the scheme, then the bytes and the gas; each pair has the whole line */
   #signatures { grid-template-columns: 77px minmax(0, 1fr) auto; }
   .cap { height: 44px; }
@@ -284,6 +286,9 @@ html:not(.js) .picture { display: none; }
   .activity .key li { display: grid; grid-template-columns: auto auto; line-height: 17px; }
   .activity .key b { grid-column: 2; margin: 0; }
   .flow { height: 206px; }
+}
+@media (max-width: 374px) {
+  #signatures p + p { display: none; }
 }
 /* "Post-quantum operations" on one line */
 @media (max-width: 389px) {

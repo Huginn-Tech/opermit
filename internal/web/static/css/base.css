@@ -291,7 +291,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
   background: var(--bar-ok);
 }
 .late .net::before { background: var(--bar-late); }
-.net b { font-weight: 500; }
+.net :is(b, i) { font-weight: 500; font-style: normal; }
 .net span { min-width: 56px; color: var(--bar-ink2); }
 .net:hover span {
   color: var(--bar-ink);

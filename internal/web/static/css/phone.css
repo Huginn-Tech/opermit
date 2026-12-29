@@ -1,9 +1,5 @@
 /* A phone: the shell and the blocks. A row of operations becomes three lines:
    hash, signature and age, the call, status and validation gas. */
-@media (max-width: 380px) {
-  .demo { display: none; }
-  .nav .small { display: flex; }
-}
 @media (max-width: 767px) {
   :root { --side: 12px; --pad: 14px; --gap: 12px; }
   .top .wrap { gap: 12px; }
@@ -14,8 +10,10 @@
   :is(.sort, td.e > .lk)::after { position: absolute; inset: -9px; content: ""; } /* room for a finger */
   .sec:not(.tabs) > .lk::after { position: absolute; inset: -12px -10px; content: ""; }
   .copy::after { position: absolute; inset: -7px -5px -7px -2px; content: ""; }
+  .top :is(.burger, .look) { position: relative; }
+  .top :is(.burger, .look)::after { position: absolute; inset: -11px -3px; content: ""; }
   .seg > *, .sec .seg > *, .pick { height: 36px; }
-  .demo { height: 34px; margin-right: 12px; padding: 0 9px; }
+  .demo { position: relative; height: 34px; margin-right: 12px; padding: 0 9px; } /* over the room of the search icon */
   .find kbd { display: none; }
   /* smaller type makes an iPhone enlarge the page when the field gets the focus */
   .find input, .dev .ask input, .simulate .edit textarea { font-size: 16px; }
@@ -78,6 +76,15 @@
   .top .end { gap: 0; }
   .demo { margin-right: 9px; }
 }
+/* "QMS" alone leaves the button its room; the narrowest have it in the menu */
+@media (max-width: 380px) {
+  .net { position: relative; }
+  .net i { position: absolute; right: 0; clip-path: inset(50%); }
+}
+@media (max-width: 340px) {
+  .demo { display: none; }
+  .nav .small { display: flex; }
+}
 
 @media (max-width: 499px) {
   /* the name of the network has the room of the block number, which a screen
@@ -91,7 +98,7 @@
 
 /* the counts of four outcomes, with five digits each */
 @media (max-width: 429px) {
-  .filters .seg a { padding-inline: 3px; font-size: 12px; }
+  .filters .seg a { flex-direction: column; gap: 0; height: 44px; padding-inline: 5px; font-size: 12px; line-height: 17px; }
 }
 @media (max-width: 374px) {
   .sheet .figs .fig:not(.word) { font-size: 18px; }
