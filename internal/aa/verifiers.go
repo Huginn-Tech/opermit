@@ -42,13 +42,18 @@ var Verifiers = map[string]Verifier{
 	"0xfd75f719e7d8c7fc3acc4a54e6d9f10453dc89b2": {"ECDSAValidator", "", "", 0},
 	"0x932dc77d98010cef34eaa1d3c2a222047e6a1e65": {"ECDSAValidator", "", "", 0},
 	"0xf8a81767e52dfdbfa96f2e89628b6068a7996567": {"ECDSAValidator", "", "", 0},
-	"0x40df7e23f0ff67f6819169c1e77e61bd4541e117": {"MLDSAVerifier", MLDSA44, "0xdff861ad3af6d490582117bc2026936dd2933474269fbf2f04b69e5018ef0af6", 5_758_000},
+	"0x40df7e23f0ff67f6819169c1e77e61bd4541e117": {"MLDSAVerifier", MLDSA44, givenKey, 5_758_000},
 	"0x5afec0756e47697c6eae592debf44c4e67b0fd0a": {"", SPHINCS, "", 0},
 }
 
 // storedKey is the code hash of MLDSA44Verifier, which the accounts in
 // contracts/src rely on: it reads the public key from a contract.
 const storedKey = "0x478f3c15d746f22026973b8815915f45df5a1d04af056e0638ec6422e1dbc68a"
+
+// givenKey is the code hash of MLDSAVerifier, which is handed the public key.
+// It first looks for a stored form of the key, at an address that a contract at
+// address zero would have to create. So there is never any code.
+const givenKey = "0xdff861ad3af6d490582117bc2026936dd2933474269fbf2f04b69e5018ef0af6"
 
 // ReadsKey reports whether an address is a verifier with that code.
 func ReadsKey(address string) bool { return Verifiers[address].CodeHash == storedKey }

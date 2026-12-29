@@ -324,6 +324,9 @@ func (r *rules) check(f *RuleTrace, self string) error {
 		}
 		switch f.Code[a].Size {
 		case 0:
+			if r.verifiers[f.To].CodeHash == givenKey {
+				continue
+			}
 			return r.refuse("OP-041", f.To, "uses "+a+", which has no code,")
 		case delegationSize:
 			return r.refuse("AUTH-030", f.To, "uses "+a+", an account with a delegation,")

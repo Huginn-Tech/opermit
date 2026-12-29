@@ -28,6 +28,7 @@ const (
 	nobody     = "0x00000000000000000000000000000000000000d1"
 	mldsa44    = "0xdc1ccdcebaff06356563a85489f329dda01be18c"
 	moved      = "0x1a4906c229762b55c89c9bb945e3e123860d4d30" // the same code
+	handed     = "0x40df7e23f0ff67f6819169c1e77e61bd4541e117" // MLDSAVerifier
 )
 
 // The recordings are debug_traceTransaction replies of mined bundles, cut to
@@ -246,6 +247,11 @@ func TestCheckRules(t *testing.T) {
 		{"create by the factory, staked", true, func(v *validation) { uses(v.factory, opCreate) }, maker, ""},
 
 		{"no code", false, func(v *validation) { finds(v.account, nobody, 0) }, "", "OP-041"},
+		{"no code, in the verifier that reads keys", false, func(v *validation) { finds(add(v.account, "STATICCALL", mldsa44, "0x"), nobody, 0) }, "", "OP-041"},
+		{"no code, in the verifier handed the key", false, func(v *validation) { finds(add(v.account, "STATICCALL", handed, "0x"), nobody, 0) }, "", ""},
+		{"no code, in a contract it calls", false, func(v *validation) {
+			finds(add(add(v.account, "STATICCALL", handed, "0x"), "STATICCALL", token, "0x"), nobody, 0)
+		}, "", "OP-041"},
 		{"account before it has code", true, func(v *validation) { finds(v.factory, account, 0) }, "", ""},
 		{"unknown precompile", false, func(v *validation) { finds(v.account, precompile(0x12), 0) }, "", "OP-041"},
 		{"precompiles", false, func(v *validation) {
