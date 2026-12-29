@@ -358,7 +358,7 @@ tr.current, tr[data-go]:hover {
 .ops .vgas { min-width: 81px; margin-left: -14px; padding-left: 14px; font-weight: 500; }
 
 /* a signature: its size, then its scheme or who checked it, quieter */
-.sig > :first-child { display: inline-block; min-width: 38px; margin-right: 4px; text-align: right; }
+.sig > :first-child { display: inline-block; min-width: 38px; margin-right: 4px; }
 .by, .by a { color: var(--ink3); }
 .by .lk:hover { color: var(--link); }
 
