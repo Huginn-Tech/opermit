@@ -106,6 +106,8 @@ func TestReasons(t *testing.T) {
 		{Failed, "out of gas", "", "Out of gas", "The call ran out of gas.", ""},
 		{Failed, "execution reverted", "", "Call reverted", "The call reverted.", ""},
 		{Failed, "custom error 0xad7954bc", "", "Paymaster postOp reverted", "The paymaster's postOp reverted.", ""},
+		{Failed, "TransferHelper::transferFrom: transferFrom failed", "", "Transfer refused",
+			"The token refused the transfer, as it does when the balance or the approval is too low.", ""},
 		{Failed, "Faucet: nothing to claim", "", "Nothing to claim", "The call reverted.", ""},
 		{Failed, "AA21 of another contract", "", "AA21 of another contract", "The call reverted.", ""},
 		{Failed, "Faucet: ", "", "Faucet: ", "The call reverted.", ""},

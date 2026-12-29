@@ -16,6 +16,9 @@
 
 .verdict .adr span + .mono, .data .adr span + .mono { margin-left: 6px; color: var(--ink3); } /* the address behind a name */
 
+/* how much a call asked for, at the end of its line */
+.lines .asks { margin-left: auto; }
+
 .verdict .six { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 4px 0 6px; }
 .verdict .six .states { padding-top: 11px; }
 .verdict .six .figs { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0; }
@@ -161,6 +164,10 @@
 @media (min-width: 768px) and (max-width: 1100px) {
   .over:not(:has(.drawn)) .facts > div { grid-template-columns: 140px minmax(0, 1fr); } /* the last list stands under both */
   .drawn .name { width: 114px; }
+}
+@media (max-width: 1100px) {
+  .lines .asks { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--ink2); }
+  .verdict .several .lines p + p { margin-top: 6px; }
 }
 @media (max-width: 1000px) {
   .transfers th.amount { width: 24%; }

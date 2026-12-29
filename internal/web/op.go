@@ -357,6 +357,77 @@ func (c asked) Argument(kind, value string) template.HTML {
 	return template.HTML(`<span class="mono">` + value + `</span>`) // hex
 }
 
+// Asks says how much a call asks for, and for whom or what. It is empty but for
+// functions whose arguments mean the same everywhere, and for tokens whose
+// decimals are known.
+func (p opPage) Asks(c asked) template.HTML {
+	args := c.Args()
+	if args == nil {
+		return ""
+	}
+	token, qms := aa.Tokens[c.To], aa.Token{Symbol: "QMS", Decimals: 18}
+	value := func(i int) string { return args[i].Values[0] }
+	party := func() template.HTML {
+		if value(0) == p.Sender {
+			return "itself"
+		}
+		return address(value(0), "contract", "plain")
+	}
+	function := c.Function()
+	switch function {
+	case "transfer(address,uint256)":
+		return asks(tokens(value(1), token), "to", party())
+	case "approve(address,uint256)":
+		return asks(tokens(value(1), token), "for", party())
+	case "withdraw(uint256)":
+		return tokens(value(0), token)
+	case "withdrawTo(address,uint256)":
+		if c.To == p.EntryPoint { // of another contract it can be a token
+			return asks(tokens(value(1), qms), "to", party())
+		}
+	case swapForTokens, swapForQMS:
+		path := args[2].Values
+		if len(path) == 0 {
+			return ""
+		}
+		var bought aa.Token
+		switch {
+		case len(path) == 1 || args[2].More > 0: // no end to be seen
+		case function == swapForQMS:
+			bought = qms
+		default:
+			bought = aa.Tokens[path[len(path)-1]]
+		}
+		return asks(tokens(value(0), aa.Tokens[path[0]]), "for at least", tokens(value(1), bought))
+	}
+	return ""
+}
+
+const (
+	swapForTokens = "swapExactTokensForTokens(uint256,uint256,address[],address,uint256)"
+	swapForQMS    = "swapExactTokensForETH(uint256,uint256,address[],address,uint256)"
+)
+
+// asks joins an amount and what it is for, as far as both are known.
+func asks(amount template.HTML, word string, what template.HTML) template.HTML {
+	if amount == "" || what == "" {
+		return amount
+	}
+	return amount + template.HTML(` <span class="dim">`+word+`</span> `) + what
+}
+
+// tokens writes an amount with its symbol, or nothing for an unknown token.
+func tokens(value string, t aa.Token) template.HTML {
+	switch {
+	case t.Symbol == "":
+		return ""
+	case value == maxUint256:
+		return template.HTML(`<span data-tip="2^256 - 1">Maximum</span> ` + t.Symbol)
+	}
+	amount := transfer{store.Transfer{Value: value}, bundle.TokenInfo{Decimals: &t.Decimals}}.Amount()
+	return amount + template.HTML(" "+t.Symbol)
+}
+
 // Precompiles are the precompiled contracts that validation called.
 func (p opPage) Precompiles() []aa.CallStat {
 	var all []aa.CallStat

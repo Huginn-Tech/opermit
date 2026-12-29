@@ -2,7 +2,10 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/big"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/Huginn-Tech/opermit/internal/aa"
 	"github.com/Huginn-Tech/opermit/internal/bundle"
+	"github.com/Huginn-Tech/opermit/internal/eth"
 	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
@@ -203,10 +207,104 @@ func TestMessage(t *testing.T) {
 	}
 }
 
+const (
+	kUSDT = "0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c"
+	kUSDC = "0x5c903c36e3fa2620c3ac55da38a9e794a5acab67"
+	wqms  = "0x9aa510295ac664a3d5a3182a3efe959de2b12c34"
+)
+
+// calling is a call of a function with numbers and addresses in its arguments.
+func calling(function string, words ...any) []byte {
+	data := eth.Bytes(aa.Selector(function))
+	for _, w := range words {
+		n, _ := new(big.Int).SetString(fmt.Sprint(w), 0)
+		data = append(data, n.FillBytes(make([]byte, 32))...)
+	}
+	return data
+}
+
+// batchOf is the call data of an account that makes these calls.
+func batchOf(calls ...asked) []byte {
+	heads, bodies := []any{32, len(calls)}, []byte(nil)
+	for _, c := range calls {
+		heads = append(heads, 32*len(calls)+len(bodies))
+		bodies = append(bodies, calling("", c.To, 0, 96, len(c.Data))[4:]...)
+		bodies = append(append(bodies, c.Data...), make([]byte, -len(c.Data)&31)...)
+	}
+	return append(calling("executeBatch((address,uint256,bytes)[])", heads...), bodies...)
+}
+
+func TestAsks(t *testing.T) {
+	const transferred, approved, withdrawn, paidOut = "transfer(address,uint256)", "approve(address,uint256)", "withdraw(uint256)", "withdrawTo(address,uint256)"
+	const all = "9973176020564126668"
+	exact := `<span data-tip="9.973176020564126668">9.973176</span> kUSDT`
+	to := ` <span class="dim">to</span> `
+	least := ` <span class="dim">for at least</span> `
+	other := "0x" + strings.Repeat("ab", 20)
+	unnamed := `<span class="adr" data-tip="` + other + `"><span class="mono">0xabab…abab</span></span>`
+	p := opPage{Op: store.Op{Sender: someone, EntryPoint: bundle.EntryPoint}}
+	for name, c := range map[string]struct {
+		to   string
+		data []byte
+		want string
+	}{
+		"transfer":           {kUSDT, calling(transferred, other, all), exact + to + unnamed},
+		"transfer to itself": {kUSDT, calling(transferred, someone, all), exact + to + "itself"},
+		"six decimals":       {"0xf2b80bc57f5e42d491840f9961c151d346768f37", calling(transferred, someone, 1234567891), "1,234.567891 USDT" + to + "itself"},
+		"nothing":            {kUSDT, calling(transferred, someone, 0), "0 kUSDT" + to + "itself"},
+		"the smallest unit":  {kUSDT, calling(transferred, someone, 1), `<span data-tip="0.000000000000000001">&lt;0.000001</span> kUSDT` + to + "itself"},
+		"nearly everything":  {kUSDT, calling(transferred, someone, maxUint256[:77]+"4"), "1.157e59</span> kUSDT" + to + "itself"},
+		"approve":            {kUSDT, calling(approved, router, all), exact + ` <span class="dim">for</span> <span class="adr" data-tip="` + router + `"><span>UniswapV2Router02</span></span>`},
+		"approve everything": {kUSDT, calling(approved, other, maxUint256), `<span data-tip="2^256 - 1">Maximum</span> kUSDT <span class="dim">for</span> ` + unnamed},
+		"withdraw":           {wqms, calling(withdrawn, 100000000000000), "0.0001 WQMS"},
+		"withdraw a deposit": {bundle.EntryPoint, calling(paidOut, someone, 1000000000000000000), "1 QMS" + to + "itself"},
+		"swap":               {router, calling(swapForTokens, all, 5, 160, someone, 9, 2, kUSDT, wqms), exact + least + `<span data-tip="0.000000000000000005">&lt;0.000001</span> WQMS`},
+		"swap over others":   {router, calling(swapForTokens, all, 0, 160, someone, 9, 3, kUSDT, other, kUSDC), exact + least + "0 kUSDC"},
+		"swap for QMS":       {router, calling(swapForQMS, all, 2000000000000000000, 160, someone, 9, 2, kUSDT, other), exact + least + "2 QMS"},
+
+		"unknown token":            {other, calling(transferred, someone, all), ""},
+		"approve an unknown token": {other, calling(approved, router, maxUint256), ""},
+		"withdraw from another":    {other, calling(withdrawn, 5), ""},
+		"withdrawTo of another":    {other, calling(paidOut, someone, 5), ""},
+		"swap of an unknown token": {router, calling(swapForTokens, all, 5, 160, someone, 9, 2, other, kUSDC), ""},
+		"swap for an unknown one":  {router, calling(swapForTokens, all, 5, 160, someone, 9, 2, kUSDT, other), exact},
+		"path of one":              {router, calling(swapForTokens, all, 5, 160, someone, 9, 1, kUSDT), exact},
+		"path of one, for QMS":     {router, calling(swapForQMS, all, 5, 160, someone, 9, 1, kUSDT), exact},
+		"path of none":             {router, calling(swapForTokens, all, 5, 160, someone, 9, 0), ""},
+		"path too long":            {router, calling(swapForTokens, append([]any{all, 5, 160, someone, 9, 40}, slices.Repeat([]any{kUSDT}, 40)...)...), exact},
+		"path outside":             {router, calling(swapForTokens, all, 5, 9999, someone, 9, 2, kUSDT, kUSDC), ""},
+		"cut off":                  {kUSDT, calling(transferred, someone, all)[:67], ""},
+		"no arguments":             {kUSDT, calling(transferred), ""},
+		"dirty address":            {kUSDT, calling(transferred, "0x01"+other[2:], all), ""},
+		"another function":         {kUSDT, calling("transferFrom(address,address,uint256)", someone, other, all), ""},
+		"unknown function":         {kUSDT, calling("nobodyKnows(uint256)", 5), ""},
+		"no data":                  {kUSDT, nil, ""},
+	} {
+		got := string(p.Asks(asked{To: c.to, Data: c.data}))
+		if got != c.want && !(name == "nearly everything" && strings.HasSuffix(got, ">"+c.want)) {
+			t.Errorf("%s:\ngot  %s\nwant %s", name, got, c.want)
+		}
+	}
+
+	// Each call has its own amount, and /simulate none.
+	data := eth.Hex(batchOf(asked{To: kUSDT, Data: calling(approved, router, all)}, asked{To: other, Data: calling(transferred, someone, 7)},
+		asked{To: router, Data: calling(swapForTokens, all, 5000000000000000000, 160, someone, 9, 2, kUSDT, kUSDC)}))
+	s, _ := newServer(t, accept)
+	s.handler()
+	page := drawn(t, s, "op", opOf(store.Op{Sender: someone, EntryPoint: bundle.EntryPoint, Outcome: aa.Failed}, map[string]string{"callData": data}))
+	if n := strings.Count(page, `<span class="asks">`); n != 2 || !strings.Contains(page, `<span class="asks">`+exact+least+"5 kUSDC</span></p>") {
+		t.Errorf("%d amounts in %s", n, page)
+	}
+	h, _ := simulateServer(t, refusedAnswer)
+	if page := submit(h, url.Values{"op": {`{"sender":"` + someone + `","callData":"` + data + `"}`}}); !strings.Contains(page, "swapExactTokensForTokens") || strings.Contains(page, "asks") {
+		t.Error("the calls of a simulation have changed")
+	}
+}
+
 // The preview of a link says what the page does, and nothing before the block
 // is final.
 func TestDescription(t *testing.T) {
-	const router, paymaster, verifier = "0xb425a4454917be86c8799daa4101afa53a5fd237", "0xfb18d10d985d634d2a539144eab7348ed030843e", "0xdc1ccdcebaff06356563a85489f329dda01be18c"
+	const paymaster, verifier = "0xfb18d10d985d634d2a539144eab7348ed030843e", "0xdc1ccdcebaff06356563a85489f329dda01be18c"
 	recover := []aa.CallStat{{To: "0x0000000000000000000000000000000000000001", Name: "ecrecover"}}
 	none := &aa.Call{Kind: "none"}
 	swap := &aa.Call{Kind: "batch", To: []string{router, someone}, Count: 3, Main: router, Selector: "0x38ed1739"}

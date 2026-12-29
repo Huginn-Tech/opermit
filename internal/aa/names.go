@@ -48,6 +48,21 @@ var names = map[string]string{
 	precompile(0x04): "identity",
 }
 
+// Token is what a token says of itself.
+type Token struct {
+	Symbol   string
+	Decimals int
+}
+
+// Tokens are those whose amounts an operation can be shown with before it has
+// moved any. Their symbols and decimals were read on 29 December 2026.
+var Tokens = map[string]Token{
+	"0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c": {"kUSDT", 18},
+	"0x5c903c36e3fa2620c3ac55da38a9e794a5acab67": {"kUSDC", 18},
+	"0x9aa510295ac664a3d5a3182a3efe959de2b12c34": {"WQMS", 18},
+	"0xf2b80bc57f5e42d491840f9961c151d346768f37": {"USDT", 6},
+}
+
 const (
 	// Opermit is the wallet of Opermit's bundler, Opermit2 the one of a second
 	// instance. They have their names only as bundlers: as the target of a call
@@ -125,7 +140,7 @@ func init() {
 	const signer = "(address,address,bytes32,address)"
 	for _, signature := range []string{
 		"transfer(address,uint256)", "transferFrom(address,address,uint256)", "approve(address,uint256)",
-		"deposit()", "set(uint256)", "mint(uint256)", "claim(address)", "claimAll()", "rotateKey(bytes32)",
+		"deposit()", "withdraw(uint256)", "set(uint256)", "mint(uint256)", "claim(address)", "claimAll()", "rotateKey(bytes32)",
 		"revokeSessionKey(address)",
 		"swapExactTokensForTokens(uint256,uint256,address[],address,uint256)",
 		"swapExactETHForTokens(uint256,address[],address,uint256)",

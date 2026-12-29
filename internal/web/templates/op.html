@@ -106,7 +106,7 @@
 </div>
 {{end}}{{end}}
 
-{{define "calls"}}<div class="lines">{{range .Requests}}<p>{{template "request" .}}</p>{{end}}
+{{define "calls"}}<div class="lines">{{range .Requests}}<p>{{template "request" .}}{{with $.Asks .}}<span class="asks">{{.}}</span>{{end}}</p>{{end}}
 {{- if and (gt .Calls (len .Requests)) (gt (len .Requests) 1)}}<p><a class="lk" href="#calls">{{num .CallsLeft}} more</a></p>{{end}}</div>{{end}}
 
 {{/* Facts of the overview: one line each. */}}

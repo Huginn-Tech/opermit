@@ -69,6 +69,8 @@ var failures = map[string]struct{ label, meaning string }{
 	"execution reverted":      {"Call reverted", "The call reverted."},
 	"custom error 0xdeadaa51": {"Fee above the prefund", "The fee was higher than the prefund, so the call was rolled back."},
 	"custom error " + Selector("PostOpReverted(bytes)"): {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
+
+	"TransferHelper::transferFrom: transferFrom failed": {"Transfer refused", "The token refused the transfer, as it does when the balance or the approval is too low."},
 }
 
 // ReasonOf explains why an operation with this outcome failed, or returns nil
