@@ -2,7 +2,7 @@
 {{with .Data}}
 <div class="simulate">
 <form class="sheet edit" id="simulate" method="post" action="/simulate">
-  <header class="sec"><h2>User operation</h2><p>v0.7</p></header>
+  <header class="sec"><h2>User operation</h2><p>v0.7, as JSON or from viem</p></header>
   {{with .Templates}}<nav class="seg" id="templates" aria-label="Templates">{{range .}}<a href="/simulate?t={{.Key}}"{{if $.Data.Current .}} aria-current="true"{{end}}>{{.Name}}</a>{{end}}</nav>{{end}}
   <textarea class="mono" name="op" wrap="off" data-line="{{.Line}}" maxlength="65536" spellcheck="false" autocomplete="off" aria-label="User operation as JSON" aria-describedby="problem">
 {{.Text}}</textarea>

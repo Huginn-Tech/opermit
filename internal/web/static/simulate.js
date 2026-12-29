@@ -1,6 +1,62 @@
 // The page Simulate without a new page for each answer. The form works alone:
 // here its answer is taken from the page that it leads to.
 "use strict";
+
+// parsed finds the operation in JSON: it alone, the parameters of a call or a request.
+function parsed(json) {
+  try {
+    const op = JSON.parse(json), of = op.params ?? op;
+    return of[0] ?? of;
+  } catch { return null; }
+}
+
+// operationIn finds an operation in pasted text: JSON as it is, or what viem
+// prints. That is a line for each field, in an error with decimals and gwei and
+// in a log with quotes and 12n, or the JSON of a request in a line of its own.
+// It returns the text for the field, or in wrong what was not read.
+function operationIn(pasted) {
+  const fields = ["sender", "nonce", "factory", "factoryData", "callData", "callGasLimit", "verificationGasLimit", "preVerificationGas",
+    "maxFeePerGas", "maxPriorityFeePerGas", "paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData", "signature"];
+  // JSON in one line gets a line for each field, if that changes nothing else in it.
+  const spread = (json) => {
+    try {
+      const all = JSON.parse(json);
+      return JSON.stringify(all) == json ? JSON.stringify(all, null, 2) : json;
+    } catch { return json; }
+  };
+  const isAddress = /^(sender|factory|paymaster)$/;
+  const read = (name, value) => {
+    const [, , hex, whole, part = "", gwei] = value.match(/^(["'`]?)(?:(0x[\da-f]*)|(\d{1,78})(?:n|(?:\.(\d{1,9}))?( gwei))?)\1,?$/i) ?? [];
+    if (hex && (isAddress.test(name) ? hex.length != 42 : /Data$|signature/.test(name) && hex.length % 2)) return;
+    return hex ?? (whole && "0x" + BigInt(whole + (gwei ? part.padEnd(9, "0") : "")).toString(16));
+  };
+
+  if (parsed(pasted)?.sender) return { text: spread(pasted.trim()) };
+  const cut = " is cut off in the pasted text", foreign = " is not a field of the v0.7 RPC format";
+  const names = {}; // of the latest line with each margin
+  let op, margin, wrong, before;
+  for (const line of [...pasted.split(/\r?\n/), ""]) {
+    const [, space, name, value] = line.match(/^(\s*)["']?(\w+)["']?:\s*(.*)/) ?? [], end = line.search(/\S/);
+    // A line right above the first field belongs to the operation too.
+    if (!op && fields.includes(name)) [op, margin, wrong] = [{}, space, before == end && names[space] && names[space] + foreign];
+    if (!op) {
+      const at = line.length < 100 ? -1 : line.indexOf('{"'); // to fail on each of many short lines takes long
+      if (at >= 0 && parsed(line.slice(at))?.sender) return { text: spread(line.slice(at)) };
+    } else if (end < 0 || end < margin.length && /[}\])]/.test(line[end])) {
+      if (["sender", "nonce", "callData"].every((name) => name in op)) return { wrong, text: JSON.stringify(op, fields, 2) };
+      op = null;
+    } else if (space != margin) {
+      wrong ||= names[margin] + cut;
+    } else if (!/^(undefined|null),?$/.test(value)) {
+      if (fields.includes(name)) op[name] = read(name, value.trim());
+      else wrong ||= name + foreign;
+      if (name in op && !op[name]) wrong ||= name + (!value.includes("0x") ? " cannot be read in the pasted text" : isAddress.test(name) ? " is not an address in the pasted text" : cut);
+    }
+    if (name) names[space] = name;
+    before = end;
+  }
+}
+
 {
   const form = get("#simulate"), text = form.elements.op, block = form.elements.block, run = get("#simulate .run");
   const now = () => text.value + block.value;
@@ -15,17 +71,11 @@
     if (hit && (top < text.scrollTop || top > text.scrollTop + text.clientHeight - 40)) text.scrollTop = top - 80;
   }
 
-  function parsed() {
-    try {
-      const op = JSON.parse(text.value), of = op.params ?? op;
-      return of[0] ?? of;
-    } catch { return null; }
-  }
-  const sender = () => parsed()?.sender?.toLowerCase?.(), first = sender();
+  const sender = () => parsed(text.value)?.sender?.toLowerCase?.(), first = sender();
 
   // measure counts the bytes that the bundler's limit is about.
   function measure() {
-    const op = parsed();
+    const op = parsed(text.value);
     const bytes = (name) => typeof op[name] == "string" ? Math.max(0, op[name].length - 2 >> 1) : 0;
     const names = ["factory", "factoryData", "callData", "paymaster", "paymasterData", "signature"];
     for (const el of all("#size [data-size]")) {
@@ -82,6 +132,20 @@
     // The block that is offered is that of the first operation, not of another account's.
     if ((sender() ?? first) != first) block.value = "latest";
     edited();
+  });
+  text.addEventListener("paste", (e) => {
+    const found = operationIn(e.clipboardData.getData("text"));
+    if (!found) return;
+    const wrong = found.wrong || (found.text.length > text.maxLength ? "More than 64 KB" : "");
+    get("#problem").textContent = wrong;
+    if (wrong) {
+      e.preventDefault();
+      return say(wrong);
+    }
+    text.select();
+    if (document.execCommand("insertText", false, found.text)) e.preventDefault(); // unlike a new value, it can be undone
+    text.setSelectionRange(0, 0);
+    text.scrollTo(0, 0);
   });
   block.addEventListener("change", () => ask());
   text.addEventListener("keydown", (e) => {

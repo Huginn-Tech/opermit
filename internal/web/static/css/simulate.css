@@ -61,6 +61,7 @@
 
 .simulate #answer { transition: opacity .12s; }
 .simulate #answer.old { opacity: .75; }
+.simulate #answer.old .badge { border: 1px solid var(--rule); background: none; color: var(--ink2); } /* it was for another text */
 .simulate #answer .badge { min-width: 98px; }
 .simulate #answer .facts dd > .mono { color: light-dark(var(--ink), var(--ink2)); }
 .simulate #answer .facts dd:has(> .mono + .copy) { flex-wrap: nowrap; }

@@ -38,3 +38,79 @@ test('the live demo knows the words of the bundler', () => {
   assert.ok(words.length > 3);
   for (const w of words.flatMap(w => w.split('|'))) assert.match(go, new RegExp(w.replace('$', '"')));
 });
+
+test('a pasted operation', () => {
+  const operationIn = runInNewContext(`${read('static/simulate.js').split('\n{\n')[0]}\noperationIn`); // what stands before the page's own part
+  const find = text => {
+    const { wrong, text: found } = operationIn(text) ?? {};
+    return wrong || (found && JSON.parse(found));
+  };
+  const a = `0x${'aB'.repeat(20)}`, op = {
+    sender: a, nonce: '0x0', factory: a, factoryData: '0x1234', callData: '0xb61d', callGasLimit: '0x5208', verificationGasLimit: '0x2dc6c0',
+    preVerificationGas: '0x186a0', maxFeePerGas: '0xb', maxPriorityFeePerGas: '0x3b9aca01', signature: '0x5555',
+  };
+  const { callData, nonce, signature } = op;
+  // UserOperationExecutionError of viem 2.58: the fields by name, a blank line, what the bundler said.
+  const error = `UserOperationExecutionError: Signature provided for the User Operation is invalid.
+
+Request Arguments:
+  callData:              ${callData}
+  callGasLimit:          21000
+  factory:               ${a}
+  factoryData:           0x1234
+  maxFeePerGas:          0.000000011 gwei
+  maxPriorityFeePerGas:  1.000000001 gwei
+  nonce:                 0
+  preVerificationGas:    100000
+  sender:                ${a}
+  signature:             ${signature}
+  verificationGasLimit:  3000000
+
+Details: AA24 signature error
+Version: viem@2.58.15`;
+  const log = `{
+  sender: '${a}',
+  nonce: 0n,
+  factory: '${a}',
+  factoryData: '0x1234',
+  callData: '${callData}',
+  callGasLimit: 21000n,
+  verificationGasLimit: 3000000n,
+  preVerificationGas: 100000n,
+  maxFeePerGas: 11n,
+  maxPriorityFeePerGas: 1000000001n,
+  paymaster: undefined,
+  signature: '${signature}'
+}`;
+  const request = { method: 'eth_sendUserOperation', params: [op, a] };
+  for (const text of [error, error.replaceAll('\n', '\r\n'), log, `op ${log} 1`, JSON.stringify(op, null, 2), `sent ${JSON.stringify(op, null, 2)}`])
+    assert.deepEqual(find(text), op);
+  assert.deepEqual(find(JSON.stringify(request)), request);
+  assert.deepEqual(find(`RPC Request failed.\n\nURL: x\nRequest body: ${JSON.stringify(request)}\n\nDetails: no`), request);
+  const packed = { sender: a, nonce, initCode: '0x', callData, accountGasLimits: '0x', signature };
+  assert.deepEqual(find(JSON.stringify(packed)), packed); // the server says what is wrong with it
+
+  // Nothing is taken that was not read to its end.
+  const cut = name => `${name} is cut off in the pasted text`;
+  for (const [text, wrong] of [
+    [log.replace("'0x5555'", "'0x5555'... 4838 more characters"), cut('signature')],
+    [error.replace('0x1234', '0x12…'), cut('factoryData')],
+    [error.replace('0x1234', '0x123'), cut('factoryData')],
+    [error.replace('0xb61d', '0xb6\n1d'), cut('callData')],
+    [log.replace(`'${a}'`, "'0xabab'"), 'sender is not an address in the pasted text'],
+    [error.replace(`factory:               ${a}`, 'factory:               0x7702'), 'factory is not an address in the pasted text'],
+    [log.replace('0n', 'next()'), 'nonce cannot be read in the pasted text'],
+    [error.replace('factory: ', 'initCode:'), 'initCode is not a field of the v0.7 RPC format'],
+    [log.replace('  sender', '  authorization: {\n    nonce: 7\n  },\n  sender'), 'authorization is not a field of the v0.7 RPC format'],
+  ]) assert.equal(find(text), wrong);
+  for (const text of ['', '0x1234', '12', '"sender"', '[1]', '{"nonce":1}', 'sender: 0x12', error.slice(0, error.indexOf('  nonce')), error.replace('callData', 'data')])
+    assert.equal(find(text), undefined);
+
+  // JSON is not rounded.
+  const large = '{"sender":"0x","nonce":33177669246148765758940086534144}';
+  assert.equal(operationIn(large).text, large);
+
+  const from = performance.now();
+  for (const junk of ['nonce: 1\n', '{"\n', '{"sender":', '  callData: 0x\n', ' ', '[', '9']) operationIn(junk.repeat(2 ** 20 / junk.length));
+  assert.ok(performance.now() - from < 5000);
+});
