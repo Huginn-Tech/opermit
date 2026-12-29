@@ -17,7 +17,8 @@
 .sheet:has(> #list) { padding-bottom: 3px; }
 /* the event and its sender stand on the columns of the operations under them */
 @media (min-width: 768px) { .keys .o-payer { display: table-cell; width: 40%; } }
-@media (min-width: 1280px) { .keys .o-payer { width: 465px; } }
+@media (min-width: 1280px) { .keys .o-payer { width: 381px; } }
+@media (min-width: 1353px) { .keys .o-payer { width: 465px; } }
 @media (min-width: 1431px) { .keys .o-payer { width: 501px; } }
 /* a phone has no heads: an address alone would read as the new key */
 @media (max-width: 767px) { .keys .o-status:has(a)::before { content: "Sent by "; color: var(--ink3); } }
