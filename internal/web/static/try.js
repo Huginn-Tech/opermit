@@ -34,7 +34,7 @@ const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card
 }]));
 
 function clear(card) {
-  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null });
+  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null, press: "" });
   for (const step of Object.values(card.steps)) Object.assign(step, { state: "wait", value: "", time: "", since: 0 });
   wipe(drawing(card));
 }
@@ -109,6 +109,7 @@ function show() {
   // the new one.
   const main = address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
+  put(at("replace"), !busy && replace.press || "Replace key");
   for (const id of ["file", "next", "replace"]) at(id).classList.toggle("main", id == main);
   at("next").setAttribute("aria-disabled", !!busy);
   at("replace").setAttribute("aria-disabled", !!busy || !ready);
@@ -245,6 +246,16 @@ function stop(kind, id, no, then = nothing[kind]) {
   say(card.says);
 }
 
+// rest is a stop that is no failure: the next press goes on from here.
+function rest(kind, id, says, press) {
+  const card = cards[kind];
+  Object.assign(card.steps[id], { state: "wait", time: "" });
+  Object.assign(card, { says, press, retry: () => run(kind) });
+  busy = "";
+  show();
+  say(says);
+}
+
 // The account
 
 const kit = import(get("[data-kit]").dataset.kit);
@@ -378,16 +389,23 @@ async function run(kind) {
   let id = "key";
   try {
     const m = await ask(card, id, start);
-    if (file && await ask(card, id, () => went(kind))) return await resume();
     let ms = performance.now();
     // A replacement that failed has left the next key in this page: that key is
     // used again. One from a file is not, since anyone can write a file.
     const left = kind == "replace" && [...held].find(([id, of]) => made.has(id) && of.account == address && of.epoch == number);
     const key = left ? m.fromSeed(toBytes(left[1].mldsaSeed)) : kind == "call" || kind == "create" && file ? null : m.generate();
-    card.next = key && kind == "create" ? m.keyFile({ key }) : file;
+    const own = key && m.keyFile({ key });
+    card.next = !key ? file : kind == "create" ? own : { ...file, epoch: number, mldsaSeed: own.mldsaSeed };
     const next = key ? hold(m, key, card.next) : hash;
     if (key) made.add(next);
     ms = performance.now() - ms;
+    // The next key is in a file before it is in use. No browser tells a page
+    // whether it stored a file, so the visitor looks.
+    if (kind == "replace" && !saved.has(next)) {
+      save(next, number + 1);
+      return rest(kind, id, `Key ${number + 1} downloads as ${fileName(number + 1)}. If it is in your downloads, press Continue.`, "Continue");
+    }
+    if (file && await ask(card, id, () => went(kind))) return await resume();
     if (kind == "create" && key) {
       use(next);
       name(card.next.account).catch(() => {});
@@ -421,8 +439,6 @@ async function run(kind) {
     card.sent = { ...op, entryPointAddress: account.entryPoint.address };
     done(card, id, card.steps.sign.bytes, ms);
     write(drawing(card), toBytes(op.signature.slice(2)));
-    // The file of the next key comes before the operation that puts it in use.
-    if (kind == "replace" && saved.has(hash) && !saved.has(next)) save(next, number + 1);
   } catch (error) {
     card.retry = () => run(kind);
     return stop(kind, id, refusal(error));
@@ -625,10 +641,11 @@ function present(kind, op, by) {
 
 // Key files
 
+const fileName = (n) => `opermit-${address.slice(0, 10)}-key-${n}.json`;
 function save(id = hash, n = number) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(held.get(id), null, 2) + "\n"], { type: "application/json" }));
-  element("a", "", { href: url, download: `opermit-${address.slice(0, 10)}-key-${n}.json` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  element("a", "", { href: url, download: fileName(n) }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
   saved.add(id);
   show();
   say("Key file saved");
