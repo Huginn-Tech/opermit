@@ -211,6 +211,9 @@
   .dev .wide { display: none; }
   .dev .tight { display: inline; }
 }
+@media (min-width: 1101px) and (max-width: 1199px) {
+  .dev .terms div:nth-child(3) { display: none; } /* no room beside the map; the first card has it */
+}
 @media (min-width: 1200px) and (max-width: 1270px) {
   .dev .network .mono { font-size: 12px; }
 }

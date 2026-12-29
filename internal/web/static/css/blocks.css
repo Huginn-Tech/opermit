@@ -441,6 +441,7 @@ tr.current, tr[data-go]:hover {
   white-space: nowrap;
 }
 .btn:is(a, button):hover { border-color: var(--rule); }
+.more .btn { color: var(--ink); }
 .btn:not(a, button) { opacity: .5; } /* previous and next at an end */
 .btn svg { color: var(--ink3); }
 .btn.square { width: 32px; padding: 0; }
