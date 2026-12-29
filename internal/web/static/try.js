@@ -1,7 +1,8 @@
 // The page /try: an ML-DSA-44 key made in the browser, the account it controls,
 // and three operations of that account. mldsa44.js makes keys and signatures,
 // /rpc sponsors and sends, the REST API says where an operation stands.
-// The private key stays in this page and in the file the visitor saves.
+// The private key stays in this page and in the file the visitor saves. A wallet
+// can hold the second key of a new account; then each operation needs both.
 // all, get, num, say, load, state and drawSignature are those of site.js.
 
 const at = (id) => document.getElementById(id);
@@ -24,18 +25,32 @@ let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
 const saved = new Set(); // hashes of the keys that are in a file
 const made = new Set();  // hashes of the keys this page made
+const used = new Set();  // hashes of the keys an operation was sent with
+
+let wallet = null;   // { name, icon, rdns, provider, address }: chosen on this page, or found for an opened account
+let second = "";     // the wallet's address in the account on the page, "" for one key
+let joined = "";     // stands in place of the note about the wallet
+let waiting = null;  // { since, cancel } while a wallet has a request of this page
+let pressed = 0;     // when the visitor last pressed or approved, 0 after a countdown
+const wallets = [];             // of this browser, as they announced themselves
+const reselect = new Set();     // providers that have to ask for the address again
+const given = new Map();        // signatures of wallets, by address and hash
+const asked = new Map();        // their requests without an answer, by the same
+const fresh = 25 * 60000;       // how long a sponsorship is used
+const fine = matchMedia("(pointer: fine)");
 const seen = new Set();  // hashes of the next keys whose file the visitor has found
 
 const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card, {
   el,
   text: el.querySelector(".says").textContent,
+  first: el.querySelector(".says").textContent,
   median: [...get(`[data-fig=${el.dataset.card}]`).childNodes],
   gas: get(`[data-fig=${el.dataset.card}] + svg rect`).getAttribute("width"),
   steps: Object.fromEntries(all("[data-step]", el).map((li) => [li.dataset.step, { li, name: li.querySelector("b").textContent, hint: li.querySelector("span").textContent }])),
 }]));
 
 function clear(card) {
-  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null, press: "" });
+  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null, press: "", kept: null, asks: null, shown: "", before: {}, other: false });
   for (const step of Object.values(card.steps)) Object.assign(step, { state: "wait", value: "", time: "", since: 0 });
   wipe(drawing(card));
 }
@@ -58,6 +73,7 @@ function element(tag, text, properties) {
 const quiet = (text) => element("span", text, { className: "dim" });
 const link = (href, text, name = "lk") => element("a", text, { href, className: name, target: "_blank" });
 const short = (s) => s.slice(0, 6) + "…" + s.slice(-4);
+const whole = (s) => s.replaceAll("…", "\u2060…\u2060"); // in a sentence it does not break there
 
 function hashText(value) {
   const span = element("span", short(value), { className: "mono" });
@@ -97,44 +113,72 @@ function show() {
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
   const kept = exists && saved.has(hash);
-  once(at("where"), notice || kept, () => notice || (kept
-    ? ["The private key is only in this page and in the key file. ", link("/developers#start", "Use in code")]
-    : "The private key is only in this page and in the key file you save."));
+  once(at("where"), notice || kept + second, () => whole(notice) || (!kept ? "The private key is only in this page and in the key file you save."
+    : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
+    : ["The private key is only in this page and in the key file. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
   once(at("file"), !file ? "" : saved.has(hash) ? "saved" : "save",
     () => !file ? "Open key file" : saved.has(hash) ? [sign("saved"), "Key file saved"] : "Save key file");
-  const ready = exists && !!file, { create, call, replace } = cards;
-  put(at("next"), (ready ? call : create).retry && !busy ? "Try again" : !ready ? "Create account" : called ? "Call again" : "Make a call");
+  const ready = exists && !!file, { create, call, replace } = cards, mine = ready ? call : create;
+  const asking = waiting && cards[busy] && (busy == "replace" ? busy : "next"); // the button of the operation a wallet is asked for
+  put(at("next"), asking == "next" ? "Cancel" : !busy && mine.press || (mine.retry && !busy ? "Try again" : !ready ? "Create account" : called ? "Call again" : "Make a call"));
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
-  // the new one.
-  const main = !busy && replace.press ? "replace" : address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
+  // the new one. While a wallet has a request the next step is there.
+  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
-  put(at("replace"), !busy && replace.press || "Replace key");
-  for (const id of ["file", "next", "replace"]) at(id).classList.toggle("main", id == main);
-  at("next").setAttribute("aria-disabled", !!busy);
-  at("replace").setAttribute("aria-disabled", !!busy || !ready);
+  put(at("replace"), asking == "replace" ? "Cancel" : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
+  showWallet();
+  for (const id of ["file", "next", "replace", "wallet"]) at(id).classList.toggle("main", id == main);
+  at("next").setAttribute("aria-disabled", asking != "next" && (!!busy || lost()));
+  at("replace").setAttribute("aria-disabled", asking != "replace" && (!!busy || !ready || lost()));
   at("file").setAttribute("aria-disabled", !file && !!busy);
+  create.text = (file ? second : wallet && !wallet.silent) ? "Stores both keys, creates the account and makes its first call. The wallet approves once." : create.first;
+  replace.text = hybrid() ? "The address and the wallet stay. A new key file is downloaded, and the wallet approves twice." : replace.first;
+  if (!create.began && !create.op) label("create", 1);
   if (!call.began && !call.op) label("call");
   if (!replace.began && !replace.op) label("replace");
   Object.values(cards).forEach(showCard);
 }
 
+// lost: the account needs a wallet that is not connected. hybrid: it has a
+// wallet, or the next one will.
+const lost = () => !!file && !!second && !wallet;
+const hybrid = () => !!second || !!wallet && !file && !exists;
+
+// The row of the wallet. A name that a wallet gave itself is text and nothing else.
+function showWallet() {
+  const one = (file || exists) && !second, reading = busy == "read" && !file && !exists, by = second || wallet?.address;
+  const [is, note] = reading ? ["", ""] : one ? ["None", ""]
+    : busy == "connect" ? ["name", `Approve the connection in ${named()}.`]
+    : wallet ? ["name " + by, second ? "Second key of this account. Hybrid signature: each operation needs both keys." : "Second key of the new account, visible on chain. Keep both, the wallet and the key file."]
+    : [second && "of " + by || "Optional", joined || (second ? "Second key of this account. Connect it to sign." : "Your own wallet as a second key. It signs the hash of each operation and pays no gas.")];
+  once(at("own"), is + (wallet?.name || ""), () => [
+    ...(/^name/.test(is) ? [face(wallet), element("span", wallet.name, { className: "cut" })] : []),
+    ...(/0x/.test(is) ? [hashText(by), copyOf("address", by)] : /^name/.test(is) ? [] : [quiet(is)]),
+  ]);
+  once(at("joined"), one ? "one" : note, () => one
+    ? ["This account has one key. A wallet can be added only to a ", element("a", "new account", { href: "/try", className: "lk" }), "."] : whole(note));
+  put(at("wallet"), busy == "connect" ? "Cancel" : wallet && !one ? "Disconnect" : "Connect wallet");
+  at("wallet").setAttribute("aria-disabled", busy != "connect" && (!!busy || one));
+}
+
 // label names the key an operation brings or uses, and who signs. The next key
-// signs too, in the call data of its replacement.
+// signs too, in the call data of its replacement, and the wallet signs with both.
 function label(kind, by = number) {
-  const { key, sign } = cards[kind].steps, next = kind == "replace" && by + 1;
+  const { key, sign } = cards[kind].steps, next = kind == "replace" && by + 1, two = hybrid();
   key.name = "Key " + (next || by);
-  sign.hint = next ? `By keys ${by} and ${next}` : "By key " + by;
-  sign.bytes = next ? ["2 × 2,420 bytes", quiet(", both keys")] : ["2,420 bytes", quiet(", by key " + by)];
+  sign.hint = (next ? `By keys ${by}${two ? "," : " and"} ${next}` : "By key " + by) + (two ? " and wallet" : "");
+  sign.bytes = two ? [next ? "2 × 2,485 bytes" : "2,420 + 65 bytes", quiet(", with wallet")]
+    : next ? ["2 × 2,420 bytes", quiet(", both keys")] : ["2,420 bytes", quiet(", by key " + by)];
 }
 
 function showCard(card) {
   const { el, steps } = card, states = Object.values(steps).map((s) => s.state);
-  put(el.querySelector(".says"), card.says || card.text);
+  put(el.querySelector(".says"), typeof card.says == "string" ? whole(card.says || card.text) : card.says);
   el.querySelector(".says").classList.toggle("bad", card.failed);
   once(el.querySelector(".acts"), card.badge, () => card.badge ? sign(card.badge) : "");
-  const mark = states.includes("bad") ? "bad" : steps.include.state == "ok" ? "ok" : states.some((s) => s != "wait") ? "run" : "";
+  const mark = states.includes("bad") ? "bad" : steps.include.state == "ok" ? "ok" : busy == el.dataset.card || states.includes("run") ? "run" : "";
   once(get(`[data-tab=${el.dataset.card}] i`), mark, () => mark ? sign(mark) : "");
   for (const step of Object.values(steps)) {
     const { li } = step, [, name, value, took] = li.children;
@@ -148,6 +192,22 @@ function showCard(card) {
     const waited = Date.now() - step.since;
     put(took, step.time || (step.state == "run" && waited >= 1000 ? Math.floor(waited / 1000) + " s" : ""));
   }
+  showAsks(card);
+}
+
+// What the wallet is asked to approve, in the place of the signature.
+function showAsks({ el, asks, shown }) {
+  const list = el.querySelector(".asks");
+  list.hidden = !asks;
+  once(list, asks && shown + asks, () => !asks ? "" : [...asks, ["Hash", ""]].flatMap(([name, text]) => {
+    const dd = element("dd", "");
+    if (text) dd.append(...text.split(/(0x\w{4}…\w{4})/).map((part, i) => i % 2 ? element("span", part, { className: "mono" }) : part));
+    else {
+      dd.append(element("span", "", { className: "hash" }));
+      dd.firstChild.append(element("b", shown.slice(0, 6)), shown.slice(6, -4), element("b", shown.slice(-4)));
+    }
+    return [element("dt", name), dd];
+  }));
 }
 
 function begin(card, id, value = "") {
@@ -177,7 +237,8 @@ for (const canvas of all("canvas[data-bytes]")) fill(canvas, new Uint8Array(Numb
 
 // write draws bytes over those that are there, from the first to the last.
 function write(canvas, bytes) {
-  const from = Uint8Array.from(atob(canvas.dataset.sig), (c) => c.charCodeAt(0)), start = performance.now();
+  const from = new Uint8Array(bytes.length), start = performance.now();
+  from.set(Uint8Array.from(atob(canvas.dataset.sig), (c) => c.charCodeAt(0)).subarray(0, bytes.length));
   canvas.bytes = bytes;
   (function next() {
     if (canvas.bytes != bytes) return;
@@ -190,18 +251,30 @@ function write(canvas, bytes) {
 }
 const drawing = (card) => card.el.querySelector("canvas");
 const wipe = (canvas) => write(canvas, new Uint8Array(Number(canvas.dataset.bytes)));
+function draw(card, signature) {
+  const bytes = toBytes(signature.slice(2));
+  drawing(card).setAttribute("aria-label", `Signature, ${num(bytes.length)} bytes`);
+  write(drawing(card), bytes);
+}
 
 // Refusals. The bundler's own words stand only where there are no better ones.
 
+class Refusal {
+  constructor(word, says, again = false, more = {}) { Object.assign(this, { word, says, again }, more); }
+}
+
 function refusal(error) {
-  if (error.word) return error;
-  const no = (word, says, again = false) => ({ word, says, again });
+  if (error instanceof Refusal) return error;
+  const no = (...of) => new Refusal(...of);
+  if (/^Not an ECDSA signature/.test(error.message)) return no("Not supported", `${named(true)} returned no ECDSA signature. Contract wallets are not supported.`, false, { wrong: true });
+  const [by, not] = /^Signed by another address/.test(error.message) ? error.message.match(/0x\w{40}/g) : [];
+  if (by) return no("Another address", `${named(true)} signed with ${short(by)}, not with ${short(not)}.`, false, { wrong: true });
   if (/another recovery key/.test(error.message)) return no("Not replaced", "The chain names another recovery key than the key file.");
   let code, text = "";
   for (let e = error; e; e = e.cause) if (e.code < -1000) [code, text] = [e.code, e.details || e.message];
   const most = text.match(/at most (\d+)/)?.[1];
   if (!code) return no("No response", "No response from the network.", true);
-  if (/too many requests/.test(text)) return { ...no("Too many requests", "Too many requests. Try again in a minute.", true), last: true };
+  if (/too many requests/.test(text)) return no("Too many requests", "Too many requests. Try again in a minute.", true, { last: true });
   if (/deposit too low/.test(text)) return no("Not available", "Sponsorship is not available right now.");
   if (/busy|pool is full|operations in the pool$/.test(text)) return no("Busy", "The bundler is busy.", true);
   if (/does not respond|temporarily unavailable/.test(text)) return no("No response", "The bundler does not respond.", true);
@@ -224,9 +297,12 @@ async function ask(card, id, request) {
     try {
       return await request();
     } catch (error) {
+      if (error instanceof Halt) throw error;
       const no = refusal(error);
+      if (no.word == "No response") card.lost = true; // it can have arrived
       if (!no.again || no.last || n == 3) throw no;
       say(`${no.says} Trying again.`);
+      pressed = 0; // no wallet opens by itself after the countdown
       for (let s = 3 * n; s; s--) {
         Object.assign(card.steps[id], { value: no.word, since: Date.now() });
         card.says = `${no.says} Next attempt in ${s} s.`;
@@ -241,10 +317,20 @@ async function ask(card, id, request) {
 function stop(kind, id, no, then = nothing[kind]) {
   const card = cards[kind];
   Object.assign(card.steps[id], { state: "bad", value: no.word, time: "" });
-  Object.assign(card, { failed: true, says: `${no.says} ${then}` });
+  Object.assign(card, { failed: true, asks: null, says: `${no.says} ${then}` });
   busy = "";
   show();
   say(card.says);
+}
+
+// rest is a stop that is no failure: nothing was sent, and the next press goes on from here.
+function rest(kind, id, { says, press, value }) {
+  const card = cards[kind];
+  Object.assign(card.steps[id], { state: "wait", value, time: "" });
+  Object.assign(card, { says, press, retry: () => run(kind) });
+  busy = "";
+  show();
+  say(says);
 }
 
 // The next key is in a file before it is in use. No browser tells a page whether
@@ -271,6 +357,273 @@ function hand(next) {
   busy = "";
   show();
   say(says.textContent);
+}
+
+// The wallet. It is asked for addresses and for signatures of hashes, and only
+// after a press. What it answers is not trusted: mldsa44.js checks each signature.
+
+// Halt is a stop that is no failure. Whatever a wallet throws becomes one.
+class Halt {
+  constructor(says, press = "Try again", value = press == "Approve" ? "Ready to approve" : "Not approved") { Object.assign(this, { says, press, value }); }
+}
+
+const plain = (v, most) => typeof v == "string" ? [...v.slice(0, 200).replace(/[\p{C}\p{Zl}\p{Zp}\p{M}]/gu, "").trim()].slice(0, most).join("") : "";
+function picture(v) {
+  const text = typeof v == "string" && v.length <= 65536 ? v.trim() : "";
+  return /^data:image\/(png|svg\+xml|webp|jpeg|gif)[;,]/i.test(text) ? text : "";
+}
+
+addEventListener("eip6963:announceProvider", (e) => {
+  try { // each field is read once, and whatever throws is no wallet
+    const { info, provider } = e.detail, { uuid, name, icon, rdns } = info, by = plain(rdns, 40);
+    if (typeof uuid != "string" || typeof provider.request != "function" || wallets.length == 20 || wallets.some((w) => w.provider == provider)) return;
+    wallets.push({ name: plain(name, 24) || by || "Wallet", icon: picture(icon), rdns: by, provider });
+  } catch {}
+});
+dispatchEvent(new Event("eip6963:requestProvider"));
+
+function offers() {
+  if (wallets.length) return wallets;
+  try {
+    if (typeof window.ethereum.request == "function") return [{ name: "Browser wallet", unnamed: true, provider: window.ethereum }];
+  } catch {}
+  return [];
+}
+
+// named is the wallet in a sentence, or at its start. In a step there is less room.
+const named = (start) => !wallet?.unnamed ? wallet?.name || "The wallet" : start ? "Your wallet" : "your wallet";
+const inStep = () => named().length > 14 ? "your wallet" : named();
+
+function face({ name, icon }) {
+  const letter = element("span", [...name][0].toUpperCase(), { className: "face", ariaHidden: "true" });
+  if (!icon) return letter;
+  const img = element("img", "", { className: "face", alt: "" });
+  img.addEventListener("error", () => img.replaceWith(letter));
+  img.src = icon;
+  return img;
+}
+
+// wait is the only place where the page waits for a wallet. A press on Cancel
+// ends it; an answer that comes later goes on with nothing.
+function wait(answer, limit) {
+  const off = new Promise((_, no) => { waiting = { since: Date.now(), cancel: () => no(new Halt("Cancelled.")) }; });
+  show();
+  return Promise.race([answer, off, ...(limit ? [sleep(limit)] : [])]).finally(() => {
+    waiting = null;
+    show();
+  });
+}
+
+// The second press of a double click is not meant for what the button says after
+// the first: turned is when a button last changed what it does.
+const turned = {}, turn = (id) => { turned[id] = Date.now(); }, twice = (id) => Date.now() - turned[id] < 600;
+function cancel(id) {
+  if (!waiting || Date.now() - waiting.since < 600) return;
+  turn(id);
+  waiting.cancel();
+}
+
+const request = async (method, ...params) => wallet.provider.request({ method, params });
+const addresses = (list) => Array.isArray(list) ? list.filter((a) => typeof a == "string" && /^0x[0-9a-f]{40}$/i.test(a) && BigInt(a)) : [];
+const holds = (list, address) => list.some((a) => a.toLowerCase() == address.toLowerCase());
+
+function codeOf(error) {
+  try { return Number(error.code) || 0; } catch { return 0; }
+}
+
+// accounts are the addresses the wallet shares, need among them if it can be.
+// Asked again, after another address or Disconnect, it shows its choice.
+async function accounts(need, locked = () => {}, choose = () => {}) {
+  const now = async () => {
+    try { return addresses(await wait(request("eth_accounts"), 3000)); } catch (error) {
+      if (error instanceof Halt) throw error;
+      return [];
+    }
+  };
+  const again = reselect.has(wallet.provider), list = need || again ? await now() : [];
+  if (need && holds(list, need)) return list;
+  if (again) {
+    if (need) choose();
+    try {
+      await wait(request("wallet_requestPermissions", { eth_accounts: {} }));
+      return await now();
+    } catch (error) {
+      if (error instanceof Halt || [4001, -32002].includes(codeOf(error))) throw error;
+    }
+  } else if (need && !list.length) locked();
+  return addresses(await wait(request("eth_requestAccounts")));
+}
+
+// connect takes the wallet for the key file in this page, or else for the account
+// on it if the wallet has its second key, or else for a new account.
+async function connect(to) {
+  [busy, wallet, joined] = ["connect", { ...to, address: "" }, ""];
+  root.dataset.busy = ""; // site.js does not reload a page with a wallet
+  show();
+  say(`Approve the connection in ${named()}.`);
+  watch(to);
+  try {
+    const { getAddress } = await wait(kit), need = file && second, list = await accounts(need), mine = second && holds(list, second) ? second : !need && list[0];
+    if (!mine) {
+      reselect.add(to.provider);
+      throw new Halt(need ? `${short(need)} is not connected in ${named()}. Select it there.` : `${named(true)} shared no address.`);
+    }
+    reselect.delete(to.provider);
+    if (second && mine != second) forget();
+    wallet = { ...to, address: getAddress(mine) };
+  } catch (error) {
+    const code = codeOf(error);
+    joined = error instanceof Halt ? (error.says == "Cancelled." ? "" : error.says) : code == 4001 ? `Not approved in ${named()}.`
+      : code == -32002 || code == -32001 ? `A request is already open in ${named()}. Answer it there.` : `No response from ${named()}.`;
+    wallet = null;
+    idle();
+  }
+  busy = "";
+  turn("wallet");
+  show();
+  say(joined || (wallet ? wallet.name + " connected" : "Cancelled"));
+}
+
+// watch follows the wallet when another address is selected there: to the one the
+// account needs, or to any as long as no key names the one before.
+let unwatch = () => {};
+function watch(to) {
+  unwatch();
+  const moved = async (list) => {
+    const all = addresses(list), { getAddress } = await kit;
+    if (busy || !all.length || (second ? wallet || !holds(all, second) : !wallet || file || exists)) return;
+    [wallet, joined] = [{ ...to, address: second || getAddress(all[0]) }, ""];
+    root.dataset.busy = "";
+    show();
+  };
+  try { to.provider.on("accountsChanged", moved); } catch {}
+  unwatch = () => { try { to.provider.removeListener("accountsChanged", moved); } catch {} };
+}
+
+function disconnect() {
+  reselect.add(wallet.provider); // else the same address comes back without a question
+  unwatch();
+  wallet = null;
+  for (const card of Object.values(cards)) if (card.press && card.press != "Continue") clear(card); // it waited for that wallet
+  seen.clear(); // the next key is handed over again
+  if (file && second && !exists && !used.has(hash)) forget();
+  idle();
+  show();
+  say("Wallet disconnected");
+}
+const idle = () => { if (!held.size && !wallet) delete root.dataset.busy; };
+
+// seek finds the wallet of an opened account among those that already share its
+// address with this page. No wallet shows anything for that.
+async function seek() {
+  const need = second;
+  if (!need || wallet?.address == need) return;
+  wallet = null;
+  show();
+  const has = await Promise.all(offers().map(async (w) => {
+    try { return holds(addresses(await Promise.race([w.provider.request({ method: "eth_accounts" }), sleep(3000)])), need) && w; } catch {}
+  }));
+  const to = has.find(Boolean);
+  if (!to || wallet || second != need) return;
+  [wallet, joined] = [{ ...to, address: need, silent: true }, ""];
+  root.dataset.busy = "";
+  show();
+}
+
+// signature is the wallet's for a hash. A window that was left open can still
+// answer it; an answer that comes after Cancel is kept for the next press.
+function signature(id, hash, address) {
+  if (given.has(id)) return given.get(id);
+  const older = asked.get(id) || [], mine = request("personal_sign", hash, address).then((s) => {
+    if (!given.has(id)) given.set(id, typeof s == "string" ? s : "0x");
+    return given.get(id);
+  });
+  const gone = () => asked.set(id, asked.get(id).filter((p) => p != mine));
+  asked.set(id, [...older, mine]);
+  mine.then(gone, gone);
+  return Promise.race([
+    mine.catch((error) => {
+      if (codeOf(error) == -32002 && older.length) return older.at(-1);
+      throw error;
+    }),
+    ...older.map((p) => p.catch(() => new Promise(() => {}))),
+  ]);
+}
+
+// both is a key together with the wallet, as mldsa44.js takes it.
+const both = (key, address) => ({ ...key, ecdsa: { address, signMessage: (of) => approve(of, address) } });
+const signers = (m) => file.ecdsa ? both(m.fromSeed(toBytes(file.mldsaSeed)), file.ecdsa) : undefined;
+
+// approve gets the signature of a hash that mldsa44.js made, together with what
+// it stands for. That is on the page before the wallet opens. The wallet opens by
+// itself only right after a press, and not on a phone or if the press was for
+// something else: then the next press opens it.
+async function approve({ message: { raw: hash }, ...of }, address) {
+  const kind = busy, card = cards[kind], id = address.toLowerCase() + hash, part = of.operation ? "sign" : "key";
+  card.asked = id;
+  if (given.has(id)) return given.get(id);
+  const [says, ...rows] = about(kind, of, address), seen = card.shown == hash, before = card.before[part];
+  Object.assign(card, { asks: rows, shown: hash });
+  card.before[part] = String(rows);
+  if (Date.now() - pressed >= 10000 || !seen && (!fine.matches || card.other || before && before != String(rows)))
+    throw new Halt(`${says} Press Approve to open ${named()}.${card.other ? "" : ` The message there is the hash ${short(hash)}.`}`, "Approve");
+  const tell = (value, text) => {
+    [card.steps[part].value, card.says] = [value, text];
+    show();
+    say(text);
+  };
+  const wants = () => tell("Approve in " + inStep(), of.operation ? `The message in ${named()} is the operation hash, ${short(hash)}. The operation is sent after you approve.`
+    : `The message in ${named()} is the hash of the new key, ${short(hash)}. The operation follows with a second approval.`);
+  try {
+    let unlock = false;
+    const list = await accounts(address, () => {
+      unlock = true;
+      tell("Unlock " + inStep(), named(true) + " is locked. Unlock it, then approve the message.");
+    }, () => tell("Approve in " + inStep(), `Select ${short(address)} in ${named()}. The message to approve comes next.`));
+    if (!holds(list, address)) {
+      reselect.add(wallet.provider);
+      throw new Halt(`${short(address)} is not connected in ${named()}. Select it there, then try again.`);
+    }
+    reselect.delete(wallet.provider);
+    if (!unlock) wants();
+    const s = await wait(signature(id, hash, address));
+    pressed = card.began = Date.now();
+    [card.steps[part].value, card.says] = ["", ""];
+    show();
+    return s;
+  } catch (error) {
+    if (error instanceof Halt) throw error.says == "Cancelled." ? new Halt("Cancelled. " + nothing[kind]) : error;
+    const code = codeOf(error);
+    throw new Halt(code == -32002 ? `A request is already open in ${named()}. Answer it there, then try again.`
+      : code == 4100 ? named(true) + " did not open the request. Wait a minute, then try again."
+      : code == 4001 ? `Not approved in ${named()}. ${nothing[kind]}`
+      : [4200, -32601, -32004].includes(code) ? `${named(true)} does not sign messages. Disconnect it and use another wallet. ${nothing[kind]}`
+      : `${named(true)} did not sign. ${nothing[kind]}`);
+  }
+}
+
+// about says what a hash stands for, a sentence and two rows, from the very
+// object that was hashed. If that is not what the page prepared, no wallet opens.
+function about(kind, { operation, next, account, recovery }, address) {
+  const { calls, data, next: id } = cards[kind].asking, keys = (n) => `Key ${n} and wallet ${short(address)}`;
+  const is = (yes) => { if (!yes) throw new Refusal("Does not match", "The operation does not match this page. Reload the page."); };
+  if (!operation) {
+    is(kind == "replace" && account == file.account && next?.keyHash == id && next.ecdsa.toLowerCase() == address.toLowerCase() && !BigInt(recovery));
+    return ["Approval 1 of 2, for the new key.", ["Approval", "1 of 2, new key " + short(id)], ["Then", "2 of 2, the operation"]];
+  }
+  is(operation.sender == file.account && operation.callData == data);
+  if (kind == "create") {
+    const { factory, factoryData = "" } = operation; // createAccountWithKey(code, ecdsa, recovery, salt)
+    is(factory == file.factory && "0x" + factoryData.slice(98, 138) == address.toLowerCase() && !BigInt("0x" + factoryData.slice(138, 202)));
+    return [`Creates account ${short(file.account)}.`, ["Operation", "Create account " + short(file.account)], ["Keys", keys(1)]];
+  }
+  if (kind == "replace") return ["Approval 2 of 2, for the operation.", ["Approval", `2 of 2, key ${number + 1} replaces key ${number}`], ["Keys", keys(number + 1)]];
+  const [{ to, data: words }] = calls.slice(-1), word = (n) => "0x" + words.slice(10 + 64 * n, 74 + 64 * n);
+  if (to != router) return [cards.call.other ? "The swap is not available now. This call sends a message instead." : `Sends the message “${message}”.`, ["Operation", "Send a message"], ["Text", message]];
+  is(BigInt(word(3)) == BigInt(file.account)); // who receives
+  const [from, into] = BigInt(word(6)) == BigInt(kUSDC) ? ["kUSDC", "kUSDT"] : ["kUSDT", "kUSDC"], sum = amount(word(0)), least = `${amount(word(1), "floor")} ${into}`;
+  return calls.length > 2 ? [`Claims 25 ${from}, swaps ${sum} for at least ${least}.`, ["Operation", `Claim 25 ${from}, swap ${sum} for ${into}`], ["Receives", "At least " + least]]
+    : [`Swaps ${sum} ${from} for at least ${least}.`, ["Operation", `Swap ${sum} ${from} for ${into}`], ["Receives", "At least " + least]];
 }
 
 // The account
@@ -302,7 +655,7 @@ function hold(m, key, of) {
 const scheme = get(".held-key .tag"), verifier = scheme.getAttribute("href");
 function use(id, by = verifier) {
   const key = held.get(id) || null;
-  if (id != hash) {
+  if (id != hash || key && !file) {
     if (key) kit.then((m) => write(at("public"), m.fromSeed(toBytes(key.mldsaSeed)).publicKey));
     else wipe(at("public"));
   }
@@ -313,11 +666,13 @@ function use(id, by = verifier) {
 
 // look asks the chain for the account: signer() and epoch(), which each new key raises.
 async function look() {
-  await start();
+  const { getAddress } = await start();
   const [signer, epoch] = await Promise.all([view(address, "0x238ac933"), view(address, "0x900cf0cf")]);
   exists = signer.length > 2;
   if (!exists) return;
   number = Number(epoch) + 1;
+  second = signer.length == 258 && BigInt("0x" + signer.slice(218)) ? getAddress("0x" + signer.slice(218)) : "";
+  if (wallet && wallet.address != second) wallet = null; // it is of no use to this account
   use("0x" + signer.slice(130, 194), "/address/0x" + signer.slice(26, 66));
   await funds();
 }
@@ -346,7 +701,7 @@ const firstCall = cards.call.text;
 
 const encode = (selector, ...words) => selector + words.map((w) => BigInt(w).toString(16).padStart(64, "0")).join("");
 const view = (to, data) => chain.request({ method: "eth_call", params: [{ to, data }, "latest"] });
-const amount = (v) => (Number(v) / 1e18).toLocaleString("en-US", { notation: "compact", maximumSignificantDigits: 3 });
+const amount = (v, roundingMode = "halfExpand") => (Number(v) / 1e18).toLocaleString("en-US", { notation: "compact", maximumSignificantDigits: 3, roundingMode });
 
 function balance(wei, [usdc, usdt]) {
   put(get("[data-fig=balance]"), [(Number(wei) / 1e18).toLocaleString("en-US", { maximumSignificantDigits: 4 }), element("small", "QMS")]);
@@ -395,67 +750,99 @@ function deed(data) {
 // An operation
 
 async function run(kind) {
-  const card = cards[kind];
-  clear(card);
-  if (kind == "call") card.text = called ? "Swaps between kUSDC and kUSDT." : firstCall; // until its data says more
+  const card = cards[kind], by = file ? file.ecdsa : wallet?.address;
+  // An operation that waits for its approval stays as it is, so that the hash in
+  // the wallet stays the same.
+  const kept = card.kept?.of == hash && card.kept.number == number ? card.kept : null;
+  let request = kept && Date.now() - kept.at < fresh ? kept.request : null;
+  if (kept) Object.assign(card, { says: "", failed: false, retry: null, press: "" });
+  else clear(card);
+  if (kind == "call" && !request) card.text = called ? "Swaps between kUSDC and kUSDT." : firstCall; // until its data says more
   card.began = Date.now();
   card.by = hash;
   label(kind);
   [busy, notice, wrong] = [kind, "", false];
   open(kind);
-  if (phone.matches) get(".mine").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
-  let id = "key";
+  if (phone.matches) get(by ? ".mine .acts" : ".mine").scrollIntoView({ block: "start", behavior: calm.matches ? "auto" : "smooth" });
+  let id = request ? "sign" : "key", key = null, next = hash;
   try {
     const m = await ask(card, id, start);
     let ms = performance.now();
-    // A replacement that failed has left the next key in this page: that key is
-    // used again. One from a file is not, since anyone can write a file.
-    const left = kind == "replace" && [...held].find(([id, of]) => made.has(id) && of.account == address && of.epoch == number);
-    const key = left ? m.fromSeed(toBytes(left[1].mldsaSeed)) : kind == "call" || kind == "create" && file ? null : m.generate();
-    const own = key && m.keyFile({ key });
-    card.next = !key ? file : kind == "create" ? own : { ...file, epoch: number, mldsaSeed: own.mldsaSeed };
-    const next = key ? hold(m, key, card.next) : hash;
-    if (key) made.add(next);
-    ms = performance.now() - ms;
-    if (kind == "replace" && !seen.has(next)) return hand(next);
-    if (file && await ask(card, id, () => went(kind))) return await resume();
-    if (kind == "create" && key) {
-      use(next);
-      name(card.next.account).catch(() => {});
+    if (!request) {
+      // A replacement that failed has left the next key in this page: that key is
+      // used again. One from a file is not, since anyone can write a file.
+      const left = kind == "replace" && [...held].find(([id, of]) => made.has(id) && of.account == address && of.epoch == number);
+      key = left ? m.fromSeed(toBytes(left[1].mldsaSeed)) : kind == "call" || kind == "create" && file ? null : m.generate();
+      if (key && by) key = both(key, by);
+      const own = key && m.keyFile({ key });
+      card.next = !key ? file : kind == "create" ? own : { ...file, epoch: number, mldsaSeed: own.mldsaSeed };
+      next = key ? hold(m, key, card.next) : hash;
+      if (key) made.add(next);
+      ms = performance.now() - ms;
+      if (kind == "replace" && !seen.has(next)) return hand(next);
     }
-    done(card, id, hashText(next), ms);
-
-    id = "pay";
-    const request = await ask(card, id, async () => {
+    if (file && await ask(card, id, () => went(kind))) return await resume();
+    if (!request) {
+      if (kind == "create" && key) {
+        use(next);
+        second = by || "";
+        name(card.next.account).catch(() => {});
+      }
       let calls = [{ to: file.account }];
-      if (kind == "replace") {
+      const replacement = async () => {
         ({ file: card.next, calls } = await m.replaceKey(chain, file, key));
         held.set(next, card.next);
+      };
+      if (by) {
+        card.kept = { of: hash, number };
+        if (kind == "replace") { // the wallet approves the new key before anything is sponsored
+          card.asking = { next };
+          await ask(card, id, replacement);
+        }
       }
-      const account = await m.toAccount(chain, file), prepare = (calls) => bundler.prepareUserOperation({ account, calls });
-      if (kind != "call") return prepare(calls);
-      try {
-        return await prepare(await swap());
-      } catch (error) {
-        if (reverted(error)) return prepare(note());
-        throw error;
+      done(card, id, hashText(next), ms);
+
+      id = "pay";
+      card.other = false;
+      const from = Date.now();
+      request = await ask(card, id, async () => {
+        if (!by && kind == "replace") await replacement();
+        const account = await m.toAccount(chain, file, signers(m)), prepare = (of) => bundler.prepareUserOperation({ account, calls: calls = of });
+        if (kind != "call") return prepare(calls);
+        try {
+          return await prepare(await swap());
+        } catch (error) {
+          if (!reverted(error)) throw error;
+          card.other = true; // not what the page announced
+          return prepare(note());
+        }
+      });
+      if (kind == "call") card.text = deed(request.callData);
+      done(card, id, link("/address/" + request.paymaster.toLowerCase(), "SponsorPaymaster"));
+      if (by) {
+        card.asking = { calls, data: await request.account.encodeCalls(calls) };
+        Object.assign(card.kept, { request, at: from });
       }
-    });
-    if (kind == "call") card.text = deed(request.callData);
-    done(card, id, link("/address/" + request.paymaster.toLowerCase(), "SponsorPaymaster"));
+    }
 
     id = "sign";
     const { account, ...op } = request;
     ms = performance.now();
-    op.signature = await account.signUserOperation(request);
+    op.signature = await (by ? ask(card, id, () => account.signUserOperation(request)) : account.signUserOperation(request));
+    if (by && Date.now() - card.kept.at >= fresh) throw new Halt("The sponsorship ran out in the meantime. " + nothing[kind]);
     ms = performance.now() - ms;
     card.sent = { ...op, entryPointAddress: account.entryPoint.address };
+    Object.assign(card, { kept: null, asks: null });
     done(card, id, card.steps.sign.bytes, ms);
-    write(drawing(card), toBytes(op.signature.slice(2)));
+    draw(card, op.signature);
   } catch (error) {
     card.retry = () => run(kind);
-    return stop(kind, id, refusal(error));
+    if (error instanceof Halt) return rest(kind, id, error);
+    const no = refusal(error);
+    if (no.wrong) given.delete(card.asked);
+    return stop(kind, id, no);
   }
+  used.add(hash);
   await send(kind);
 }
 
@@ -466,7 +853,7 @@ async function went(kind) {
   await look();
   if (kind == "create" ? exists : by != hash) return true;
   if (kind != "call" || !sent) return false;
-  const account = await (await kit).toAccount(chain, file);
+  const m = await kit, account = await m.toAccount(chain, file, signers(m));
   return await account.getNonce({ key: sent.nonce >> 64n }) > sent.nonce;
 }
 
@@ -475,18 +862,21 @@ async function went(kind) {
 async function resume(nonce) {
   if (!file) tell(`The key was replaced. Open the file of key ${number}.`);
   await recall(nonce);
+  busy = "";
+  show();
 }
 
 async function send(kind, again = false) {
   const card = cards[kind];
   [busy, card.retry, card.says, card.failed] = [kind, null, "", false];
+  if (!again) card.lost = false;
   try {
     if (again && await ask(card, "accept", () => went(kind))) return await resume(card.sent.nonce);
     card.hash = await ask(card, "accept", () => bundler.sendUserOperation(card.sent));
   } catch (error) {
     const no = refusal(error);
     card.retry = no.again ? () => send(kind, true) : () => run(kind);
-    return stop(kind, "accept", no, no.word == "No response" ? "The operation can still be included." : undefined);
+    return stop(kind, "accept", no, card.lost ? "The operation can still be included." : undefined);
   }
   card.badge = "pending";
   done(card, "accept", operationLink(card.hash));
@@ -539,8 +929,9 @@ async function follow(kind) {
         card.steps.final.time = "";
         return show();
       }
-      card.says = `Finalized after ${time(Date.now() - card.began)}. ` +
-        { create: "The account exists. A paymaster paid the fee.", call: `${usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT` : card.steps.key.name + " signed"}. Validation took ${num(op.validationGas)} gas.`, replace: `Key ${number - 1} no longer signs for this account.` }[kind];
+      const took = time(Date.now() - card.began);
+      card.says = (second ? `Finalized ${took} after the approval. ` : `Finalized after ${took}. `) +
+        { create: "The account exists. A paymaster paid the fee.", call: `${usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT` : card.steps.key.name + " signed"}. Validation took ${num(op.validationGas)} gas.`, replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.` }[kind];
       show();
       return say(card.says);
     }
@@ -598,12 +989,24 @@ function measure(kind, gas, median) {
 
 // leave takes the account off the page, before another one stands on it.
 function leave() {
-  [exists, number, hash] = [false, 1, ""];
+  if (wallet?.silent || wallet?.address != second) wallet = null; // it stays only if it is the second key here
+  [exists, number, hash, second, joined] = [false, 1, "", "", ""];
   open("create");
   for (const [kind, card] of Object.entries(cards)) {
     clear(card);
     measure(kind, card.gas, card.median);
   }
+}
+
+// forget goes back to the first view: nothing was sent with the key it drops.
+const blank = at("mark").cloneNode(true);
+function forget() {
+  held.delete(hash);
+  wipe(at("public"));
+  leave();
+  [address, file, called, notice, wrong] = ["", null, false, "", false];
+  history.replaceState(null, "", location.pathname);
+  at("mark").replaceWith(blank.cloneNode(true));
 }
 
 // An account that was there before the page: from the index, without the
@@ -628,7 +1031,6 @@ async function recall(nonce) {
   for (const card of Object.values(cards)) if (!card.op) clear(card); // not before all of it is here
   for (const [kind, { o, by }] of Object.entries(latest)) present(kind, o, by);
   open(operations.length ? kindOf(operations[0]) : "create");
-  busy = "";
   show();
 }
 
@@ -644,7 +1046,7 @@ function present(kind, op, by) {
   steps.accept.value = operationLink(op.userOpHash);
   steps.include.value = inBlock(op);
   for (const step of Object.values(steps)) step.state = "ok";
-  write(drawing(card), toBytes(op.userOperation.signature.slice(2)));
+  draw(card, op.userOperation.signature);
   measure(kind, op.actualGasUsed);
   if (op.finalized) steps.final.value = upTo(op);
   else {
@@ -674,6 +1076,7 @@ function tell(text, bad = false) {
 
 async function read(chosen) {
   let why = "The page did not load completely. Reload it.";
+  joined = "";
   busy = "read"; // a call made now would be lost under the earlier ones
   if (wrong) [notice, wrong] = ["", false];
   show();
@@ -681,7 +1084,7 @@ async function read(chosen) {
     const m = await start();
     why = "This is not a key file for an account on QMS Testnet.";
     const of = m.readKeyFile(chosen.size > 8192 ? "" : await chosen.text());
-    if (of.chainId != m.qms.id) throw new Error();
+    if (of.chainId != m.qms.id || of.ecdsa && m.getAddress(of.factory) != m.accountFactory) throw new Error();
     why = "This file holds no private key. Use mldsa44.mjs with its signer.";
     const id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
     why = "No response from the network. Open the file again.";
@@ -691,11 +1094,24 @@ async function read(chosen) {
       await name(of.account);
     }
     await visit();
-    if (!exists) use(id); // it was saved before the account was created
-    else if (hash != id) return tell(`This file holds another key. Open the file of key ${number}.`, true);
+    if (!exists) { // it was saved before the account was created
+      use(id);
+      second = of.ecdsa ? m.getAddress(of.ecdsa) : "";
+    } else if (hash == id && (of.ecdsa || second)) {
+      const other = (of.ecdsa || "").toLowerCase() != second.toLowerCase();
+      if (other || BigInt(await view(address, "0xddceafa9"))) { // recovery()
+        held.delete(id);
+        use(id);
+        return tell(other ? `The key file names ${of.ecdsa ? "wallet " + short(of.ecdsa) : "no wallet"}, the chain names ${second ? short(second) : "none"}.`
+          : "Accounts with a wallet and a recovery key cannot be opened here.", true);
+      }
+    } else if (hash != id && !file) return of.epoch == number ? tell(`Key ${number + 1} is not in use yet. Open its file again after the replacement.`)
+      : tell(`This file holds another key. Open the file of key ${number}.`, true);
     tell("");
     say(`Account ${short(address)}, key ${number} opened`);
+    seek();
   } catch (error) {
+    file = null; // so that it can be opened again
     tell(/ECDSA/.test(error.message) ? "This account has an ECDSA key as well. Use opermit-account." : why, true);
   } finally {
     busy = "";
@@ -712,14 +1128,18 @@ async function visit() {
 // The buttons
 
 at("next").addEventListener("click", () => {
-  if (busy) return;
+  if (cards[busy] && busy != "replace") cancel("next");
+  if (busy || lost() || twice("next")) return;
+  pressed = Date.now();
   const kind = exists && file ? "call" : "create";
   if (exists && !file) leave(); // an account without its key stays as it is; this is a new one
   if (cards[kind].retry) return cards[kind].retry();
   run(kind);
 });
 at("replace").addEventListener("click", () => {
-  if (busy || !exists || !file) return;
+  if (busy == "replace") cancel("replace");
+  if (busy || !exists || !file || lost() || twice("replace")) return;
+  pressed = Date.now();
   if (cards.replace.retry) return cards.replace.retry();
   run("replace");
 });
@@ -727,9 +1147,56 @@ at("file").addEventListener("click", () => {
   if (file) save();
   else if (!busy) at("pick").click();
 });
+// The wallets of this browser, in a list under the button if there are several.
+const list = at("wallets");
+function shut(back) {
+  list.hidden = true;
+  at("wallet").removeAttribute("aria-expanded");
+  if (back) at("wallet").focus();
+}
+at("wallet").addEventListener("click", () => {
+  if (busy == "connect") return cancel("wallet");
+  if (busy || (file || exists) && !second || twice("wallet")) return;
+  turn("wallet");
+  if (wallet) return disconnect();
+  if (!list.hidden) return shut(true);
+  const all = offers();
+  if (all.length == 1) return connect(all[0]);
+  if (!all.length) {
+    joined = "No wallet found in this browser." + (second ? " This account cannot sign without its wallet." : " The account works without one.");
+    show();
+    return say(joined);
+  }
+  list.replaceChildren(...all.map((w) => {
+    const button = element("button", "", { type: "button", tabIndex: -1, role: "menuitem" });
+    button.append(face(w), element("span", w.name, { className: "cut" }));
+    if (all.some((v) => v != w && v.name == w.name)) button.append(element("span", w.rdns, { className: "m cut" }));
+    button.addEventListener("click", () => {
+      shut(true);
+      connect(w);
+    });
+    return button;
+  }));
+  list.hidden = false;
+  at("wallet").setAttribute("aria-expanded", true);
+  list.firstChild.focus();
+});
+list.addEventListener("keydown", (e) => {
+  const all = [...list.children], n = all.indexOf(document.activeElement);
+  const to = { ArrowDown: n + 1, ArrowUp: n + all.length - 1, Home: 0, End: all.length - 1 }[e.key];
+  if (to >= 0) {
+    e.preventDefault();
+    all[to % all.length].focus();
+  } else if (e.key == "Escape" || e.key == "Tab") shut(e.key == "Escape");
+});
+list.addEventListener("focusout", (e) => { if (!list.parentElement.contains(e.relatedTarget)) shut(); });
+list.parentElement.addEventListener("mousedown", (e) => e.preventDefault()); // a press there moves no focus, which would close the list first
 at("pick").addEventListener("change", (e) => {
-  if (e.target.files[0]) read(e.target.files[0]);
+  if (e.target.files[0] && !file && !busy) read(e.target.files[0]);
   e.target.value = "";
+});
+addEventListener("keydown", (e) => { // a held key is one press
+  if (e.repeat && e.key == "Enter" && e.target.matches?.("button")) e.preventDefault();
 });
 all("[data-tab]").forEach((tab) => tab.addEventListener("click", () => open(tab.dataset.tab)));
 addEventListener("beforeunload", (e) => {

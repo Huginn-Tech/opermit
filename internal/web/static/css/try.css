@@ -14,11 +14,38 @@
 /* the key: its number, scheme and hash, then its bytes; the next key is
    written over the one before */
 .try .mine .held-key { display: flex; align-items: center; gap: 12px; height: 42px; margin-top: -14px; white-space: nowrap; }
-.try .mine .held-key b { min-width: 40px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.try .mine .held-key b { min-width: 48px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.try .mine .held-key .tag { min-width: 86px; text-align: center; }
 .try .mine .held-key .note { margin-left: auto; }
 .try .mine .held-key .bad { color: var(--bad); }
 .try .mine .held-key .copy { margin-left: 4px; }
-.try .mine #public { height: 49px; margin-bottom: 8px; }
+.try .mine #public { height: 49px; margin-bottom: 12px; }
+
+/* the second key: a row under the bytes of the first, with a column for every
+   part, so that nothing moves whatever stands in it */
+.try .mine { padding-bottom: 0; }
+.try .mine .second {
+  display: grid;
+  grid-template-columns: 48px 86px 284px minmax(0, 1fr) 134px;
+  height: 48px;
+  margin: 0 calc(var(--pad) * -1);
+  padding: 0 var(--pad);
+  border-top: 1px solid var(--line);
+}
+.try .second .own { display: flex; align-items: center; gap: 8px; min-width: 0; height: 22px; }
+.try .second .own .cut { max-width: 124px; font-weight: 500; }
+.try .second .own .copy { margin-left: -4px; }
+.try .second .ask { position: relative; }
+.try .second .note { max-height: 36px; overflow: hidden; text-align: right; line-height: 18px; text-wrap: balance; white-space: normal; }
+.try .second .face { flex: none; width: 20px; height: 20px; border-radius: 4px; background: var(--line); font: 600 12px/20px var(--sans); text-align: center; color: var(--ink2); }
+
+/* the wallets of this browser, under its button */
+.try .wallets { inset: calc(100% + 6px) 0 auto auto; width: 300px; max-height: 221px; overflow-y: auto; }
+.try .wallets button { display: flex; align-items: center; gap: 10px; width: 100%; height: 38px; padding: 0 10px; border-radius: var(--r2); text-align: left; }
+.try .wallets button:is(:hover, :focus-visible) { background: var(--sunk); }
+.try .wallets button:focus-visible { outline-offset: -2px; }
+.try .wallets .cut { white-space: nowrap; }
+.try .wallets .m { margin-left: auto; padding-left: 12px; font-size: 12px; }
 
 /* a median, until the visitor has a figure of his own */
 .try .costs { margin-top: var(--gap); }
@@ -68,6 +95,25 @@
 .try .both .steps .drawn { display: block; height: 100px; }
 .try .both .steps .sign { height: 88px; }
 
+/* what the wallet is asked to approve, in the place of the drawing */
+.try .both .drawn:has(.asks:not([hidden])) { position: relative; }
+.try .both .drawn:has(.asks:not([hidden])) .sign { visibility: hidden; }
+.try .both .asks:not([hidden]) {
+  position: absolute;
+  inset: 0 0 12px;
+  display: grid;
+  grid-template-columns: 16px 82px minmax(0, 1fr);
+  gap: 0 10px;
+  align-content: center;
+  font-size: 13px;
+  line-height: 20px;
+}
+.try .both .asks dt { grid-column: 2; color: var(--ink3); }
+.try .both .asks dd { grid-column: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* two lines of 16 bytes, the second under the first without its 0x */
+.try .both .asks .hash { display: block; width: calc(34ch + 1px); padding-left: 2ch; text-indent: -2ch; font: 400 12px/20px var(--mono); font-variant-ligatures: none; white-space: normal; word-break: break-all; color: var(--ink3); user-select: all; }
+.try .both .asks .hash b { font: inherit; color: var(--ink); }
+
 /* an operation that has not begun stays behind the one at work */
 .try .both > section:not(.on, :has([data-state="ok"], [data-state="bad"])) h2 { color: var(--ink3); }
 .try .both > section:not(.on, :has([data-state="ok"], [data-state="bad"])) .steps span { visibility: hidden; }
@@ -83,6 +129,13 @@
 @media (min-width: 1200px) {
   .try .both { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .try .both > .tabs { display: none; }
+  .try .mine .second { grid-template-columns: 48px 86px 326px minmax(0, 1fr) 134px; }
+  .try .second .own .cut { max-width: 168px; }
+}
+@media (min-width: 1200px) and (max-width: 1319px) {
+  .try .both .asks:not([hidden]) { grid-template-columns: 62px minmax(0, 1fr); }
+  .try .both .asks dt { grid-column: 1; }
+  .try .both .asks dd { grid-column: 2; }
 }
 /* Where the three do not fit they are tabs in one place, that at work in front. */
 @media (max-width: 1199px) {
@@ -113,11 +166,18 @@
 @media (min-width: 768px) and (max-width: 1100px) {
   .try .mine .sec.id { flex-wrap: nowrap; }
   .try .mine .btn { width: 118px; }
+  .try .mine .second { grid-template-columns: 48px 86px 284px minmax(0, 1fr) 118px; }
 }
-@media (min-width: 768px) and (max-width: 900px) {
+@media (min-width: 768px) and (max-width: 960px) {
+  .try .mine .second { grid-template-columns: 48px 86px minmax(0, 1fr) 118px; grid-template-rows: 32px 18px; gap: 0 12px; align-content: center; height: 70px; }
+  .try .mine .second > :not(.note) { grid-row: 1; }
+  .try .mine .second .note { grid-row: 2; grid-column: 3 / -1; margin: 0; text-align: left; white-space: nowrap; }
+  .try .second .own .cut { max-width: 168px; }
+}
+@media (min-width: 768px) and (max-width: 940px) {
   .try .mine .sec .addr { width: 21ch; max-width: none; word-break: break-all; font-size: 14px; line-height: 16px; }
   .try .mine #about { white-space: normal; line-height: 16px; }
-  .try .mine .held-key .note { line-height: 18px; text-align: right; text-wrap: balance; white-space: normal; }
+  .try .mine .held-key:not(.second) .note { line-height: 18px; text-align: right; text-wrap: balance; white-space: normal; }
 }
 
 /* A phone: the operation at work stands under the account, with all its steps
@@ -142,12 +202,31 @@
   .try .mine .held-key .note { flex: 0 0 100%; height: 36px; margin: 4px 0 8px; line-height: 18px; white-space: normal; text-wrap: balance; }
   .try .mine #public { height: 64px; }
 
+  .try .mine .second { grid-template-columns: auto minmax(0, 1fr) 108px; grid-template-rows: 22px 26px 36px; gap: 0 10px; height: 102px; padding-block: 8px; }
+  .try .mine .second > :not(.note) { height: 22px; line-height: 22px; }
+  .try .mine .second > b { min-width: 0; }
+  .try .mine .second .tag { justify-self: start; min-width: 0; line-height: 20px; }
+  .try .mine .second .own { grid-row: 2; grid-column: 1 / 3; align-self: end; gap: 6px; }
+  .try .mine .second .ask { grid-row: 1 / 3; grid-column: 3; align-self: center; height: 44px; }
+  .try .mine .second .btn { width: 100%; height: 44px; font-size: 13px; }
+  .try .mine .second .note { grid-row: 3; grid-column: 1 / -1; margin: 2px 0 0; text-align: left; }
+  .try .second .own .cut { max-width: 170px; }
+  .try .second .own .copy { margin-left: -2px; }
+  .try .wallets { width: min(300px, 100vw - 54px); max-height: 226px; }
+  .try .wallets button { height: 44px; }
+
   .try .both .steps { display: flex; flex-direction: column; }
   .try .both .steps .drawn { order: 1; height: 130px; padding-top: 12px; border-top: 1px solid var(--line); }
   .try .both .steps .sign { height: 104px; }
+  .try .both .asks:not([hidden]) { inset: 12px 0 14px; grid-template-columns: 62px minmax(0, 1fr); line-height: 22px; }
+  .try .both .asks dt { grid-column: 1; }
+  .try .both .asks dd { grid-column: 2; }
+  .try .both .asks .hash { line-height: 22px; }
 }
 @media (max-width: 380px) {
   .try .costs > div:nth-child(3) i { display: none; } /* no room beside "Replacement gas" */
+  .try .second .own .cut:has(+ .mono) { display: none; }
+  .try .both .asks .hash { font-size: 11px; }
 }
 @media (max-width: 350px) {
   .try .mine .acts { grid-template-columns: 1fr 1fr; }

@@ -143,7 +143,7 @@ func TestHeaders(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(c.method, c.path, nil))
 		want := policy
 		if c.path == "/try" && c.method == "GET" {
-			want = strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+nodeRPC, 1)
+			want = tryPolicy
 		}
 		got := w.Header()
 		if w.Code != c.code || got.Get("Content-Type") != c.kind {
@@ -166,6 +166,9 @@ func TestScriptsWriteText(t *testing.T) {
 		text, _ := fs.ReadFile(files, name)
 		if m := markup.Find(text); m != nil {
 			t.Errorf("%s has %s", name, m)
+		}
+		if n := strings.Count(string(text), ".src ="); strings.HasSuffix(name, "/try.js") && n != 1 {
+			t.Errorf("%s sets %d sources, one is the icon of a wallet", name, n)
 		}
 	}
 	pages, _ := fs.Glob(files, "templates/*.html")

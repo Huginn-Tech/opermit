@@ -41,6 +41,10 @@ type tryPage struct {
 	Latest  latestBlock
 }
 
+// tryPolicy lets this page alone read the chain and show the icons of wallets,
+// which they announce as data.
+var tryPolicy = strings.NewReplacer("connect-src 'self'", "connect-src 'self' "+nodeRPC, "img-src 'self'", "img-src 'self' data:").Replace(policy)
+
 // try is the page where a visitor creates an account with an ML-DSA-44 key.
 // Key and signatures are made by static/try.js, in the browser.
 func (s *server) try(w http.ResponseWriter, r *http.Request) {
@@ -56,8 +60,7 @@ func (s *server) try(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	// This page alone reads the chain.
-	w.Header().Set("Content-Security-Policy", strings.Replace(policy, "connect-src 'self'", "connect-src 'self' "+nodeRPC, 1))
+	w.Header().Set("Content-Security-Policy", tryPolicy)
 	s.render(w, r, http.StatusOK, "try", page{
 		Title: "Live demo · Opermit", Heading: "Live demo", Note: "Post-quantum account", Menu: "Live demo", Bare: true, Data: data, Status: status,
 		Description: "Create an ML-DSA-44 smart account on QMS Testnet in the browser and send sponsored user operations from it.",

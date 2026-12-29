@@ -63,6 +63,9 @@
 @property --b2 { syntax: "<color>"; inherits: true; initial-value: #000; }
 @property --b3 { syntax: "<color>"; inherits: true; initial-value: #000; }
 @property --b4 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b5 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b6 { syntax: "<color>"; inherits: true; initial-value: #000; }
+@property --b7 { syntax: "<color>"; inherits: true; initial-value: #000; }
 
 :root {
   color-scheme: dark;
@@ -112,6 +115,9 @@
   --b2: light-dark(#8fb2a2, #41655a);
   --b3: light-dark(#2f6b55, #6f9f8b);
   --b4: light-dark(#0b3b2b, #a8d0bd);
+  --b5: var(--ink3); /* the bytes of a wallet */
+  --b6: var(--ink2);
+  --b7: var(--ink);
 
   --bar: light-dark(#0b3b2b, #0c2a1f);
   --bar-ink: light-dark(#eaf5ef, #e3f1ea);

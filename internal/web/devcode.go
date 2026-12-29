@@ -310,7 +310,7 @@ func (p developersPage) own(opermit string) []step {
 		install.Code += " permissionless@0.5.2"
 		return []step{install, {"Program", `<code>own.mjs</code><br>For a new SimpleAccount, with the gas paid by the paymaster. After an <a class="lk" href="#account">account check</a> it is for the checked account.`, simpleNew + calls}, run}
 	case c.Contract.Key != "" && c.Contract.Size == len(account.PlaceholderFor(true)):
-		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
+		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>. If a wallet holds the ECDSA key, open the file in the <a class=\"lk\" href=\"/try\">live demo</a>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
 	case c.Contract.Key != "":
 		install.Note, install.Code = nodePackages, typescriptInstall
 		return []step{install, {"Program", "<code>own.mjs</code><br>With the key file of " + address(c.Address, "account") + " as <code>key.json</code>.", opermit}, run}

@@ -294,6 +294,8 @@ function startSearch() {
 
 // Signatures: a quarter disc for each byte. Its low two bits turn it, the
 // high two give the tone, and zero is a point. CSS gives the canvas its size.
+// The 65 bytes of a wallet, after the 2,420 of ML-DSA-44, stand at the end of
+// the last line, in the tones of text.
 
 function drawSignature(canvas) {
   const width = canvas.clientWidth, height = canvas.clientHeight, most = Number(canvas.dataset.cell) || Infinity;
@@ -303,14 +305,16 @@ function drawSignature(canvas) {
   const cell = Math.min(most, height / lines), columns = cell < most ? Math.ceil(n / lines) : Math.floor(width / cell);
   const pitch = width / columns, r = Math.min(cell, pitch) - Math.min(1, cell * .12);
   const scale = Math.max(2, devicePixelRatio), snap = (v) => Math.round(v * scale) / scale;
-  const style = getComputedStyle(canvas), tones = [0, 1, 2, 3, 4].map((i) => style.getPropertyValue("--b" + i).trim());
+  const style = getComputedStyle(canvas), tones = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => style.getPropertyValue("--b" + i).trim());
+  const own = n == 2485 && columns >= 65 ? n - 65 : n;
   canvas.width = Math.round(width * scale);
   canvas.height = Math.round(height * scale);
   const g = canvas.getContext("2d");
   g.scale(scale, scale);
   bytes.forEach((b, i) => {
-    const x = snap(i % columns * pitch), y = snap(Math.floor(i / columns) * cell), turn = b & 3;
-    g.fillStyle = tones[b ? 1 + (b >> 6) : 0];
+    const [column, line] = i < own ? [i % columns, Math.floor(i / columns)] : [columns - n + i, Math.ceil(n / columns) - 1];
+    const x = snap(column * pitch), y = snap(line * cell), turn = b & 3;
+    g.fillStyle = tones[!b ? 0 : i < own ? 1 + (b >> 6) : Math.min(7, 5 + (b >> 6))];
     if (!b) return g.fillRect(x + cell / 2 - 1, y + cell / 2 - 1, 1.5, 1.5);
     const cx = x + (turn == 1 || turn == 2 ? r : 0), cy = y + (turn > 1 ? r : 0);
     g.beginPath();
