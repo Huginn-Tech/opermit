@@ -155,7 +155,7 @@ type schemeRow struct {
 // schemes are the most expensive first.
 func (s *server) schemes(ctx context.Context, status store.Status) ([]schemeRow, error) {
 	return kept(ctx, &s.cache, status, "scheme rows", func(ctx context.Context) ([]schemeRow, error) {
-		all, err := s.db.Schemes(ctx)
+		all, err := s.schemeSums(ctx, status)
 		if err != nil {
 			return nil, err
 		}
@@ -210,7 +210,11 @@ func (row schemeRow) Bytes() string {
 	if len(row.Sizes) == 0 {
 		return "–"
 	}
-	low, high := row.Sizes[0], row.Sizes[len(row.Sizes)-1]
+	return span(row.Sizes[0], row.Sizes[len(row.Sizes)-1])
+}
+
+// span is a range of sizes.
+func span(low, high int) string {
 	if low == high {
 		return num(low)
 	}

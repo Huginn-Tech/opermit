@@ -62,7 +62,7 @@ func (s *server) apiValidation(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, err)
 		return
 	}
-	schemes, err := kept(ctx, &s.cache, status, "schemes", s.db.Schemes)
+	schemes, err := s.schemeSums(ctx, status)
 	if err != nil {
 		s.apiFail(w, err)
 		return

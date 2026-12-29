@@ -51,11 +51,11 @@ func TestStats(t *testing.T) {
 	if err != nil || len(sizes) != 2 {
 		t.Fatalf("sizes: %+v, %v", sizes, err)
 	}
-	if s := sizes[0]; s.Bytes != 2420 || s.Ops != 1 || s.Median != 129 || s.Verifier != "v" || s.Scheme != aa.MLDSA44 || s.Share != 64.5 || s.InVerifier != 100 || s.InAccount != 29 {
+	if s := sizes[0]; s.Bytes != 2420 || s.Ops != 1 || s.Median != 129 || s.Verifier != "v" || s.Scheme != aa.MLDSA44 || s.Share != 64.5 || s.InVerifier != 100 || s.InAccount != 29 || s.ECDSA {
 		t.Errorf("2,420 bytes: %+v", s)
 	}
 	s := sizes[1]
-	if s.Ops != 3 || s.Accounts != 2 || s.Low != 10 || s.Median != 21 || s.High != 40 || s.OwnCode ||
+	if s.Ops != 3 || s.Accounts != 2 || !s.ECDSA || s.Low != 10 || s.Median != 21 || s.High != 40 || s.OwnCode ||
 		s.InVerifier != 0 || s.InAccount != 0 || s.Latest.TxHash != "0x2" ||
 		!reflect.DeepEqual(s.Precompiles, []Precompile{{"ecrecover", 1, 4}}) {
 		t.Errorf("65 bytes: %+v", s)
@@ -63,14 +63,22 @@ func TestStats(t *testing.T) {
 	if of, err := db.Sizes(ctx, Filter{EntryPoint: "e", Sender: "a"}); err != nil || len(of) != 1 || of[0].Median != 25 || !of[0].OwnCode || of[0].InAccount != 25 || of[0].Share != 100 {
 		t.Errorf("sizes of an account: %+v, %v", of, err)
 	}
+	for _, calls := range []string{`'[{"to": "x", "count": 1, "gas": 3}]'`, `null`} {
+		if _, err := db.pool.Exec(ctx, `update ops set validation_calls = `+calls+` where tx_hash = '0x0'`); err != nil {
+			t.Fatal(err)
+		}
+		if of, err := db.Sizes(ctx, Filter{EntryPoint: "e"}); err != nil || len(of) != 1 || of[0].ECDSA {
+			t.Errorf("not all are ECDSA, one has the calls %s: %+v, %v", calls, of, err)
+		}
+	}
 	if none, err := db.Sizes(ctx, Filter{Sender: "nobody"}); err != nil || len(none) != 0 {
 		t.Errorf("sizes of nobody: %+v, %v", none, err)
 	}
 
-	if got, err := db.Totals(ctx); err != nil || got != (Totals{Accounts: 2, Several: 1, Sizes: 2, Median: 31}) {
+	if got, err := db.Totals(ctx); err != nil || got != (Totals{Accounts: 2, Sizes: 2, Median: 31}) {
 		t.Errorf("totals: %+v, %v", got, err)
 	}
-	if got, err := db.Schemes(ctx); err != nil || len(got) != 2 || got[0].Ops != 1 || got[1].Name != aa.MLDSA44 {
+	if got, err := db.Schemes(ctx); err != nil || len(got) != 2 || got[0].Ops != 1 || got[1].Name != aa.MLDSA44 || got[1].Low != 2420 || got[1].High != 2420 {
 		t.Errorf("schemes: %+v, %v", got, err)
 	}
 
@@ -100,14 +108,13 @@ func TestStats(t *testing.T) {
 		t.Errorf("hours: %+v, %v", hours, err)
 	}
 
-	if _, err := db.pool.Exec(ctx, `update ops set signature_bytes = 700 where tx_hash = '0x1'`); err != nil {
-		t.Fatal(err)
-	}
-	if hours, err = db.Hours(ctx); err != nil || !slices.ContainsFunc(hours, func(h Hour) bool { return h.Unnamed }) {
-		t.Errorf("a long signature without a known scheme: %+v, %v", hours, err)
-	}
-	if _, err := db.pool.Exec(ctx, `update ops set signature_bytes = 65 where tx_hash = '0x1'`); err != nil {
-		t.Fatal(err)
+	for _, set := range []string{`signature_bytes = 700`, `signature_bytes = 65, validation_calls = null`} { // long, checked by nothing
+		if _, err := db.pool.Exec(ctx, `update ops set `+set+` where tx_hash = '0x1'`); err != nil {
+			t.Fatal(err)
+		}
+		if hours, err = db.Hours(ctx); err != nil || !slices.ContainsFunc(hours, func(h Hour) bool { return h.Unnamed }) {
+			t.Errorf("a signature without a known scheme, %s: %+v, %v", set, hours, err)
+		}
 	}
 
 	// Reported gas does not bend the figures: one operation says it used a

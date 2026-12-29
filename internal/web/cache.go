@@ -322,6 +322,10 @@ func (s *server) sizes(ctx context.Context, status store.Status) ([]store.Size, 
 	return kept(ctx, &s.cache, status, "sizes", func(ctx context.Context) ([]store.Size, error) { return s.db.Sizes(ctx, store.Filter{}) })
 }
 
+func (s *server) schemeSums(ctx context.Context, status store.Status) ([]store.Scheme, error) {
+	return kept(ctx, &s.cache, status, "schemes", s.db.Schemes)
+}
+
 func (s *server) totals(ctx context.Context, status store.Status) (store.Totals, error) {
 	return kept(ctx, &s.cache, status, "totals", s.db.Totals)
 }

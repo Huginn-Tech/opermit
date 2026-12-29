@@ -444,17 +444,13 @@ func mostUsed(sizes []store.Size) []sizeRow {
 
 // validationPage is what validation.html shows.
 type validationPage struct {
-	store.Totals
-	Status              store.Status // that all of this was loaded with
-	Share               gasShare
-	Included, Reverted  int
-	Low, High           int64
-	Smallest, Largest   int
-	Verifiers, Verified int // contracts, and the operations they checked
-	Listed              int // sizes, when not all of them are
-	Rows                []sizeRow
-	Scale               gasScale
-	Key                 template.HTML
+	Status  store.Status // that all of this was loaded with
+	Share   gasShare
+	Schemes []schemeCost
+	Listed  int // sizes, when not all of them are
+	Rows    []sizeRow
+	Scale   gasScale
+	Key     template.HTML
 }
 
 func (s *server) validation(w http.ResponseWriter, r *http.Request) {
@@ -479,7 +475,7 @@ func (s *server) loadValidation(ctx context.Context, status store.Status) (*vali
 	if err != nil {
 		return nil, err
 	}
-	counts, err := s.db.Count(ctx, store.Filter{})
+	schemes, err := s.schemeSums(ctx, status)
 	if err != nil {
 		return nil, err
 	}
@@ -491,28 +487,50 @@ func (s *server) loadValidation(ctx context.Context, status store.Status) (*vali
 	if err != nil {
 		return nil, err
 	}
-	v := &validationPage{Status: status, Totals: totals, Share: gasShareOf(all), Included: counts.Of(store.Included), Reverted: counts.Reverted, Rows: costRows(sizes), Key: validationKey}
+	v := &validationPage{Status: status, Share: gasShareOf(all), Schemes: schemeCosts(schemes, sizes), Rows: costRows(sizes), Key: validationKey}
 	if len(sizes) < totals.Sizes {
 		v.Listed = len(sizes)
 	}
-	verifiers := map[string]bool{}
-	for i, size := range sizes {
-		if i == 0 || size.Bytes < v.Smallest {
-			v.Smallest = size.Bytes
-		}
-		v.Largest, v.High = max(v.Largest, size.Bytes), max(v.High, size.High)
-		if size.Low > 0 && (v.Low == 0 || size.Low < v.Low) {
-			v.Low = size.Low
-		}
-		for _, p := range size.Parts {
-			if p.Verifier != "" {
-				verifiers[p.Verifier] = true
-				v.Verified += p.Ops
-			}
+	var ends []int64
+	for _, size := range sizes {
+		ends = append(ends, size.Low, size.High)
+	}
+	v.Scale = newGasScale(ends...)
+	return v, nil
+}
+
+// schemeCost is the validation gas of a scheme. ECDSA is not one in the data: its
+// row is the short signature size used most.
+type schemeCost struct {
+	Name, Bytes, Href string
+	Ops               int
+	Median            int64
+}
+
+// schemeCosts are the four schemes used most, the most expensive first, and
+// then ECDSA.
+func schemeCosts(schemes []store.Scheme, sizes []store.Size) []schemeCost {
+	var rows []schemeCost
+	for _, x := range schemes { // the most used first
+		if x.Name != "" && len(rows) < 4 {
+			rows = append(rows, schemeCost{x.Name, span(x.Low, x.High), "/operations?outcome=included&scheme=" + url.QueryEscape(x.Name), x.Ops, x.Median})
 		}
 	}
-	v.Verifiers, v.Scale = len(verifiers), newGasScale(v.Low, v.High)
-	return v, nil
+	slices.SortStableFunc(rows, func(a, b schemeCost) int { return cmp.Compare(b.Median, a.Median) })
+	var short store.Size
+	for _, z := range sizes {
+		if z.Scheme == "" && z.Bytes <= shortSignature && z.Ops > short.Ops {
+			short = z
+		}
+	}
+	if short.Ops > 0 {
+		row := schemeCost{"Other", num(short.Bytes), newSizeRow(short.Bytes, short.Cost, "").Href, short.Ops, short.Median}
+		if short.ECDSA {
+			row.Name = "ECDSA"
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // costRows are the sizes, each before its verifiers when it has several.

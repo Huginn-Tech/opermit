@@ -81,6 +81,41 @@ func TestCostRows(t *testing.T) {
 	}
 }
 
+func TestSchemeCosts(t *testing.T) {
+	schemes := []store.Scheme{{Ops: 60}, {Name: aa.MLDSA44, Ops: 40, Median: 900, Low: 2420, High: 3040}, {Name: aa.LMS, Ops: 9, Median: 100, Low: 2508, High: 2508},
+		{Name: aa.WOTS, Ops: 7, Median: 300}, {Name: aa.SPHINCS, Ops: 3, Median: 400}, {Name: "New", Ops: 1, Median: 999}}
+	ecdsa := testCost(hashBased1, 5, 30)
+	ecdsa.ECDSA = true
+	sizes := []store.Size{size(2465, testCost("", 90, 800)), size(89, testCost("", 4, 70)), size(65, ecdsa)}
+	names := func(rows []schemeCost) string {
+		var all []string
+		for _, r := range rows {
+			all = append(all, r.Name)
+		}
+		return strings.Join(all, " ")
+	}
+	rows := schemeCosts(schemes, sizes)
+	if got := names(rows); got != "ML-DSA-44 SPHINCS+ WOTS LMS ECDSA" {
+		t.Fatalf("got %s", got)
+	}
+	if want := (schemeCost{aa.MLDSA44, "2,420 to 3,040", "/operations?outcome=included&scheme=ML-DSA-44", 40, 900}); rows[0] != want {
+		t.Errorf("got %+v, want %+v", rows[0], want)
+	}
+	if want := (schemeCost{"ECDSA", "65", "/operations?outcome=included&size=65", 5, 30}); rows[4] != want {
+		t.Errorf("got %+v, want %+v", rows[4], want)
+	}
+	if rows[1].Href != "/operations?outcome=included&scheme=SPHINCS%2B" {
+		t.Errorf("link %s", rows[1].Href)
+	}
+	sizes[2].ECDSA = false
+	if got := names(schemeCosts(schemes[:3], sizes)); got != "ML-DSA-44 LMS Other" {
+		t.Errorf("got %s", got)
+	}
+	if got := schemeCosts(nil, nil); len(got) != 0 {
+		t.Errorf("got %+v", got)
+	}
+}
+
 func TestPrecompiles(t *testing.T) {
 	called := store.Op{ValidationCalls: []aa.CallStat{{To: mldsa}}}
 	hash := []store.Precompile{{Name: "sha256", Least: 388, Most: 568}}

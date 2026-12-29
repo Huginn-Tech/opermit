@@ -133,6 +133,8 @@ html:not(.js) .picture { display: none; }
 .ends .copy { height: 30px; margin: 0; }
 
 /* Validation: the lanes are in charts.css */
+.figs.six h2:has(small) { display: flex; justify-content: space-between; gap: 8px; width: auto; white-space: nowrap; }
+.figs.six h2 small { font: inherit; font-weight: 400; }
 .sizes th:nth-child(1) { width: 100px; }
 .sizes th:nth-child(2) { width: 226px; }
 .sizes th:nth-child(3) { width: 90px; }
@@ -174,8 +176,11 @@ html:not(.js) .picture { display: none; }
   .sizes :is(th, td):nth-child(8) { display: none; }
 }
 @media (min-width: 1101px) and (max-width: 1240px) {
-  .figs.six { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .figs.six { grid-auto-flow: row; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .figs.six > div { grid-column: span 2; }
+  .figs.six > div:is(:last-child:nth-child(3n + 2), :nth-last-child(2):nth-child(3n + 1)) { grid-column: span 3; }
 }
+@media (min-width: 768px) and (max-width: 1240px) { .figs.six > div:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } }
 /* five cards beside each other have no room for their names */
 @media (min-width: 1101px) and (max-width: 1199px) {
   .figs.totals { grid-template-columns: repeat(6, minmax(0, 1fr)); }

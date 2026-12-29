@@ -55,6 +55,10 @@ func medianOf(gas string) string {
 
 var median = medianOf(validationGas)
 
+// ecdsa is true when a precompile for ECDSA checked a signature. The column is
+// null when the validation made no calls.
+const ecdsa = `coalesce(o.validation_calls @? '$[*] ? (@.name == "ecrecover" || @.name == "p256verify")', false)`
+
 // Days is how many days the figures look back, today included.
 const Days = 14
 
@@ -156,6 +160,7 @@ type Cost struct {
 	Verifier          string // empty when none or several checked the signatures
 	Scheme            string // when it accepted all of them
 	OwnCode           bool   // the accounts' own code checked all of them
+	ECDSA             bool   // none has a scheme, and a precompile for ECDSA checked each
 	Ops, Accounts     int
 	Low, Median, High int64
 	Gas               float64 // sum of the validation gas
@@ -194,6 +199,7 @@ func (db *DB) Sizes(ctx context.Context, f Filter) ([]Size, error) {
 with g as (
 	select grouping(o.verifier) = 1 whole, o.signature_bytes bytes, o.verifier,
 	       case when count(o.scheme) = count(*) and min(o.scheme) = max(o.scheme) then min(o.scheme) end scheme,
+	       coalesce(bool_and(o.scheme is null and `+ecdsa+`), false) ecdsa,
 	       count(*) ops, count(distinct o.sender) accounts, `+median+` median,
 	       count(v.gas) = count(*) checked, `+medianOf(`v.gas`)+` inside, `+medianOf(validationGas+` - v.gas`)+` outside,
 	       coalesce(sum(`+validationGas+`), 0)::float8 gas, max(b.block_number) latest,
@@ -208,7 +214,7 @@ with g as (
 ), ranked as (
 	select *, dense_rank() over (order by used desc, bytes) place from sized
 )
-select bytes, whole, coalesce(verifier, ''), coalesce(scheme, ''), ops::int, accounts::int, median,
+select bytes, whole, coalesce(verifier, ''), coalesce(scheme, ''), ecdsa, ops::int, accounts::int, median,
        case when checked then inside else 0 end, case when checked then outside else 0 end,
        gas, coalesce(100 * gas / nullif(total, 0), 0)::float8, low, high, latest
 from ranked where place <= 100 order by place, whole desc`, args...)
@@ -222,7 +228,7 @@ from ranked where place <= 100 order by place, whole desc`, args...)
 	var bytes int
 	var whole bool
 	var c Cost
-	_, err = pgx.ForEachRow(rows, []any{&bytes, &whole, &c.Verifier, &c.Scheme, &c.Ops, &c.Accounts, &c.Median,
+	_, err = pgx.ForEachRow(rows, []any{&bytes, &whole, &c.Verifier, &c.Scheme, &c.ECDSA, &c.Ops, &c.Accounts, &c.Median,
 		&c.InVerifier, &c.InAccount, &c.Gas, &c.Share, &c.Low, &c.High, &block}, func() error {
 		blocks = append(blocks, block)
 		if whole {
@@ -332,7 +338,6 @@ func (c *Cost) add(p Precompile) {
 // Totals sums up the included operations over all signature sizes.
 type Totals struct {
 	Accounts int
-	Several  int   // of them, with signatures of more than one size
 	Sizes    int   // how many there are
 	Median   int64 // validation gas
 }
@@ -340,9 +345,8 @@ type Totals struct {
 func (db *DB) Totals(ctx context.Context) (Totals, error) {
 	var t Totals
 	err := db.site.QueryRow(ctx, `
-select count(distinct o.sender), count(distinct o.signature_bytes), `+median+`,
-       (select count(*) from (select from ops o where `+included+` group by o.sender having min(o.signature_bytes) < max(o.signature_bytes)) x)
-from ops o where `+included).Scan(&t.Accounts, &t.Sizes, &t.Median, &t.Several)
+select count(distinct o.sender), count(distinct o.signature_bytes), `+median+`
+from ops o where `+included).Scan(&t.Accounts, &t.Sizes, &t.Median)
 	return t, err
 }
 
@@ -352,12 +356,14 @@ type Scheme struct {
 	Ops, Accounts int
 	Median        int64
 	Gas           float64
+	Low, High     int // signature bytes
 }
 
 // Schemes returns the sum of all schemes, and then each, most used first.
 func (db *DB) Schemes(ctx context.Context) ([]Scheme, error) {
 	rows, err := db.site.Query(ctx, `
-select coalesce(o.scheme, ''), count(*)::int, count(distinct o.sender)::int, `+median+`, coalesce(sum(`+validationGas+`), 0)::float8
+select coalesce(o.scheme, ''), count(*)::int, count(distinct o.sender)::int, `+median+`, coalesce(sum(`+validationGas+`), 0)::float8,
+       coalesce(min(o.signature_bytes), 0), coalesce(max(o.signature_bytes), 0)
 from ops o where o.scheme is not null and `+included+`
 group by grouping sets ((), (o.scheme)) order by grouping(o.scheme) desc, 2 desc, 1`)
 	if err != nil {
@@ -538,7 +544,7 @@ func (db *DB) Hours(ctx context.Context) ([]Hour, error) {
 select date_trunc('hour', b.block_time, 'utc'), count(*)::int,
        count(*) filter (where o.outcome = 'failed')::int, count(*) filter (where o.outcome = 'reverted')::int,
        count(o.scheme) filter (where o.outcome not in ('failed', 'reverted'))::int,
-       coalesce(bool_or(o.scheme is null and (o.signature_bytes > 200 or not o.validation_calls @? '$[*] ? (@.name == "ecrecover" || @.name == "p256verify")'))
+       coalesce(bool_or(o.scheme is null and (o.signature_bytes > 200 or not `+ecdsa+`))
          filter (where o.outcome not in ('failed', 'reverted')), false), b.block_time > $2
 from ops o join bundles b using (tx_hash) where b.block_time >= $1 group by 1, 7 order by 1`, db.firstDay(), db.now().Add(-24*time.Hour))
 	if err != nil {
