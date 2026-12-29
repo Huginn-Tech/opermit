@@ -115,7 +115,7 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 func trySteps(key, by string) []tryStep {
 	return []tryStep{
 		{"key", key, "1,312 bytes"}, {"pay", "Sponsorship", "SponsorPaymaster"}, {"sign", "Signature", "By " + by},
-		{"accept", "Accepted", "Operation hash"}, {"include", "Included", "Block"}, {"final", "Finalized", "Block"},
+		{"accept", "Accepted", "Operation hash"}, {"include", "Included", "Next block"}, {"final", "Finalized", "2 blocks later"},
 	}
 }
 

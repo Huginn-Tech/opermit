@@ -234,4 +234,5 @@
   .try .costs h2 + i { display: none; }
   .try #tokens { right: 6px; font-size: 11px; }
   .try .tabs button { gap: 4px; padding: 0 0 0 5px; }
+  .try .both .says a[href^="/op/"] { display: none; } /* the step Accepted has the link too */
 }

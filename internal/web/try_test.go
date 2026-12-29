@@ -36,6 +36,7 @@ func TestTry(t *testing.T) {
 		`<h1>Live demo</h1>`, `data-kit="` + asset("mldsa44.js"), `src="` + asset("try.js"),
 		`<span data-tip="Median of 4 operations">7,130,001</span>`, `data-fig="call"><span data-tip="Median of 1 operation">1,371,000</span>`, `<rect width="1371000"`,
 		`data-fig="replace"><span class="dim">–</span>`, `id="latest"`, `id="wallet" type="button">Connect wallet</button>`,
+		`<b>Included</b><span class="dim">Next block</span>`, `<b>Finalized</b><span class="dim">2 blocks later</span>`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("no %s in %s", want, page)

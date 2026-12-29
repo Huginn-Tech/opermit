@@ -58,6 +58,8 @@ function clear(card) {
 // What stands on it. show writes only what changed, each in its place.
 
 const words = { run: "In progress", ok: "Done", bad: "Failed" }; // what the mark of a state says, unseen
+const works = { create: "Creating", call: "Calling", replace: "Replacing" }; // on the button of an operation, and in the title
+const title = document.title;
 function sign(name) {
   const el = at("signs").content.querySelector(`[data-name="${name}"]`).firstElementChild.cloneNode(true);
   if (words[name]) {
@@ -112,22 +114,25 @@ function show() {
   put(at("number"), "Key " + number);
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
-  const kept = exists && saved.has(hash);
-  once(at("where"), notice || kept + second, () => whole(notice) || (!kept ? "The private key is only in this page and in the key file you save."
+  const ready = exists && !!file, kept = ready && saved.has(hash);
+  once(at("where"), notice || ready + kept + second, () => whole(notice) || (!ready ? "The private key is only in this page and in the key file you save."
+    : !kept ? "The private key is only in this page. Save the key file to come back to this account."
     : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
-    : ["The private key is only in this page and in the key file. ", link("/developers#start", "Use in code")]));
+    : ["To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
   once(at("file"), !file ? "" : saved.has(hash) ? "saved" : "save",
     () => !file ? "Open key file" : saved.has(hash) ? [sign("saved"), "Key file saved"] : "Save key file");
-  const ready = exists && !!file, { create, call, replace } = cards, mine = ready ? call : create;
+  const { create, call, replace } = cards, mine = ready ? call : create;
   const asking = waiting && cards[busy] && (busy == "replace" ? busy : "next"); // the button of the operation a wallet is asked for
-  put(at("next"), asking == "next" ? "Cancel" : !busy && mine.press || (mine.retry && !busy ? "Try again" : !ready ? "Create account" : called ? "Call again" : "Make a call"));
+  const work = !asking && works[busy];
+  put(get("title"), work ? work + " · Opermit" : title); // seen from another tab
+  put(at("next"), asking == "next" ? "Cancel" : busy != "replace" && work || !busy && mine.press || (mine.retry && !busy ? "Try again" : !ready ? "Create account" : called ? "Call again" : "Make a call"));
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
   // the new one. While a wallet has a request the next step is there.
   const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
-  put(at("replace"), asking == "replace" ? "Cancel" : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
+  put(at("replace"), asking == "replace" ? "Cancel" : busy == "replace" ? work : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
   showWallet();
   for (const id of ["file", "next", "replace", "wallet"]) at(id).classList.toggle("main", id == main);
   at("next").setAttribute("aria-disabled", asking != "next" && (!!busy || lost()));
@@ -175,8 +180,15 @@ function label(kind, by = number) {
 
 function showCard(card) {
   const { el, steps } = card, states = Object.values(steps).map((s) => s.state);
-  put(el.querySelector(".says"), typeof card.says == "string" ? whole(card.says || card.text) : card.says);
-  el.querySelector(".says").classList.toggle("bad", card.failed);
+  // Once it is in a block its page says more. A long reason has the room alone.
+  const line = el.querySelector(".says"), says = typeof card.says == "string" ? whole(card.says || card.text) : card.says;
+  once(line, card.op && says.length < 120 && card.hash, () => {
+    const all = element("span", "");
+    all.append(element("span", ""), ...(line.key ? [" ", link("/op/" + card.hash, "Operation page")] : []));
+    return all;
+  });
+  put(line.firstChild.firstChild, says);
+  line.classList.toggle("bad", card.failed);
   once(el.querySelector(".acts"), card.badge, () => card.badge ? sign(card.badge) : "");
   const mark = states.includes("bad") ? "bad" : steps.include.state == "ok" ? "ok" : busy == el.dataset.card || states.includes("run") ? "run" : "";
   once(get(`[data-tab=${el.dataset.card}] i`), mark, () => mark ? sign(mark) : "");
@@ -924,15 +936,13 @@ async function follow(kind) {
     }
     if (card.op && op?.finalized) {
       done(card, "final", upTo(op));
-      const [usdc, usdt] = kind == "call" && op.call?.to?.includes(router) ? await funds().catch(() => []) : [];
+      const held = await holdings(op);
       if (card.hash != id) return;
       if (!card.began) { // sent before this page was opened
         card.steps.final.time = "";
         return show();
       }
-      const took = time(Date.now() - card.began);
-      card.says = (second ? `Finalized ${took} after the approval. ` : `Finalized after ${took}. `) +
-        { create: "The account exists. A paymaster paid the fee.", call: `${usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT` : card.steps.key.name + " signed"}. Validation took ${num(op.validationGas)} gas.`, replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.` }[kind];
+      card.says = ended(kind, "Finalized", Date.now() - card.began, held);
       show();
       return say(card.says);
     }
@@ -944,12 +954,24 @@ async function follow(kind) {
   }
 }
 
+// holdings are the tokens of the account after a swap.
+const holdings = async (op) => op.call?.to?.includes(router) ? funds().catch(() => []) : [];
+
+// ended says what an operation has done, once it is in a block and once it is final.
+function ended(kind, word, ms, [usdc, usdt]) {
+  return `${word} ${second ? time(ms) + " after the approval" : "after " + time(ms)}. ` + {
+    create: "The account exists. A paymaster paid the fee.",
+    call: usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT.` : cards.call.steps.key.name + " signed.",
+    replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.`,
+  }[kind];
+}
+
 const inBlock = (op) => ["Block ", link("/block/" + op.blockNumber, num(op.blockNumber))];
 // the last final block, as far as this page knows
 const upTo = (op) => "Up to block " + num(Math.max(state.finalized, op.blockNumber));
 
 function included(kind, op) {
-  const card = cards[kind];
+  const card = cards[kind], took = Date.now() - card.began;
   card.badge = "success";
   exists = true;
   if (kind == "replace") {
@@ -958,10 +980,12 @@ function included(kind, op) {
     if (cards.call.retry) clear(cards.call); // signed by the key before
   }
   measure(kind, op.actualGasUsed);
-  if (kind == "call") {
-    called = true;
-    funds().catch(() => {}); // read again when it is final
-  }
+  if (kind == "call") called = true;
+  holdings(op).then((held) => { // and again when it is final
+    if (card.op != op || card.steps.final.state == "ok") return;
+    card.says = ended(kind, "Included", took, held);
+    show();
+  });
   if (op.blockNumber > state.head) poll(); // so that the latest block is not an earlier one
   busy = "";
   done(card, "include", inBlock(op));
