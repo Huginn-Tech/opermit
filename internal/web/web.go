@@ -265,6 +265,7 @@ type page struct {
 	// Description is what a search result and the preview of a link say.
 	// Without one it is that of the site.
 	Description string
+	Preview     string // title of that preview, where it is not Title
 
 	// Status is the one the figures in Data were loaded with: the script
 	// compares it with the latest. Render loads it when a page has no figures.

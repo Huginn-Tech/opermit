@@ -113,7 +113,7 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	}
 	json.Unmarshal(p.UserOp, &p.Fields)
 	s.render(w, r, http.StatusOK, "op", page{
-		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "User operations", Description: p.Description(), Data: p, Status: status,
+		Title: "Operation " + short(p.Hash) + " · Opermit", Heading: "User operation", Menu: "User operations", Description: p.Description(), Preview: p.Preview(), Data: p, Status: status,
 	})
 }
 
@@ -146,6 +146,16 @@ func (p opPage) Description() string {
 		said = append(said, plain(s))
 	}
 	return strings.Join(said, " ")
+}
+
+// Preview is the title of that preview: the function called, where Description
+// names it too. Sending an amount is none, and its words would read as a payment
+// to the hash behind them.
+func (p opPage) Preview() string {
+	if p.Block > p.finalized || p.Call == nil || aa.Function(p.Call.Selector) == "" {
+		return ""
+	}
+	return aa.Function(p.Call.Selector) + " " + short(p.Hash) + " · Opermit"
 }
 
 // signed is the signature in words.

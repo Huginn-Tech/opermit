@@ -330,6 +330,48 @@ func TestDescription(t *testing.T) {
 	}
 }
 
+// A shared link names the function that was called, and nothing a contract or an
+// account has written.
+func TestPreview(t *testing.T) {
+	const evil = `"><script>x</script>`
+	s, _ := newServer(t, accept)
+	s.handler()
+	for name, c := range map[string]struct {
+		call  *aa.Call
+		block int64
+		want  string
+	}{
+		"one call":         {&aa.Call{Kind: "call", To: []string{kUSDT}, Selector: "0xa9059cbb"}, 5, "transfer 0x1111…1111 · Opermit"},
+		"several calls":    {&aa.Call{Kind: "batch", To: []string{kUSDT, router}, Count: 2, Main: router, Selector: "0x38ed1739"}, 5, "swapExactTokensForTokens 0x1111…1111 · Opermit"},
+		"own function":     {&aa.Call{Kind: "own", Selector: "0xb67c23c3"}, 5, "replaceKeys 0x1111…1111 · Opermit"},
+		"an amount sent":   {&aa.Call{Kind: "send", To: []string{router}, Value: "5"}, 5, ""},
+		"last one sends":   {&aa.Call{Kind: "batch", To: []string{kUSDT, router}, Count: 2, Value: "5"}, 5, ""},
+		"unknown selector": {&aa.Call{Kind: "call", To: []string{router}, Selector: "0x12345678"}, 5, ""},
+		"no call":          {&aa.Call{Kind: "none"}, 5, ""},
+		"a message":        {&aa.Call{Kind: "call", To: []string{identity}, Selector: "0x5369676e"}, 5, ""},
+		"call not known":   {nil, 5, ""},
+		"not final":        {&aa.Call{Kind: "call", To: []string{kUSDT}, Selector: "0xa9059cbb"}, 6, ""},
+		"markup":           {&aa.Call{Kind: "call", To: []string{evil}, Selector: evil}, 5, ""},
+	} {
+		p := opPage{Op: store.Op{Hash: "0x" + strings.Repeat("1", 64), Sender: someone, Block: c.block, Call: c.call}, finalized: 5}
+		if got := p.Preview(); got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	for want, p := range map[string]page{
+		`<meta property="og:title" content="Operation 0x1 · Opermit">`:                 {Title: "Operation 0x1 · Opermit"},
+		`<meta property="og:title" content="transfer 0x1 · Opermit">`:                  {Title: "Operation 0x1 · Opermit", Preview: "transfer 0x1 · Opermit"},
+		`<meta property="og:title" content="&#34;&gt;&lt;script&gt;x&lt;/script&gt;">`: {Title: "a", Preview: evil},
+	} {
+		p.Data, p.Status = waitPage{Hash: "0x1"}, store.Status{Head: 9, Time: time.Now()}
+		rec := httptest.NewRecorder()
+		s.render(rec, httptest.NewRequest("GET", "/op/0x1", nil), 200, "pending", p)
+		if body := rec.Body.String(); !strings.Contains(body, want) || !strings.Contains(body, "<title>"+p.Title+"</title>") {
+			t.Errorf("no %s", want)
+		}
+	}
+}
+
 // A whole hash leads to the page of its kind, whichever address it was put
 // into, in one step.
 func TestHashes(t *testing.T) {
