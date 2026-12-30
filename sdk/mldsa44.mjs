@@ -1,5 +1,5 @@
 // ERC-4337 accounts controlled by an ML-DSA-44 key (FIPS 204) on QMS, for viem.
-// The contracts are in contracts/src, the same in Go is in account/. Apache-2.0.
+// From https://github.com/Huginn-Tech/opermit (Apache-2.0): contracts in contracts/src, the same in Go in account/.
 //
 //   const file = keyFile({ key: generate() }); // to be saved: it holds the secret
 //   const account = await toAccount(client, file);

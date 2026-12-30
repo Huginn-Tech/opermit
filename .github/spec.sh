@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs the public ERC-4337 bundler tests against a build of Opermit, on a chain of its own.
-#   OPERMIT         the binary
+#   OPERMIT       the binary
 #   DATABASE_URL  an empty PostgreSQL database
 #   SUITE         github.com/eth-infinitism/bundler-spec-tests with its submodules, and in it EntryPoint.hex, the creation code of the EntryPoint v0.7
 #   PYTHON        an interpreter with the packages of the suite

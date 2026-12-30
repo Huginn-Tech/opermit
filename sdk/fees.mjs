@@ -1,5 +1,5 @@
 // What a viem or permissionless client of any account needs to use Opermit: the chain and the sponsored price.
-// Apache-2.0.
+// From https://github.com/Huginn-Tech/opermit. Apache-2.0.
 import { defineChain } from 'viem';
 import { getBlock } from 'viem/actions';
 

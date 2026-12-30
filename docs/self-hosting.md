@@ -6,7 +6,7 @@ The [README](../README.md#self-hosting) has the three commands that start the in
 
 Use an archive node with the `debug` namespace enabled; the public RPC does not offer `debug`. For reth that is `--http.api=eth,net,web3,debug`, without `--full`. The bundler also needs the `erc7562Tracer`, which current versions of reth and geth include.
 
-If the node runs from the QMS compose file, add `debug` to its `--http.api` and leave its port on `127.0.0.1`. Set `RPC_URL=http://reth:8545` in `.env`, then connect the indexer and the bundler to the node's network in `compose.override.yaml`:
+If the node runs from the [QMS compose file](https://github.com/qmsfinance/qms-testnet/blob/main/compose.yaml), add `debug` to its `--http.api` and leave its port on `127.0.0.1`. Set `RPC_URL=http://reth:8545` in `.env`, then connect the indexer and the bundler to the node's network in `compose.override.yaml`:
 
 ```yaml
 services:

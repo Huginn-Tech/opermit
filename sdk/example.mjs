@@ -20,7 +20,8 @@ const bundler = createBundlerClient({
   userOperation: { estimateFeesPerGas: sponsoredFees },
 });
 
-const hash = await bundler.sendUserOperation({ calls: [{ to: account.address }] });
+const hash = await bundler.sendUserOperation({ calls: [{ to: account.address }] })
+  .catch(e => { console.error(e.details || e, e.url ?? ''); process.exit(1); });
 console.log(`https://opermit.huginn.tech/op/${hash}`);
 
 const { success, actualGasUsed } = await bundler.waitForUserOperationReceipt({ hash });

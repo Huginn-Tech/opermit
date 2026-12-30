@@ -7,7 +7,7 @@ ERC-4337 infrastructure for QMS Testnet: a bundler, gas sponsorship, an ML-DSA-4
 
 [Website](https://opermit.huginn.tech) · [Live demo](https://opermit.huginn.tech/try) · [Developers](https://opermit.huginn.tech/developers) · [API](https://opermit.huginn.tech/api) · [Simulate](https://opermit.huginn.tech/simulate)
 
-[![A user operation on Opermit](.github/operation.png)](https://opermit.huginn.tech/op/0x28993ba01ec0f21afdcdb8ed82550b5ff68a94e11d017ae742d475ff8ad4c587)
+<a href="https://opermit.huginn.tech/op/0x28993ba01ec0f21afdcdb8ed82550b5ff68a94e11d017ae742d475ff8ad4c587"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/operation-dark.png"><img alt="A user operation on Opermit" src=".github/operation.png"></picture></a>
 
 ## Endpoints
 
@@ -30,14 +30,14 @@ curl https://opermit.huginn.tech/rpc -H 'content-type: application/json' \
 {"id":1,"jsonrpc":"2.0","result":["0x0000000071727De22E5E9d8BAf0edAc6f37da032"]}
 ```
 
-The [API reference](https://opermit.huginn.tech/api) describes every method and endpoint. Your own EntryPoint v0.7 account can use the bundler and the paymaster: the [Developers](https://opermit.huginn.tech/developers#account) page lists the requirements and checks the account against them.
+The [API reference](https://opermit.huginn.tech/api) describes every method and endpoint. Your own EntryPoint v0.7 account can use the bundler and the paymaster: the [Developers](https://opermit.huginn.tech/developers#account) page lists the requirements and checks the account against them. With viem, [`sdk/fees.mjs`](sdk/fees.mjs) has the chain and the fees of a sponsored operation.
 
 ## Features
 
 - The bundler allows 12,000,000 gas for validation. Checking ML-DSA-44 in contract code takes [1.2M to 5.8M](https://opermit.huginn.tech/validation) on QMS, and public ERC-4337 mempool rules stop at 500,000.
 - It [passes](https://github.com/Huginn-Tech/opermit/actions/workflows/spec.yml?query=branch%3Amain) 170 of the public [bundler tests](https://github.com/eth-infinitism/bundler-spec-tests/tree/releases/v0.7) for EntryPoint v0.7.
-- The paymaster sponsors any EntryPoint v0.7 account through ERC-7677, within a daily budget. [This one](https://opermit.huginn.tech/op/0x8d58c338f837107ba839278183271bcf729f794b05717364beddf746e1f7586c) uses an LMS key.
-- The smart account is controlled by an ML-DSA-44 key, alone or [together with an ECDSA key](https://opermit.huginn.tech/op/0x0859c4696700489d01d5d636b4fb48894218a58c5659d4ce5a3b0dfbb181cbf2). It also works [without this bundler and paymaster](https://opermit.huginn.tech/op/0xd1c9ecca7c5fa1abaa6c7cdf7f9a93d2520c0fe1dd4a962c2bf53dca45923f77).
+- The paymaster sponsors any EntryPoint v0.7 account through ERC-7677, for example [one with an LMS key](https://opermit.huginn.tech/op/0x8d58c338f837107ba839278183271bcf729f794b05717364beddf746e1f7586c), within a daily budget.
+- The smart account is controlled by an ML-DSA-44 key, alone or [with an ECDSA key in a hybrid signature](https://opermit.huginn.tech/op/0x0859c4696700489d01d5d636b4fb48894218a58c5659d4ce5a3b0dfbb181cbf2). It also works [without this bundler and paymaster](https://opermit.huginn.tech/op/0xd1c9ecca7c5fa1abaa6c7cdf7f9a93d2520c0fe1dd4a962c2bf53dca45923f77).
 - Its key can be [replaced](https://opermit.huginn.tech/op/0x3c8e1066919d65b33769402eb3dbbe8e47f2ef5bea19e6d62937c1099862a4d6) without changing the address. A recovery key can replace a lost one [after two days](https://opermit.huginn.tech/op/0xe0fed0a54d8056e447b6df66259612e7b176285152c51be1ee48d2ed1c54a173).
 - The index covers the user operations of every EntryPoint on the chain, with their outcome, failure reason, fee payer, signature scheme and validation gas.
 
@@ -57,7 +57,44 @@ opermit-account send --wait key.json
 
 If something fails, `opermit-account doctor key.json` says what is missing. `opermit-account help` lists all commands.
 
-A recovery key can replace a lost key. Create one and set it with `rotate`, which also replaces the account's key:
+### JavaScript
+
+`sdk/mldsa44.mjs` implements the same account for [viem](https://viem.sh). The example creates a new one and sends its first call. It requires Node.js 20.19 or later:
+
+```
+git clone https://github.com/Huginn-Tech/opermit
+cd opermit/sdk
+npm ci
+node example.mjs
+```
+
+The key file is `key.json`. To call from an account of the [Live demo](https://opermit.huginn.tech/try), save its key file under this name first.
+
+To keep the key in an HSM or KMS, pass a signer: `{ publicKey, sign }` to `toAccount`, or a `crypto.Signer` to `account.KeyOf` in Go. `sdk/openssl.mjs` is an example that signs with OpenSSL 3.5.
+
+A wallet can hold the second key of a new account. Every operation then needs both signatures, and the wallet signs the 32-byte hash of the operation:
+
+```js
+const signMessage = ({ message }) =>
+  provider.request({ method: 'personal_sign', params: [message.raw, address] });
+const key = { ...generate(), ecdsa: { address, signMessage } };
+const file = keyFile({ key }); // holds the ML-DSA-44 key: save it before the first operation
+const account = await toAccount(client, file, key);
+```
+
+`provider` is the wallet's EIP-1193 provider. For an existing key file, such as one from the Live demo:
+
+```js
+const file = readKeyFile(text); // the content of the key file
+const key = { ...fromSeed(hexToBytes(`0x${file.mldsaSeed}`)), ecdsa: { address, signMessage } };
+const account = await toAccount(client, file, key);
+```
+
+`hexToBytes` is viem's. The wallet's `address` is the one in `file.ecdsa`.
+
+## Recovery
+
+A recovery key can replace a lost key. Create one and set it with `opermit-account rotate`, which also replaces the account's key:
 
 ```
 opermit-account new recovery.json
@@ -72,33 +109,11 @@ If you lose the key, run this once to start the recovery and again after two day
 opermit-account recover 0xACCOUNT recovery.json recovered.json
 ```
 
-During those two days `rotate` with the current key cancels the recovery.
-
-### JavaScript
-
-`sdk/mldsa44.mjs` implements the same account for [viem](https://viem.sh). The example creates a new one and sends its first call. It requires Node.js 20.19 or later:
-
-```
-git clone https://github.com/Huginn-Tech/opermit
-cd opermit/sdk
-npm ci
-node example.mjs
-```
-
-To keep the key in an HSM or KMS, pass a signer: `{ publicKey, sign }` to `toAccount`, or a `crypto.Signer` to the Go package `account`. `sdk/openssl.mjs` is an example that signs with OpenSSL 3.5.
-
-A wallet can hold the second key of a new account. Every operation then needs both signatures, and the wallet signs the 32-byte hash of the operation:
-
-```js
-const signMessage = ({ message }) => provider.request({ method: 'personal_sign', params: [message.raw, address] });
-const key = { ...generate(), ecdsa: { address, signMessage } };
-const file = keyFile({ key }); // the wallet is named in it, its key is not
-const account = await toAccount(client, file, key);
-```
+Until the recovery is finished, `rotate` with the current key cancels it.
 
 ## Self-hosting
 
-You need an archive node with the `debug` namespace enabled. In a clone of this repository, run:
+You need a QMS archive node with the `debug` namespace enabled; [docs/self-hosting.md](docs/self-hosting.md#node) says how to enable it in the QMS compose file. In a clone of this repository, run:
 
 ```
 (umask 077; echo DB_PASSWORD=$(openssl rand -hex 24) > .env)
