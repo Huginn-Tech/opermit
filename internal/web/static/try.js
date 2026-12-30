@@ -23,7 +23,7 @@ let busy = "";        // the operation at work: create, call or replace, or read
 let notice = "";      // stands in place of the line about the key
 let wrong = false;    // the notice is about a mistake
 const held = new Map();  // every key of this page by its hash: a replacement can be included after its reply was lost
-const saved = new Set(); // hashes of the keys that are in a file
+const saved = new Map(); // how each key was kept, "saved" or "copied", by its hash
 const made = new Set();  // hashes of the keys this page made
 const used = new Set();  // hashes of the keys an operation was sent with
 
@@ -41,8 +41,13 @@ const fine = matchMedia("(pointer: fine)");
 // A browser inside another app, such as X, downloads nothing: a link to a file does
 // nothing there, or opens the file in place of this page. The key file goes to the
 // share sheet instead, which can save it, or to the clipboard where there is none.
-const inApp = /; wv\)|AppleWebKit\/(?!.*Safari\/)/.test(navigator.userAgent);
-let shares = inApp && !!navigator.canShare?.({ files: [keyFile("{}", "key.json")] });
+// Most of them name no browser version. Telegram calls itself Safari on iOS, where the
+// message handlers give it away, and Chrome on Android, where the engine of an app has
+// no Web Share: it adds a share function itself.
+const agent = navigator.userAgent;
+let shares = false;
+try { shares = navigator.canShare({ files: [keyFile("{}", "key.json")] }); } catch {}
+const inApp = /; wv\)|Gecko\) Mobile|AppleWebKit\/(?!.*Safari\/)/.test(agent) || shares && !!window.webkit?.messageHandlers || /Android/.test(agent) && !("share" in Navigator.prototype);
 const copies = () => inApp && !shares;
 const seen = new Set();  // hashes of the next keys whose file the visitor has found
 
@@ -56,7 +61,7 @@ const cards = Object.fromEntries(all("[data-card]").map((el) => [el.dataset.card
 }]));
 
 function clear(card) {
-  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null, press: "", kept: null, asks: null, shown: "", before: {}, other: false });
+  Object.assign(card, { says: "", failed: false, badge: "", hash: "", op: null, sent: null, next: null, began: 0, retry: null, press: "", kept: null, asks: null, shown: "", before: {}, other: false, hands: "" });
   for (const step of Object.values(card.steps)) Object.assign(step, { state: "wait", value: "", time: "", since: 0 });
   wipe(drawing(card));
 }
@@ -120,15 +125,15 @@ function show() {
   put(at("number"), "Key " + number);
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
-  const ready = exists && !!file, kept = ready && saved.has(hash);
-  once(at("where"), notice || ready + kept + second + copies(), () => whole(notice) || (!ready ? copies() ? "This browser cannot save files. Open this page in Chrome or Safari to keep a key file."
+  const ready = exists && !!file, how = saved.get(hash), kept = ready && how;
+  once(at("where"), notice || [ready, kept, second, copies()].join(), () => whole(notice) || (!ready ? copies() ? "This browser cannot save files. Open this page in Chrome or Safari to keep a key file."
       : "The private key is only in this page and in the key file you save."
     : !kept ? `The private key is only in this page. ${copies() ? "Copy" : "Save"} the key file to come back to this account.`
     : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
-    : [copies() ? "To come back to this account, save the copied text as a .json file. " : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
+    : [how == "copied" ? "To come back to this account, save the copied text as a .json file. " : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
-  once(at("file"), !file ? "" : (saved.has(hash) ? "saved" : "save") + copies(),
-    () => !file ? "Open key file" : saved.has(hash) ? [sign("saved"), copies() ? "Key file copied" : "Key file saved"] : copies() ? "Copy key file" : "Save key file");
+  once(at("file"), !file ? "" : how || "save" + copies(),
+    () => !file ? "Open key file" : how ? [sign("saved"), "Key file " + how] : copies() ? "Copy key file" : "Save key file");
   const { create, call, replace } = cards, mine = ready ? call : create;
   const asking = waiting && cards[busy] && (busy == "replace" ? busy : "next"); // the button of the operation a wallet is asked for
   const work = !asking && works[busy];
@@ -137,7 +142,7 @@ function show() {
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
   // the new one. While a wallet has a request the next step is there.
-  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && saved.has(hash)) && !(create.retry && !busy) ? "file"
+  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && how) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
   put(at("replace"), asking == "replace" ? "Cancel" : busy == "replace" ? work : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
   showWallet();
@@ -357,47 +362,47 @@ function rest(kind, id, { says, press, value }) {
   say(says);
 }
 
-// The next key is in a file before it is in use. No browser tells a page whether
-// it stored a file, so the visitor looks for it, and only then presses Continue. A
-// share sheet and the clipboard do tell, and open only right after a press.
-const goOn = () => !inApp ? "Continue" : `${copies() ? "Copy" : "Save"} key ${number + 1}`;
-function hand(next) {
+// The next key is kept somewhere before it is in use. No browser tells a page
+// whether it stored a file, a share sheet can copy as well, and a copied text is gone
+// with the next copy: so the visitor looks for it, and only then presses Continue.
+// A share sheet and the clipboard open only right after a press.
+function hand(next, kept = !inApp) {
   const card = cards.replace, n = number + 1;
-  const ready = (says, retry) => {
+  const ready = (press, says, retry) => {
     Object.assign(card.steps.key, { state: "wait", time: "" });
-    Object.assign(card, { says, press: goOn(), retry });
+    Object.assign(card, { says, press, retry, hands: next });
     busy = "";
     show();
     say(says.textContent ?? says);
   };
-  if (inApp) {
+  const keep = async () => {
+    const { retry } = card;
+    if (await save(next, n) && inApp && !busy && !lost() && card.retry == retry) hand(next, true); // else something happened in the meantime
+  };
+  if (!kept) {
+    saved.delete(next);
+    const what = `${copies() ? "Copy" : "Save"} key ${n}`;
     turn("replace"); // a double tap is not meant for what the button says now
-    return ready(`${goOn()} first. Then it replaces key ${number}.`, async function press() {
-      turn("replace");
-      const done = await save(next, n);
-      if (busy || lost() || card.retry != press) return; // something else happened in the meantime
-      if (!done) return hand(next);
-      seen.add(next);
-      run("replace");
-    });
+    return ready(what, `${what} first. Then it replaces key ${number}.`, keep);
   }
-  const name = element("a", fileName(n, next), { href: "#", className: "lk" });
-  name.addEventListener("click", (e) => {
+  if (!inApp) save(next, n);
+  const copied = saved.get(next) == "copied";
+  const again = element("a", !inApp ? fileName(n, next) : copied ? "Copy it again" : "Save it again", { href: "#", className: "lk" });
+  again.addEventListener("click", (e) => {
     e.preventDefault();
-    save(next, n);
+    keep();
   });
-  save(next, n);
-  const says = element("span", `Key ${n} downloads as `);
-  says.append(name, ". If it is in your downloads, press Continue. If not, press its name.");
+  const says = element("span", !inApp ? `Key ${n} downloads as ` : `Key ${n} is ${copied ? "copied. Paste it into a note or a file" : "saved. Check that the file is there"}, then press Continue. `);
+  says.append(again, inApp ? "" : ". If it is in your downloads, press Continue. If not, press its name.");
   let last = Date.now();
-  const retry = () => {
+  ready("Continue", says, () => {
     const soon = Date.now() - last < 1000; // a double click or a held key is still the press before
     last = Date.now();
     if (soon) return;
+    if (!saved.has(next)) return hand(next); // another key was copied since
     seen.add(next);
     run("replace");
-  };
-  ready(says, retry);
+  });
 }
 
 // The wallet. It is asked for addresses and for signatures of hashes, and only
@@ -546,7 +551,7 @@ function disconnect() {
   reselect.add(wallet.provider); // else the same address comes back without a question
   unwatch();
   wallet = null;
-  for (const card of Object.values(cards)) if (card.press && card.press != goOn()) clear(card); // it waited for that wallet
+  for (const card of Object.values(cards)) if (card.press && !card.hands) clear(card); // it waited for that wallet
   seen.clear(); // the next key is handed over again
   if (file && second && !exists && !used.has(hash)) forget();
   idle();
@@ -798,7 +803,7 @@ async function run(kind) {
   // the wallet stays the same.
   const kept = card.kept?.of == hash && card.kept.number == number ? card.kept : null;
   let request = kept && Date.now() - kept.at < fresh ? kept.request : null;
-  if (kept) Object.assign(card, { says: "", failed: false, retry: null, press: "" });
+  if (kept) Object.assign(card, { says: "", failed: false, retry: null, press: "", hands: "" });
   else clear(card);
   if (kind == "call" && !request) card.text = called ? "Swaps between kUSDC and kUSDT." : firstCall; // until its data says more
   card.began = Date.now();
@@ -806,7 +811,7 @@ async function run(kind) {
   label(kind);
   [busy, notice, wrong] = [kind, "", false];
   open(kind);
-  if (kind == "call" && cards.replace.press == goOn()) clear(cards.replace); // its file is handed over again
+  if (kind == "call" && cards.replace.hands) clear(cards.replace); // its file is handed over again
   bring(get(".mine .acts"), "start");
   let id = request ? "sign" : "key", key = null, next = hash;
   try {
@@ -993,7 +998,7 @@ function ended(kind, word, ms, [usdc, usdt]) {
   return `${word} ${second ? time(ms) + " after the approval" : "after " + time(ms)}. ` + {
     create: "The account exists. A paymaster paid the fee.",
     call: usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT.` : cards.call.steps.key.name + " signed.",
-    replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${copies() ? "the file you copied" : fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.`,
+    replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${saved.get(hash) == "copied" ? "the text you copied" : fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.`,
   }[kind];
 }
 
@@ -1118,37 +1123,57 @@ function present(kind, op, by) {
 // With a piece of the key's hash no two keys have files of one name.
 const fileName = (n, id) => `opermit-${address.slice(0, 10)}-key-${n}-${id.slice(2, 6)}.json`;
 function keyFile(text, name) { return new File([text], name, { type: "application/json" }); }
-let misses = 0; // of the share sheet, one after the other: some never open, or never answer
+let sheet = 0, closed = 0; // since when the share sheet is open, and how often in a row it was closed for nothing
 async function save(id = hash, n = number) {
-  const text = JSON.stringify(held.get(id), null, 2) + "\n", chosen = keyFile(text, fileName(n, id)), copy = copies(), press = goOn();
+  if (sheet && Date.now() - sheet < 2000) return false; // it is about to open
+  if (sheet) shares = false; // it would cover the page: whoever can press has none
+  const text = JSON.stringify(held.get(id), null, 2) + "\n", chosen = keyFile(text, fileName(n, id)), copy = copies();
   try {
     if (copy) await clip(text);
-    else if (inApp) await navigator.share({ files: [chosen] });
-    else {
+    else if (inApp) {
+      sheet = Date.now();
+      try { await navigator.share({ files: [chosen] }); } finally { sheet = 0; }
+    } else {
       const url = URL.createObjectURL(chosen);
       element("a", "", { href: url, download: chosen.name }).click();
       setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
   } catch (error) {
     if (copy) tell("This browser cannot save or copy the key file. Open this page in Chrome or Safari.", true);
-    else if (++misses > 1 || !/AbortError|InvalidStateError/.test(error.name)) shares = false; // the next press copies
-    if (cards.replace.press == press) cards.replace.press = goOn();
+    else if (error.name != "AbortError" || ++closed > 1) shares = false; // the next press copies
+    anew();
     show();
     say("Key file not saved");
     return false;
   }
-  saved.add(id);
-  misses = 0;
+  if (copy) for (const [of, how] of saved) if (how == "copied" && !seen.has(of)) saved.delete(of); // the clipboard holds one text
+  saved.set(id, copy ? "copied" : "saved");
+  closed = 0;
+  anew();
   if (inApp && wrong) [notice, wrong] = ["", false];
   show();
-  say(copy ? "Key file copied" : "Key file saved");
+  say("Key file " + saved.get(id));
   return true;
 }
+
+// anew asks again for a next key that is not kept, or no longer: the button may say something else now.
+function anew() {
+  const { hands } = cards.replace;
+  if (inApp && hands && !saved.has(hands) && !busy) hand(hands);
+}
+
+// The copy of an address takes the place of a copied next key.
+addEventListener("click", (e) => {
+  const { hands } = cards.replace;
+  if (saved.get(hands) != "copied" || seen.has(hands) || !e.target.closest("[data-copy]")) return;
+  saved.delete(hands);
+  anew();
+});
 
 // clip copies a text, the old way where an app allows no other.
 async function clip(text) {
   try { return await navigator.clipboard.writeText(text); } catch {}
-  const area = element("textarea", "", { value: text, readOnly: true });
+  const area = element("textarea", "", { value: text, readOnly: true, className: "vh" });
   document.body.append(area);
   area.select();
   const done = document.execCommand("copy");
@@ -1176,7 +1201,7 @@ async function read(chosen) {
     why = "This file holds no private key. Use mldsa44.mjs with its signer.";
     const id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
     why = "No response from the network. Open the file again.";
-    saved.add(id);
+    saved.set(id, "saved");
     if (address != of.account) {
       leave();
       await name(of.account);
