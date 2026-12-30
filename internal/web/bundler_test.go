@@ -647,6 +647,16 @@ func TestApprove(t *testing.T) {
 		t.Errorf("stub: %v", a.Error)
 	}
 
+	// A full table forgets those that had least, not one that had all.
+	for i := range maxClients {
+		if e := ask7677(fmt.Sprintf("[2001:db9:%x::1]:1", i), "0xb", "null"); e != nil {
+			t.Fatalf("client %d: %v", i, e)
+		}
+	}
+	if e := ask7677(client, "0xb", "null"); e == nil || len(s.bundler.approved) != maxClients {
+		t.Errorf("got more after %d others, %d are known: %v", maxClients, len(s.bundler.approved), e)
+	}
+
 	s.bundler.day = s.bundler.day.Add(-24 * time.Hour)
 	if e := ask7677(client, "0xb", `"0xf"`); e != nil {
 		t.Errorf("the next day: %v", e)

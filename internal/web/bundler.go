@@ -59,8 +59,8 @@ type bundler struct {
 	url    string
 	client *http.Client
 
-	// Apart, so that clients who only estimate cannot hold up a send.
-	sends, estimates queue
+	// Apart, so that clients who only estimate cannot hold up a send or an approval.
+	sends, sponsors, estimates queue
 
 	mu     sync.Mutex
 	minute time.Time            // when the present minute began
@@ -74,7 +74,7 @@ type bundler struct {
 // approvals is what the sponsor approved for one client.
 type approvals struct {
 	count       int
-	newAccounts map[string]bool
+	newAccounts map[string]int // approvals for each
 }
 
 // household is the client a day's approvals are counted for: an IPv6 /48, since
@@ -100,6 +100,7 @@ func newBundler(url string) *bundler {
 		url:       url,
 		client:    &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 100}},
 		sends:     newQueue(),
+		sponsors:  newQueue(),
 		estimates: newQueue(),
 		active:    map[netip.Prefix]int{},
 	}
@@ -149,7 +150,7 @@ func (b *bundler) forward(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 	case "eth_sendUserOperation":
 		line, cost = b.sends, sendCost
 	case "pm_getPaymasterStubData", "pm_getPaymasterData":
-		cost = sponsorCost
+		line, cost = b.sponsors, sponsorCost
 	}
 	done, err := b.turn(ctx, c.addr, line, cost)
 	if err != nil {
@@ -233,49 +234,60 @@ func (b *bundler) approve(ctx context.Context, c *caller, q rpcRequest) (json.Ra
 			account = strings.ToLower(string(op["sender"]))
 		}
 	}
-	if err := b.mayApprove(c.addr, account); err != nil {
+	giveBack, err := b.count(household(c.addr), account)
+	if err != nil {
 		return nil, err
 	}
 	res, err := b.forward(ctx, c, q)
 	if err != nil {
-		return nil, err
+		giveBack()
 	}
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	client := household(c.addr)
-	a := b.approved[client]
-	if a == nil {
-		if len(b.approved) >= maxClients { // better than to refuse everybody new
-			clear(b.approved)
-		}
-		a = &approvals{newAccounts: map[string]bool{}}
-		b.approved[client] = a
-	}
-	a.count++
-	if account != "" {
-		a.newAccounts[account] = true
-	}
-	return res, nil
+	return res, err
 }
 
-// mayApprove returns why a client gets no approval now, if so. account is the
-// one its operation creates, or empty.
-func (b *bundler) mayApprove(client netip.Prefix, account string) error {
+// count takes an approval from what a client gets in a day, or says why there
+// is none left. account is the one its operation creates, or empty.
+func (b *bundler) count(client netip.Prefix, account string) (giveBack func(), err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if now := time.Now(); now.Sub(b.day) >= 24*time.Hour {
 		b.day, b.approved = now, map[netip.Prefix]*approvals{}
 	}
-	a := b.approved[household(client)]
-	switch {
-	case a == nil:
-	case a.count >= clientApprovals:
-		return &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one IP address", clientApprovals)}
-	case account != "" && !a.newAccounts[account] && len(a.newAccounts) >= clientNewAccounts:
-		return &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one IP address", clientNewAccounts)}
+	a := b.approved[client]
+	if a == nil {
+		a = &approvals{newAccounts: map[string]int{}}
+		if len(b.approved) >= maxClients { // the one that had least makes room
+			var least netip.Prefix
+			for c, had := range b.approved {
+				if of := b.approved[least]; of == nil || had.count < of.count {
+					least = c
+				}
+			}
+			delete(b.approved, least)
+		}
+		b.approved[client] = a
 	}
-	return nil
+	switch {
+	case a.count >= clientApprovals:
+		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one IP address", clientApprovals)}
+	case account != "" && a.newAccounts[account] == 0 && len(a.newAccounts) >= clientNewAccounts:
+		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one IP address", clientNewAccounts)}
+	}
+	a.count++
+	if account != "" {
+		a.newAccounts[account]++
+	}
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		a.count--
+		if a.newAccounts[account]--; a.newAccounts[account] <= 0 {
+			delete(a.newAccounts, account)
+		}
+		if a.count == 0 && b.approved[client] == a {
+			delete(b.approved, client)
+		}
+	}, nil
 }
 
 // get reads what the bundler says about itself under a path.
