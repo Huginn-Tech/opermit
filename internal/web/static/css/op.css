@@ -195,6 +195,10 @@
   .transfers td:nth-child(3)::before { content: "From "; color: var(--ink3); }
   .transfers td:nth-child(4)::before { content: "To "; color: var(--ink3); }
   .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }
+  /* the reason, then the calls */
+  #operation .verdict .facts:has(.why) { display: flex; flex-direction: column; }
+  #operation .verdict .facts:has(.why) > :nth-child(2) { order: 1; border-bottom-color: transparent; }
+  #operation .verdict .facts > .why { border-bottom-color: var(--line); }
   .lines .at { display: inline-flex; align-items: center; gap: 10px; min-width: 0; } /* "on" stays with its contract, "with" with its amount */
   .lines .at > .dim { flex: none; align-self: start; }
   .gas.uncharged .share { display: none; } /* no head says what it is a share of */
