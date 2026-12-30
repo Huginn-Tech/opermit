@@ -51,7 +51,7 @@ func TestValues(t *testing.T) {
 func TestFullAddress(t *testing.T) {
 	const named = "0xb425a4454917be86c8799daa4101afa53a5fd237"
 	for a, want := range map[string]string{
-		named:   `<span>UniswapV2Router02 </span><span class="mono">` + named + `</span><span class="mono ends">0xb425…d237</span></a><button class="copy" type="button" data-copy="` + named + `"`,
+		named:   `<span>Uniswap<wbr>V2<wbr>Router02 </span><span class="mono">` + named + `</span><span class="mono ends">0xb425…d237</span></a><button class="copy" type="button" data-copy="` + named + `"`,
 		someone: `<span class="mono">` + someone + `</span></a><button class="copy" type="button" data-copy="` + someone + `"`,
 	} {
 		if got := string(address(a, "contract", "full", "copy")); !strings.Contains(got, want) {

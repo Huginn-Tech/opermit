@@ -4,12 +4,14 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Huginn-Tech/opermit/internal/aa"
+	"github.com/Huginn-Tech/opermit/internal/bundle"
 	"github.com/Huginn-Tech/opermit/internal/store"
 )
 
@@ -46,12 +48,15 @@ func TestAccountState(t *testing.T) {
 			}
 			return
 		}
+		if of := r.URL.Query().Get("entryPoint"); of != "0xe" {
+			t.Errorf("asked EntryPoint %q", of)
+		}
 		w.Write([]byte(`{"block": 7, "balance": 12, "code": 23}`))
 	}))
 	defer node.Close()
 	s, ctx := &server{bundler: newBundler(node.URL)}, context.Background()
 	for range 2 {
-		if a := s.accountState(ctx, "0x1"); a == nil || a.Block != 7 || a.Balance.Int64() != 12 || a.Code != 23 {
+		if a := s.accountState(ctx, "0x1", "0xe"); a == nil || a.Block != 7 || a.Balance.Int64() != 12 || a.Code != 23 {
 			t.Fatalf("state: %+v", a)
 		}
 	}
@@ -59,11 +64,35 @@ func TestAccountState(t *testing.T) {
 		t.Errorf("asked %d times for two visitors", n)
 	}
 	start := time.Now()
-	if a := s.accountState(ctx, "0xslow"); a != nil || time.Since(start) > 2*stateWait {
+	if a := s.accountState(ctx, "0xslow", "0xe"); a != nil || time.Since(start) > 2*stateWait {
 		t.Errorf("a slow answer: %+v after %v", a, time.Since(start))
 	}
-	if a := (&server{}).accountState(ctx, "0x1"); a != nil {
+	if a := (&server{}).accountState(ctx, "0x1", "0xe"); a != nil {
 		t.Errorf("without a bundler: %+v", a)
+	}
+}
+
+// Only the paymaster of the bundler has a budget, and only while it answers.
+func TestSponsorshipOfPaymaster(t *testing.T) {
+	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"sponsorship": {"paymaster": "0xa", "dailyBudget": "40", "remainingToday": "30"}}`))
+	}))
+	s, ctx := &server{bundler: newBundler(node.URL)}, context.Background()
+	if of := s.sponsorship(ctx, "0xa"); of == nil || of.Left != "30" {
+		t.Errorf("its own: %+v", of)
+	}
+	if of := s.sponsorship(ctx, "0xb"); of != nil {
+		t.Errorf("another: %+v", of)
+	}
+	p := &addressPage{Role: "paymaster", Budget: &bundle.Sponsorship{Budget: "40000000000000000", Left: "39120000000000000"}}
+	if f := p.Overview()[1]; f.Label != "Daily budget" || plain(f.Value) != "0.04 QMS0.03912 left today" {
+		t.Errorf("budget: %+v", f)
+	}
+	node.Close()
+	for name, s := range map[string]*server{"no bundler": {}, "no answer": {bundler: newBundler(node.URL)}} {
+		if of := s.sponsorship(ctx, "0xa"); of != nil {
+			t.Errorf("%s: %+v", name, of)
+		}
 	}
 }
 
@@ -98,11 +127,42 @@ func TestAddressWord(t *testing.T) {
 	}
 }
 
+// The list of replaceKeys is offered only when it has the changes the page counts.
+func TestKeyList(t *testing.T) {
+	p := &addressPage{List: "/operations?sender=0x1", KeyTotal: 8}
+	for ops, want := range map[int]string{0: "", 7: "", 8: "/operations?sender=0x1&call=0xb67c23c3"} {
+		p.Figures.Common = map[string]store.Common{"function": {Top: []store.Shared{{Value: "send", Ops: 8}, {Value: replaceKeys, Ops: ops}}}}
+		if got := p.KeyList(); got != want {
+			t.Errorf("%d operations: %q", ops, got)
+		}
+	}
+}
+
 // An account that no operation created may still have come from a factory.
 func TestFactoryOfAccount(t *testing.T) {
 	for _, f := range (&addressPage{Role: "account"}).Overview() {
 		if f.Label == "Factory" && f.Value == "" {
 			t.Error("the page says that the account has no factory")
+		}
+	}
+}
+
+func TestCallTargets(t *testing.T) {
+	for all, want := range map[int]string{1: "Call target", 9: "Call targets"} {
+		p := &addressPage{Role: "account"}
+		p.Figures.Common = map[string]store.Common{"target": {Top: []store.Shared{{Value: mldsa, Ops: 2}}, All: all}}
+		if facts := p.Overview(); facts[len(facts)-1].Label != want {
+			t.Errorf("%d: %q, want %q", all, facts[len(facts)-1].Label, want)
+		}
+	}
+}
+
+func TestSponsoredOfBundler(t *testing.T) {
+	p := &addressPage{Role: "bundler", List: "/operations?bundler=0xb"}
+	p.Figures.SponsoredOps = 170
+	for _, f := range p.Overview() {
+		if f.Label == "Sponsored" && !strings.Contains(string(f.Value), ">170 operations</a>") {
+			t.Errorf("sponsored: %+v", f)
 		}
 	}
 }
@@ -116,7 +176,7 @@ func TestSchemeOfAddress(t *testing.T) {
 	}{
 		{store.Cost{Verifier: verifier, Scheme: aa.MLDSA44}, ">ML-DSA-44</a>", ">ML-DSA-44</a>"},
 		{store.Cost{OwnCode: true, Scheme: aa.LMS}, ">LMS</a>", ">LMS</a>"},
-		{store.Cost{Verifier: verifier}, ">MLDSAVerifier<", "2,485 bytes</a>"},
+		{store.Cost{Verifier: verifier}, ">MLDSAVerifier<", `2,485<span class="opt"> bytes</span></a>`},
 	} {
 		c.cost.Latest = store.Op{Verifier: c.cost.Verifier}
 		z := store.Size{Bytes: 2485, Cost: c.cost, Parts: []store.Cost{c.cost}}
@@ -124,14 +184,62 @@ func TestSchemeOfAddress(t *testing.T) {
 		if got := string(p.SizeCell(z)); !strings.Contains(got, c.cell) {
 			t.Errorf("cell: %s, want %s", got, c.cell)
 		}
+		if got := string(p.SizeAlone(z)); strings.Contains(got, c.cell) != (c.cost.Scheme != "") {
+			t.Errorf("cell beside the verifier: %s", got)
+		}
 		if got := string(p.SizeFacts()[0].Value); !strings.Contains(got, c.fact) {
 			t.Errorf("fact: %s, want %s", got, c.fact)
+		}
+	}
+	// A verifier says what it checks, and not its own name.
+	for name, want := range map[string]string{aa.MLDSA44: ">ML-DSA-44</a>", "": `<span class="by"></span>`} {
+		c := store.Cost{Verifier: verifier, Scheme: name}
+		z := store.Size{Bytes: 2485, Cost: c, Parts: []store.Cost{c}}
+		p := &addressPage{Role: "verifier", Sizes: []store.Size{z}}
+		if got := string(p.SizeCell(z)); !strings.Contains(got, want) || strings.Contains(got, "MLDSAVerifier") {
+			t.Errorf("cell of the verifier: %s, want %s", got, want)
+		}
+		if got := string(p.SizeFacts()[0].Value); strings.Contains(got, ">ML-DSA-44</a>") != (name != "") {
+			t.Errorf("fact of the verifier: %s", got)
 		}
 	}
 	// One account before and after it moved to another verifier.
 	two := size(2420, testCost(mldsa, 3, 9), testCost("0x1a4906c229762b55c89c9bb945e3e123860d4d30", 1, 9))
 	if got := string((&addressPage{}).CheckedBy(two)); !strings.Contains(got, ">2 verifiers<") || !strings.Contains(got, "MLDSA44Verifier 4d30, 1 operation") {
 		t.Errorf("two verifiers: %s", got)
+	}
+}
+
+func TestShareOfVerifier(t *testing.T) {
+	for gas, want := range map[int64]string{1: "&lt;0.1%<", 5000: "50.0%<"} {
+		p := &addressPage{Role: "verifier", Sizes: []store.Size{size(65, testCost(mldsa, 1, gas))}, Everyone: []store.Size{size(2420, testCost("", 1, 10000))}}
+		facts := p.SizeFacts()
+		if f := facts[len(facts)-1]; f.Label != "Share" || !strings.HasPrefix(string(f.Value), want) {
+			t.Errorf("%d gas of 10,000: %+v, want %s", gas, f, want)
+		}
+	}
+}
+
+// Rows of signature sizes stand by count, whatever came last.
+func TestOrderOfSizes(t *testing.T) {
+	at := func(bytes, ops, hour int) store.Size {
+		z := size(bytes, testCost(mldsa, ops, 9))
+		z.Latest = store.Op{SignatureBytes: bytes, Time: time.Date(2026, 12, 30, hour, 0, 0, 0, time.UTC)}
+		return z
+	}
+	for role, want := range map[string][]int{"account": {65, 2336, 2304}, "bundler": {65, 2304, 2336}} {
+		p := &addressPage{Role: role, Ops: []store.Op{{}}, Sizes: []store.Size{at(2336, 1, 9), at(2304, 1, 8), at(65, 3, 7)}}
+		p.order()
+		var got []int
+		for _, z := range p.Sizes {
+			got = append(got, z.Bytes)
+		}
+		if !slices.Equal(got, want) || p.Drawn.SignatureBytes != 2336 {
+			t.Errorf("%s: %v with %d drawn, want %v", role, got, p.Drawn.SignatureBytes, want)
+		}
+		if fact := string(p.SizeFacts()[0].Value); !strings.Contains(fact, "#2336") {
+			t.Errorf("%s: the size beside the drawing is %s", role, fact)
+		}
 	}
 }
 

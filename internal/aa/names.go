@@ -2,6 +2,7 @@ package aa
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -9,8 +10,9 @@ import (
 // The names of contracts, as in the source verified on the public explorer or in
 // the source and the addresses that their team has published, read on 22 to 24
 // December 2026. Four EntryPoints whose source calls them only "EntryPoint" are
-// left out, and the two tokens of the live demo go by their symbols. Verifiers
-// have a table of their own, and SponsorPaymaster and MLDSA44AccountFactory are
+// left out, and the tokens of the live demo go by their symbols. SHAKE256 is what
+// that contract computes: its code gave the hash for inputs of 23 lengths.
+// Verifiers have a table of their own, and SponsorPaymaster and MLDSA44AccountFactory are
 // the contracts in contracts/src.
 var names = map[string]string{
 	"0x0000000071727de22e5e9d8baf0edac6f37da032": "EntryPoint v0.7",
@@ -42,9 +44,11 @@ var names = map[string]string{
 	"0xdd4d61df875cc613e1372c78827a5f4c2741bf11": "MintableERC20",
 	"0x5ca17ea8209c1c3c391e2a9f190d91e37f56f47c": "kUSDT",
 	"0x5c903c36e3fa2620c3ac55da38a9e794a5acab67": "kUSDC",
+	"0x9eea0020b5e30e9b6a3dffb0f38723155c275f81": "UNI-V2",
 	"0xe28b660d434d4279cf50871f7fba8963877a4937": "TokenLaunchFactory",
 	"0x1de24a07d0bd287d2d0eee1c646b9ddc2809ed78": "Vault",
 	"0x9aa510295ac664a3d5a3182a3efe959de2b12c34": "WQMS",
+	shake256:         "SHAKE256",
 	precompile(0x04): "identity",
 }
 
@@ -73,7 +77,8 @@ const (
 	// SimpleFactory creates accounts that an ECDSA key signs for.
 	SimpleFactory = "0x91e60e0613810449d098b0b5ec8b51a0fe8c8985"
 
-	qshield = "0x6fee8dae46233b883e43f452dccdfba9d5017f35"
+	qshield  = "0x6fee8dae46233b883e43f452dccdfba9d5017f35"
+	shake256 = "0x642375fbac5fb029c1d730ece9c1bc2cc1225670" // MLDSA44Verifier calls it
 )
 
 // shared counts the contracts behind each name.
@@ -128,7 +133,7 @@ func IsVerifier(address string) bool {
 // DataOnly reports whether a contract is called with plain data: the first
 // four bytes of such a call are not a selector.
 func DataOnly(address string) bool {
-	return address == "0x642375fbac5fb029c1d730ece9c1bc2cc1225670" // helper of MLDSA44Verifier
+	return address == shake256
 }
 
 // Functions maps a selector to the full signature of its function: those of the
@@ -136,38 +141,45 @@ func DataOnly(address string) bool {
 // of contracts on QMS.
 var Functions = map[string]string{}
 
+// parameters maps it to the same with the names of the parameters, where they
+// are known. Contracts name them differently, a standard names them once.
+var parameters = map[string]string{}
+
+var parameter = regexp.MustCompile(` \w+`)
+
 func init() {
 	const signer = "(address,address,bytes32,address)"
 	for _, signature := range []string{
-		"transfer(address,uint256)", "transferFrom(address,address,uint256)", "approve(address,uint256)",
-		"deposit()", "withdraw(uint256)", "set(uint256)", "mint(uint256)", "claim(address)", "claimAll()", "rotateKey(bytes32)",
+		"transfer(address to,uint256 value)", "transferFrom(address from,address to,uint256 value)", "approve(address spender,uint256 value)",
+		"deposit()", "withdraw(uint256 amount)", "set(uint256)", "mint(uint256)", "claim(address token)", "claimAll()", "rotateKey(bytes32)",
 		"revokeSessionKey(address)",
-		"swapExactTokensForTokens(uint256,uint256,address[],address,uint256)",
-		"swapExactETHForTokens(uint256,address[],address,uint256)",
-		"swapExactTokensForETH(uint256,uint256,address[],address,uint256)",
-		"addLiquidityETH(address,uint256,uint256,uint256,address,uint256)",
-		"addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)",
+		"swapExactTokensForTokens(uint256 amountIn,uint256 amountOutMin,address[] path,address to,uint256 deadline)",
+		"swapExactETHForTokens(uint256 amountOutMin,address[] path,address to,uint256 deadline)",
+		"swapExactTokensForETH(uint256 amountIn,uint256 amountOutMin,address[] path,address to,uint256 deadline)",
+		"addLiquidityETH(address token,uint256 amountTokenDesired,uint256 amountTokenMin,uint256 amountETHMin,address to,uint256 deadline)",
+		"addLiquidity(address tokenA,address tokenB,uint256 amountADesired,uint256 amountBDesired,uint256 amountAMin,uint256 amountBMin,address to,uint256 deadline)",
 		"execute(address,uint256,bytes)", "execute(bytes32,bytes)",
 		"executeBatch(address[],uint256[],bytes[])", "executeBatch(address[],bytes[])",
 		"executeBatch((address,uint256,bytes)[])",
 		"validateUserOp(" + op07 + ",bytes32,uint256)", "validateUserOp(" + op06 + ",bytes32,uint256)",
 		"validateUserOp(" + op07 + ",bytes32)",
-		"createAccount(address,uint256)", "incrementNonce(uint192)", "depositTo(address)", "withdrawTo(address,uint256)",
-		"addStake(uint32)", "unlockStake()", "withdrawStake(address)",
+		"createAccount(address owner,uint256 salt)", "incrementNonce(uint192 key)", "depositTo(address account)", "withdrawTo(address withdrawAddress,uint256 withdrawAmount)",
+		"addStake(uint32 unstakeDelaySec)", "unlockStake()", "withdrawStake(address withdrawAddress)",
 		"verify(address,bytes,bytes)", "verify(uint8,bytes,bytes,bytes)", "verify(bytes32,bytes32,bytes32,bytes)", "validateSignature(address,bytes32,bytes)", "setValidator(address,bytes)",
 		"proposeValidatorSwitch(address,bytes)", "executeValidatorSwitch(address,bytes)", "cancelValidatorSwitch()",
 		"addSessionKey(address,uint48,uint48,uint256,uint256,address)",
-		"proposeKeyRotation(bytes16,bytes32)", "finalizeKeyRotation(bytes32)", "cancelKeyRotation()",
-		"setDailyLimit(uint128)", "mintLusd(uint256)", "depositNative()",
+		"proposeKeyRotation(bytes16 I,bytes32 root)", "finalizeKeyRotation(bytes32 root)", "cancelKeyRotation()",
+		"setDailyLimit(uint128 newLimit)", "mintLusd(uint256 amount)", "depositNative()",
 		"launchToken((string,string,uint8,uint256,string,string,address,uint256,uint256,uint256,uint256,bool))",
 
 		// contracts/src
 		"replaceKeys(" + signer + ",bytes32,bytes)", "cancelRecovery()", "finishRecovery(" + signer + ",bytes32)",
 		"startRecovery(" + signer + ",bytes," + signer + ",bytes32,bytes)",
-		"deployKey(bytes)", "createAccount(address,bytes32,address,bytes32,uint256)",
-		"createAccountWithKey(bytes,address,bytes32,uint256)", "stake()", "withdraw(address,uint256)",
+		"deployKey(bytes)", "createAccount(address key,bytes32 keyHash,address ecdsa,bytes32 recovery,uint256 salt)",
+		"createAccountWithKey(bytes,address,bytes32,uint256)", "stake()", "withdraw(address to,uint256 amount)",
 	} {
-		Functions[Selector(signature)] = signature
+		types := parameter.ReplaceAllString(signature, "")
+		Functions[Selector(types)], parameters[Selector(types)] = types, signature
 	}
 }
 

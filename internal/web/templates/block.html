@@ -12,18 +12,18 @@
     {{if not .Ops}}<div><dt>User operations</dt><dd>0</dd></div>{{end}}
   </dl>
   {{if .Ops}}<div class="figs">
-    <div><h2>User operations</h2><p class="fig">{{num .Total}}{{if .Reverted}}<small>{{num .Reverted}} reverted</small>{{end}}</p></div>
+    <div><h2>User operations</h2><p class="fig">{{num .Total}}{{if or .Failed .Reverted}}<small>{{with .Failed}}{{num .}} failed{{end}}{{if and .Failed .Reverted}}, {{end}}{{with .Reverted}}{{num .}} reverted{{end}}</small>{{end}}</p></div>
     <div><h2>Bundles</h2><p class="fig">{{num .Bundles}}</p></div>
     <div><h2>Accounts</h2><p class="fig">{{num .Accounts}}</p></div>
-    <div><h2 data-tip="{{if gt .Total 1}}Sum over the operations.&#10;{{end}}Gas of the accounts' validateUserOp calls">Validation gas</h2><p class="fig">{{if .Gas}}{{num .Gas}}{{else}}–{{end}}</p></div>
-    <div><h2 data-tip="{{if gt .Charged 1}}Sum over the operations.&#10;{{end}}Charged to accounts and paymasters">Operation fees</h2><p class="fig">{{if .Charged}}{{coin .Fees}}{{else}}–{{end}}</p></div>
+    <div><h2 data-tip="{{if gt .Total 1}}Sum over the operations&#10;{{end}}Gas of the accounts' validateUserOp calls">Validation gas</h2><p class="fig">{{if .Gas}}{{num .Gas}}{{else}}–{{end}}</p></div>
+    <div><h2 data-tip="{{if gt .Charged 1}}Sum over the operations&#10;{{end}}Charged to accounts and paymasters">Operation fees</h2><p class="fig">{{if .Charged}}{{coin .Fees}}{{else}}–{{end}}</p></div>
   </div>{{end}}
 </section>
 {{if .Ops}}<section class="sheet">
   <header class="sec"><h2>User operations</h2>{{if gt .Total (len .Ops)}}<a class="lk" href="/operations?block={{.Number}}">All {{num .Total}}</a>{{end}}</header>
   {{.Table "op tx account call status sig vgas fee age"}}
 </section>{{end}}
-{{if .Near.Ops}}<section class="sheet">
+{{if .Near.Ops}}<section class="sheet near">
   <header class="sec"><h2>Nearest operations</h2><a class="lk" href="/blocks">All blocks</a></header>
   {{.Near.Table "op block account call status sig vgas fee age"}}
 </section>{{end}}

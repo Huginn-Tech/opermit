@@ -90,7 +90,7 @@ func TestAddress(t *testing.T) {
 		t.Errorf("functions: %v", functions)
 	}
 
-	// However many operations name it and revert, what its own share comes first.
+	// However many reverted operations name it, values of included ones come first.
 	other := testOp{entryPoint: "f", sender: "b", factory: "n", paymaster: "q", outcome: "reverted", size: 65}
 	db.insert(t, other, other)
 	of, err := db.Address(ctx, Filter{Sender: "b"})

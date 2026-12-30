@@ -141,11 +141,15 @@ func TestSignedWith(t *testing.T) {
 		{aa.LMS, "", `href="/operations?scheme=LMS" data-tip="Checked by the account&#39;s own code">LMS</a>`},
 		{aa.MLDSA44, mldsa, ">ML-DSA-44</a>"},
 		{aa.SPHINCS, unnamed, `href="/operations?scheme=SPHINCS%2b" data-tip="Checked by ` + unnamed},
-		{"", mldsa, "MLDSA44Verifier"},
+		{"", mldsa, "MLDSA44<wbr>Verifier"},
 	} {
-		if got := string(signedWith(c.scheme, store.Op{Verifier: c.verifier})); !strings.Contains(got, c.want) {
+		if got := string(signedWith(c.scheme, store.Op{Verifier: c.verifier})); !strings.Contains(got, c.want) || strings.Contains(got, "ECDSA") {
 			t.Errorf("got %q, want %q in it", got, c.want)
 		}
+	}
+	both := store.Op{Scheme: aa.MLDSA44, Verifier: mldsa, ValidationCalls: []aa.CallStat{{To: "0x01", Name: "ecrecover"}}}
+	if got := plain(signature(both)); got != "0 ML-DSA-44 + ECDSA" {
+		t.Errorf("got %q", got)
 	}
 }
 
@@ -190,7 +194,7 @@ func TestKnownReasons(t *testing.T) {
 	if len(rows) != len(want) {
 		t.Fatalf("got %d rows", len(rows))
 	}
-	if m := rows[2].Meaning; m != "The account's validation reverted." {
+	if m := rows[2].Meaning; m != "The account's validation reverted" {
 		t.Errorf("messages of accounts are explained as %q", m)
 	}
 	if name := reasonLabel(rows[1].Raw, nil); name != rows[1].Label {

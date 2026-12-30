@@ -56,6 +56,7 @@ create table if not exists ops (
   scheme                   text,  -- signature scheme it accepted
   primary key (tx_hash, op_index)
 );
+-- Indexes of earlier versions. Those below replaced them.
 drop index if exists ops_hash, ops_sender, ops_paymaster, ops_factory;
 create index if not exists ops_hash_first on ops (hash, standard desc, (outcome = 'reverted'));
 -- With the outcome: anybody can name an address in a hundred thousand operations

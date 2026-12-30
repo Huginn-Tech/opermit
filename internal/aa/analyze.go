@@ -72,6 +72,7 @@ type OpResult struct {
 	ValidationGas          uint64
 	PaymasterValidationGas uint64
 	ValidationCalls        []CallStat
+	FailedCall             int    // of a batch, from 1, or 0
 	Verifier               string // known contract that checked the signature
 	Scheme                 string // that it accepted, or empty
 	LogStart, LogEnd       int    // this operation's logs in the receipt
@@ -235,8 +236,12 @@ func analyze(entryPoint, input string, rc *eth.Receipt, trace *eth.Call) (*Resul
 		return nil, ErrNoEntryPoint
 	}
 	for i, o := range executed {
+		if o.Outcome != Failed || len(executions) != len(executed) {
+			continue
+		}
+		o.FailedCall = failedCall(executions[i], o.Op)
 		// A failed call that left no reason log, such as one that ran out of gas.
-		if o.Outcome == Failed && o.Reason == "" && len(executions) == len(executed) {
+		if o.Reason == "" {
 			o.Reason = firstError(&eth.Call{Calls: []eth.Call{*executions[i]}})
 		}
 	}
@@ -430,8 +435,31 @@ func callStats(c *eth.Call) []CallStat {
 	return stats
 }
 
+// failedCall is the call of a batch at which the account stopped, counted from 1:
+// the last one it made, if that failed. It is 0 for anything else.
+func failedCall(c *eth.Call, op Op) int {
+	n, last := 0, &eth.Call{}
+	walk(c, func(x *eth.Call) bool {
+		if x.From != op.Sender || x.Type != "CALL" {
+			return true
+		}
+		n, last = n+1, x
+		return false
+	})
+	if n == 0 || last.Error == "" {
+		return 0
+	}
+	if calls := InnerCalls(op.CallData, n); DecodeCall(op.CallData).Kind != "batch" || len(calls) != n || calls[n-1].To != last.To {
+		return 0
+	}
+	return n
+}
+
+const noBalance = "insufficient balance for transfer" // the node's words
+
 // firstError describes the outermost failing call under c. A revert without
-// data may hand up that the last call beneath it ran out of gas.
+// data may hand up that the last call beneath it ran out of gas or sent more
+// than there was.
 func firstError(c *eth.Call) string {
 	var reason string
 	walk(c, func(x *eth.Call) bool {
@@ -446,8 +474,11 @@ func firstError(c *eth.Call) string {
 		for x.Error == "execution reverted" && len(x.Output) <= 2 && len(x.Calls) > 0 {
 			x = &x.Calls[len(x.Calls)-1]
 		}
-		if strings.HasPrefix(x.Error, OutOfGas) {
+		switch {
+		case strings.HasPrefix(x.Error, OutOfGas):
 			reason = OutOfGas
+		case x.Error == noBalance:
+			reason = noBalance
 		}
 		return false
 	})

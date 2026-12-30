@@ -36,6 +36,9 @@
 .dev .network .mono { color: light-dark(var(--ink), var(--ink2)); } /* light on dark, it looks heavier than the text beside it */
 .dev .tight { display: none; }
 
+/* the guide as text: under the map, in a narrow window at the end of the line of the pages */
+.dev .side > .copy { align-self: flex-start; margin: 0; padding: 0 11px; }
+
 /* the map: the part in sight has a ground alone, unlike an open page */
 .dev .map h2 { margin-bottom: 2px; }
 .dev .map div + div h2 { margin-top: 18px; }
@@ -44,6 +47,7 @@
 .dev .map h2 a { font: 600 12px/22px var(--sans); color: var(--ink); }
 .dev .map .mono { padding-right: 0; font-size: 11.5px; letter-spacing: -.2px; }
 .dev .map a:hover { color: var(--link); }
+.dev .map a:focus-visible { outline-offset: -2px; }
 .dev .map nav { scroll-target-group: auto; }
 .dev .map a:target-current { background: var(--over); color: var(--ink); }
 .dev .map summary { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 var(--pad); border: 1px solid var(--edge); border-radius: var(--r); background: var(--sheet); font-weight: 500; }
@@ -67,6 +71,7 @@
   animation: down linear;
   animation-timeline: scroll(self);
 }
+.dev .code .one { white-space: pre-wrap; word-break: break-all; } /* an address is read to its end */
 .dev .cmd { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 .dev .cmd .copy { margin: 6px 6px 0 0; }
 .dev .cmd .reply { grid-column: 1 / -1; border-top: 1px solid var(--cell); white-space: pre-wrap; overflow-wrap: anywhere; } /* what the command prints */
@@ -91,7 +96,7 @@
 .dev :is(.method, .part) { margin-inline: calc(var(--pad) * -1); border-top: 1px solid var(--line); }
 .dev .sec + :is(.method, .part), .dev .part + .method { border-top: 0; }
 /* the methods of one endpoint, by what they are for */
-.dev .part { display: flex; align-items: baseline; gap: 14px; padding: 16px var(--pad) 5px; font-size: 13px; line-height: 20px; color: var(--ink3); }
+.dev .part { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 14px; padding: 16px var(--pad) 5px; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .dev .part h3 { font: 600 13px/20px var(--sans); color: var(--ink); }
 .dev .method summary { display: grid; grid-template-columns: 316px minmax(0, 1fr) auto; gap: 24px; align-items: center; padding: 11px var(--pad); }
 .dev .method:last-child:not([open]) summary { border-radius: 0 0 var(--r) var(--r); }
@@ -128,8 +133,8 @@
 .dev .sec + .codes { border-top: 0; }
 .dev .codes h3 { font: 500 13px/26px var(--sans); }
 .dev .codes dl { columns: 2; column-gap: 40px; }
-.dev .codes dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); break-inside: avoid; }
-.dev .codes.fields dl div { grid-template-columns: 144px minmax(0, 1fr); padding: 3px 0; line-height: 20px; }
+.dev .codes dl div { display: grid; grid-template-columns: 112px minmax(0, 1fr); padding: 3px 0; break-inside: avoid; line-height: 20px; }
+.dev .codes.fields dl div { grid-template-columns: 144px minmax(0, 1fr); }
 .dev .codes dd { color: var(--ink2); }
 .dev .codes dd code { font-size: 12px; }
 
@@ -149,7 +154,7 @@
 .dev .step p { margin-top: 2px; font-size: 13px; line-height: 20px; color: var(--ink3); }
 .dev .step code { font-size: 12px; color: var(--ink2); }
 /* The programs in TypeScript are in sight to their end, where they send. The one in Go scrolls and ends on a whole line. */
-.dev .langs pre { max-height: 466px; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
+.dev .langs pre { max-height: 485px; padding-block: 10px; font-size: 12px; line-height: 19px; tab-size: 2; }
 
 .dev .tries { display: flex; gap: 16px; margin-left: auto; }
 .dev .ask { display: flex; gap: 8px; }
@@ -229,7 +234,8 @@
 }
 @media (max-width: 1100px) {
   .dev.page { grid-template-columns: minmax(0, 1fr); }
-  .dev .side { gap: 10px; }
+  .dev .side { position: relative; gap: 10px; }
+  .dev .side > .copy { position: absolute; top: var(--gap); right: 0; height: 40px; }
   .dev .map nav { columns: 220px; padding: 14px 10px 6px; }
   .dev .map div:has(h2:last-child) { break-inside: avoid; }
   .dev .map :is(a, h2 a) { line-height: 30px; }
@@ -238,18 +244,25 @@
 @media (max-width: 900px) {
   .dev .about { grid-template-columns: minmax(0, 1fr); }
   .dev .about > .code { grid-column: 1; }
-  .dev .terms { display: none; }
+  .dev .terms, .dev .terms div:nth-child(3) { display: none; }
+  .dev .sec:has(.root) { flex-wrap: wrap; row-gap: 4px; height: auto; padding-block: 8px; }
+  .dev .root + .terms { display: flex; flex-wrap: wrap; gap: 0 16px; width: 100%; margin-left: 0; } /* the units stay */
   .dev .codes.fields dl { columns: 1; }
   .dev .needs { grid: none; }
   .dev .needs > div:nth-child(n):not(:last-child) { border-bottom-color: var(--line); }
 }
+@media (min-width: 768px) and (max-width: 879px) {
+  .dev #contracts .facts:first-of-type > div { grid-template-columns: 76px minmax(0, 1fr); } /* a host stays on its line */
+}
 @media (max-width: 767px) {
+  .dev .side > .copy span span { display: none; }
   .dev .network { display: block; height: auto; }
   .dev .network div { justify-content: space-between; height: 40px; }
   .dev .network div:nth-child(n) { padding-left: 14px; }
   .dev .body > .figs > div { padding-inline: 14px; }
   .dev .body > .figs .fig { font-size: 14px; }
   .dev .network div + div { border-top: 1px solid var(--line); border-left: 0; }
+  .dev .group .root { flex: 0 1 auto; min-width: 0; white-space: normal; }
   .dev .group .root code { overflow-wrap: anywhere; }
   .dev .method summary { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; }
   .dev .method summary p { grid-row: 2; }
@@ -259,7 +272,6 @@
   .dev .codes dl { columns: 1; }
 
   .dev .tries { flex-wrap: wrap; gap: 2px 16px; width: 100%; }
-  .dev .tries span { display: none; }
   .dev .step { grid-template-columns: minmax(0, 1fr); }
   .dev .step h3 { margin-top: 0; }
   .dev .step + .step { margin-top: 16px; }
@@ -272,6 +284,7 @@
   .dev .sheet.parts { grid-template-columns: minmax(0, 1fr); }
   .dev .parts > .facts { border-left: 0; padding-bottom: 0; }
   .dev .parts > .facts:not(:last-child) > :last-child { border-bottom-color: var(--line); }
+  .dev .whole dd:has(> .copy) { column-gap: 10px; }
 
   /* a scheme is three lines: name and gas, its bar, bytes */
   .dev .schemes .tw { overflow: visible; margin: 0; padding: 0; }
@@ -287,12 +300,17 @@
   .dev .schemes .t-bytes::after { content: " bytes"; }
   .dev .schemes .t-by { display: none; }
   .dev .keys div { grid-template-columns: minmax(0, 1fr); margin-bottom: 6px; line-height: 20px; }
+  .dev .keys .copy::after { inset-block: 0; } /* not over the button in the next line */
 }
 @media (max-width: 480px) {
   .dev .first :is(.acts, .seg) { width: 100%; }
   .dev .first .seg label { flex: auto; padding: 0; }
 }
 @media (max-width: 374px) {
-  .dev .network div:first-child dt { display: none; }
   .dev .body > .figs .fig { white-space: normal; }
+}
+@media (max-width: 339px) {
+  .dev .side > .copy > span { display: none; }
+  .dev .network div:first-child dt { display: none; }
+  .dev .network div:first-child dd { flex: 1; justify-content: space-between; }
 }

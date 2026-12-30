@@ -31,6 +31,12 @@ function operationIn(pasted) {
     return hex ?? (whole && "0x" + BigInt(whole + (gwei ? part.padEnd(9, "0") : "")).toString(16));
   };
 
+  // Copy JSON of an operation, the REST API and eth_getUserOperationByHash have it in userOperation.
+  const held = (x) => x?.userOperation ?? (x && typeof x == "object" ? Object.values(x).map(held).find(Boolean) : null);
+  try {
+    const op = held(JSON.parse(pasted));
+    if (op?.sender) return { text: JSON.stringify(op, null, 2) };
+  } catch {}
   if (parsed(pasted)?.sender) return { text: spread(pasted.trim()) };
   const cut = " is cut off in the pasted text", foreign = " is not a field of the v0.7 RPC format";
   const names = {}; // of the latest line with each margin
@@ -41,7 +47,8 @@ function operationIn(pasted) {
     if (!op && fields.includes(name)) [op, margin, wrong] = [{}, space, before == end && names[space] && names[space] + foreign];
     if (!op) {
       const at = line.length < 100 ? -1 : line.indexOf('{"'); // to fail on each of many short lines takes long
-      if (at >= 0 && parsed(line.slice(at))?.sender) return { text: spread(line.slice(at)) };
+      const json = line.slice(at, line.lastIndexOf("}") + 1); // in a curl command a quote stands behind it
+      if (at >= 0 && parsed(json)?.sender) return { text: spread(json) };
     } else if (end < 0 || end < margin.length && /[}\])]/.test(line[end])) {
       if (["sender", "nonce", "callData"].every((name) => name in op)) return { wrong, text: JSON.stringify(op, fields, 2) };
       op = null;
@@ -134,8 +141,11 @@ function operationIn(pasted) {
     edited();
   });
   text.addEventListener("paste", (e) => {
-    const found = operationIn(e.clipboardData.getData("text"));
-    if (!found) return;
+    const pasted = e.clipboardData.getData("text"), found = operationIn(pasted);
+    if (!found) {
+      if (/sender/.test(pasted) && /callData/.test(pasted)) text.select(); // it takes the place of the old one
+      return;
+    }
     const wrong = found.wrong || (found.text.length > text.maxLength ? "More than 64 KB" : "");
     get("#problem").textContent = wrong;
     if (wrong) {

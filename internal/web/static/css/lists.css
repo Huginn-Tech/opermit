@@ -38,10 +38,17 @@
 .pick.on { border-color: var(--link); color: var(--link); }
 .pick.on svg { color: inherit; }
 .pick:has(:focus-visible) { outline: 2px solid var(--link); outline-offset: 1px; }
-.pick.size { width: 204px; }
-.pick.payer { width: 180px; }
-.pick.entryPoint { width: 206px; }
-.pick.reason { flex: 1 1 100px; min-width: 100px; max-width: 260px; }
+/* as wide as their longest value */
+.pick.signature { width: 144px; }
+.pick.payer { width: 183px; }
+.pick.entryPoint { width: 152px; }
+.pick.reason { flex: 1 1 227px; min-width: 227px; max-width: 260px; }
+.pick:not(.payer) .of { display: none; } /* these values explain themselves */
+/* "Clear" has its place behind the last menu, so it never takes a line alone */
+@media (min-width: 768px) {
+  .js .pick.reason { margin-right: 56px; }
+  .js .clear { margin-left: -56px; }
+}
 /* without the script the list itself is seen, and a button sends the choice */
 :root:not(.js) .pick select { padding-inline: 8px; border: 0; border-radius: var(--r2); background: var(--sheet); opacity: 1; }
 .js .go-btn { display: none; }
@@ -108,6 +115,7 @@
 .c-name span + .mono { margin-left: 6px; color: var(--ink3); }
 .some { color: var(--ink3); }
 .sig + .some { margin-left: 5px; }
+.sig + .some:focus-visible { margin-left: 1px; } /* and 4 px in its ring */
 .some:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 
 .blocks-list .c-block { width: 96px; }
@@ -128,9 +136,9 @@
 .reasons .c-ops { width: 92px; }
 .reasons .c-last { width: 92px; }
 
-@media (max-width: 1430px) {
-  .pick.entryPoint { width: 158px; }
-  .pick.entryPoint .of { display: none; }
+@media (max-width: 1350px) {
+  .pick.payer { width: 116px; }
+  .pick.payer .of { display: none; }
 }
 @media (max-width: 1420px) {
   .ranks .opt { position: absolute; clip-path: inset(50%); }
@@ -159,7 +167,9 @@
   .held { top: 64px; }
   .held .new { height: 30px; border-color: var(--link); }
   .ranks .c-point, .entrypoints .c-bundlers, .blocks-list :is(.c-tx, .c-used) { display: none; }
-  .accounts .c-sig { width: 197px; }
+  .accounts .c-name { width: 335px; }
+  .accounts td.c-name { padding-right: 4px; }
+  .accounts .c-sig { width: 204px; }
   .accounts td.c-sig { padding-right: 4px; }
   .accounts .c-gas { width: 120px; }
   .accounts { --min: 942px; }
@@ -167,9 +177,13 @@
   .bundlers { --min: 740px; }
   .reasons { --min: 860px; }
 }
+@media (min-width: 768px) and (max-width: 1110px) {
+  .accounts .sig:has(.also) + .some { position: absolute; clip-path: inset(50%); }
+}
 @media (max-width: 960px) {
   .ranks { --min: 0; }
   .ranks:nth-child(n) .c-name { width: 317px; }
+  .accounts:nth-child(n) .c-name { width: 310px; }
   .ranks .c-name .mono { font-size: 12px; }
   .c-name span:has(+ .ends) { display: none; }
   .c-name .ends { display: inline; }
@@ -187,7 +201,6 @@
   .filters .seg { display: flex; width: 100%; }
   .filters .seg a { flex: auto; justify-content: center; padding-inline: 6px; }
   .filters .pick:nth-child(n) { flex: 1 1 calc(50% - 4px); min-width: 0; max-width: none; }
-  .pick.on .of { display: none; }
   .chips { display: contents; }
   .clear { order: 1; }
   .filters:not(:has(.chip)) .clear { display: none; } /* it would need a line, and every menu has its "all" */
@@ -208,14 +221,26 @@
   .list table:not(.ops) td.empty { display: block; grid-column: 1 / -1; padding: 17px 0 21px; }
 
   .list .ranks td:is(.c-name, .c-ops, .c-last, .c-sig, .c-gas) { display: block; }
-  .ranks:nth-child(n) .c-name { width: auto; }
-  .ranks .c-name { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; }
+  .ranks:nth-child(n) .c-name, .accounts:nth-child(n) .c-name { width: auto; }
+  .ranks .c-name { grid-column: 1 / -1; min-width: 0; }
   .ranks td.c-ops { text-align: left; }
   .ranks td.c-ops::before { content: "Operations "; font-weight: 400; color: var(--ink3); }
   .ranks .c-last { order: 1; }
   .ranks .c-sig { order: 2; }
   .ranks .c-gas { order: 3; }
   .ranks .vgas { min-width: 0; margin-left: 0; }
+  /* the third line of the others: two values of their columns, by name */
+  .list .entrypoints td:is(.c-version, .c-median), .list .paymasters td:is(.c-accounts, .c-fees),
+  .list .bundlers td:is(.c-accounts, .c-point), .list .factories td:is(.c-point, .c-first) { display: block; height: 26px; }
+  .ranks td:is(.c-version, .c-accounts), .factories td.c-point { order: 2; text-align: left; }
+  .ranks td:is(.c-median, .c-fees, .c-first), .bundlers td.c-point { order: 3; text-align: right; }
+  .ranks td:is(.c-version, .c-accounts, .c-median, .c-fees, .c-first)::before { color: var(--ink3); }
+  .ranks td.c-version::before { content: "Version "; }
+  .ranks td.c-accounts::before { content: "Accounts "; }
+  .ranks td.c-median::before { content: "Median "; }
+  .ranks td.c-fees::before { content: "Fees "; }
+  .ranks td.c-fees:has(.coin)::after { content: " QMS"; font-size: 12px; color: var(--ink3); }
+  .ranks td.c-first::before { content: "First "; }
 
   .list .blocks-list td:is(.c-block, .c-op, .c-status, .c-age) { display: block; }
   .blocks-list .c-age { order: 1; }
@@ -224,6 +249,7 @@
 
   .list .reasons td:is(.c-reason, .c-meaning, .c-status, .c-ops, .c-last) { display: block; }
   .reasons .c-ops { order: 1; }
+  .reasons td.c-ops::before { content: "Operations "; font-weight: 400; color: var(--ink3); }
   .reasons .c-meaning { order: 2; grid-column: 1 / -1; }
   .reasons .c-status { order: 3; }
   .reasons .c-last { order: 4; }

@@ -42,8 +42,8 @@ type cache struct {
 // from marks a request's context with its client.
 type from struct{}
 
-// enter counts a load of a visitor. One who has clientLoads of them waits for
-// himself, and not everybody for him.
+// enter counts a load of a visitor. One who has clientLoads of them is refused,
+// and takes nothing from the others.
 func (c *cache) enter(ctx context.Context) (leave func(), err error) {
 	client, known := ctx.Value(from{}).(netip.Prefix)
 	if !known { // no request

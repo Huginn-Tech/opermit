@@ -180,13 +180,10 @@ func plain(piece template.HTML) string {
 // Place names an operation whose hash the chain never revealed.
 func (p opPage) Place() string { return "Operation " + num(p.Index+1) + " of its bundle" }
 
-// Nth counts from one.
-func (p opPage) Nth(i int) int { return i + 1 }
-
 func (p opPage) Attempt(i int) string { return num(i+1) + " of " + num(len(p.Attempts)) }
 
 func (p opPage) NeighbourTable() template.HTML {
-	return opTable{Ops: p.Neighbours, Columns: "op block call status sig vgas fee payer age", Current: path(p.Op)}.Draw()
+	return opTable{Ops: p.Neighbours, Columns: addressRoles["account"].Columns, Current: path(p.Op)}.Draw()
 }
 
 // Simulated tells whether the page links to the simulation: an operation that
@@ -211,9 +208,19 @@ func (p opPage) Meaning() []template.HTML {
 	if reason.Meaning != "" {
 		said = append(said, template.HTML(escaped(reason.Meaning)))
 	}
+	if unpaid.MatchString(reason.Raw) {
+		payer := "The account"
+		if reason.Code == "AA31" {
+			payer = "The paymaster's deposit"
+		}
+		said = []template.HTML{template.HTML(payer + " did not cover the operation's highest fee of " + coinText(p.highestFee()) + ".")}
+	}
 	if p.Outcome == aa.Failed {
 		if limit := p.usedUp(); limit > 0 {
 			said = []template.HTML{template.HTML("The call used up its gas limit of " + num(limit) + ".")}
+		}
+		if p.Calls() > 1 {
+			said = append(said, "None of the calls had any effect.")
 		}
 		if p.GasCost != "0" && p.Paymaster != "" {
 			said = append(said, "The paymaster paid the fee.")
@@ -238,6 +245,22 @@ func (p opPage) Meaning() []template.HTML {
 	return said
 }
 
+// unpaid are the reasons of an operation whose highest fee was not there.
+var unpaid = regexp.MustCompile("^AA[23]1 |: prefund failed$|: failed to pay missing funds$")
+
+// highestFee is what the EntryPoint holds for an operation before it runs, in
+// wei. Version 0.6 has one limit for all that a paymaster does.
+func (p opPage) highestFee() string {
+	sum := new(big.Int)
+	for _, name := range []string{"callGasLimit", "verificationGasLimit", "preVerificationGas", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit"} {
+		sum.Add(sum, p.number(name))
+	}
+	if p.Version == "0.6" && p.Paymaster != "" {
+		sum.Add(sum, new(big.Int).Lsh(p.number("verificationGasLimit"), 1))
+	}
+	return sum.Mul(sum, p.number("maxFeePerGas")).String()
+}
+
 // Followed says what the revert of the bundle meant for the operation.
 func (p opPage) Followed() []template.HTML {
 	if p.Outcome != aa.Reverted {
@@ -254,7 +277,7 @@ func (p opPage) Followed() []template.HTML {
 		if used.Hash == p.Hash {
 			said = append(said, "This operation was included later, in block "+block(used.Block)+".")
 		} else {
-			said = append(said, "Nonce "+template.HTML(num(p.Sequence()))+" was included later, in block "+block(used.Block)+".")
+			said = append(said, "Nonce "+template.HTML(num(p.Sequence()))+" was used later by "+operationLink(*used)+" in block "+block(used.Block)+".")
 		}
 	}
 	return said
@@ -266,12 +289,14 @@ func (p opPage) ValidationShare() string { return pct(float64(p.ValidationGas), 
 // asked is one call the account was asked to make. Text stands for one that
 // has nothing to show.
 type asked struct {
-	Text  string
-	Own   bool // a function of the account itself
-	To    string
-	Self  bool   // To is the account
-	Value string // wei
-	Data  []byte
+	Nth    int // of a batch, from 1
+	Failed bool
+	Text   string
+	Own    bool // a function of the account itself
+	To     string
+	Self   bool   // To is the account
+	Value  string // wei
+	Data   []byte
 }
 
 // The top of the page shows the first calls of a batch, its call data more.
@@ -295,8 +320,12 @@ func (p opPage) requests(limit int) []asked {
 		return []asked{{Own: true, Data: data}}
 	}
 	var all []asked
-	for _, inner := range aa.InnerCalls(data, limit) {
-		all = append(all, asked{To: inner.To, Self: inner.To == p.Sender, Value: inner.Value, Data: inner.Data})
+	for i, inner := range aa.InnerCalls(data, limit) {
+		a := asked{To: inner.To, Self: inner.To == p.Sender, Value: inner.Value, Data: inner.Data}
+		if c.Kind == "batch" {
+			a.Nth, a.Failed = i+1, p.Call != nil && p.Call.Failed == i+1
+		}
+		all = append(all, a)
 	}
 	if all == nil { // the calls of a batch that could not be told apart
 		return []asked{{Text: plural(c.Count, "call"), Value: c.Value}}
@@ -382,40 +411,26 @@ func (p opPage) Asks(c asked) template.HTML {
 	if args == nil {
 		return ""
 	}
-	token, qms := aa.Tokens[c.To], aa.Token{Symbol: "QMS", Decimals: 18}
-	value := func(i int) string { return args[i].Values[0] }
+	amount := func(i int) template.HTML { return tokens(args[i].Values[0], p.unit(c, args, i)) }
 	party := func() template.HTML {
-		if value(0) == p.Sender {
+		if args[0].Values[0] == p.Sender {
 			return "itself"
 		}
-		return address(value(0), "contract", "plain")
+		return address(args[0].Values[0], "contract", "plain")
 	}
-	function := c.Function()
-	switch function {
-	case "transfer(address,uint256)":
-		return asks(tokens(value(1), token), "to", party())
+	switch c.Function() {
+	case "transfer(address,uint256)", "withdrawTo(address,uint256)":
+		return asks(amount(1), "to", party())
 	case "approve(address,uint256)":
-		return asks(tokens(value(1), token), "for", party())
+		return asks(amount(1), "for", party())
 	case "withdraw(uint256)":
-		return tokens(value(0), token)
-	case "withdrawTo(address,uint256)":
-		if c.To == p.EntryPoint { // of another contract it can be a token
-			return asks(tokens(value(1), qms), "to", party())
-		}
+		return amount(0)
 	case swapForTokens, swapForQMS:
-		path := args[2].Values
-		if len(path) == 0 {
-			return ""
+		return asks(amount(0), "for at least", amount(1))
+	case qmsForTokens: // the amount of QMS is the value of the call
+		if least := amount(0); least != "" {
+			return `<span class="dim">for at least</span> ` + least
 		}
-		var bought aa.Token
-		switch {
-		case len(path) == 1 || args[2].More > 0: // no end to be seen
-		case function == swapForQMS:
-			bought = qms
-		default:
-			bought = aa.Tokens[path[len(path)-1]]
-		}
-		return asks(tokens(value(0), aa.Tokens[path[0]]), "for at least", tokens(value(1), bought))
 	}
 	return ""
 }
@@ -423,7 +438,56 @@ func (p opPage) Asks(c asked) template.HTML {
 const (
 	swapForTokens = "swapExactTokensForTokens(uint256,uint256,address[],address,uint256)"
 	swapForQMS    = "swapExactTokensForETH(uint256,uint256,address[],address,uint256)"
+	qmsForTokens  = "swapExactETHForTokens(uint256,address[],address,uint256)"
 )
+
+// unit is the token that an argument counts, as far as it is known.
+func (p opPage) unit(c asked, args []aa.Argument, i int) aa.Token {
+	qms := aa.Token{Symbol: "QMS", Decimals: 18}
+	switch args[i].Name {
+	case "value", "amount":
+		return aa.Tokens[c.To]
+	case "withdrawAmount":
+		if c.To == p.EntryPoint { // of another contract it can be a token
+			return qms
+		}
+	case "amountETHMin":
+		return qms
+	case "amountTokenDesired", "amountTokenMin", "amountADesired", "amountAMin":
+		return aa.Tokens[args[0].Values[0]]
+	case "amountBDesired", "amountBMin":
+		return aa.Tokens[args[1].Values[0]]
+	case "amountIn", "amountOutMin":
+		j := slices.IndexFunc(args, func(a aa.Argument) bool { return a.Name == "path" })
+		path := args[j].Values
+		switch {
+		case len(path) == 0:
+		case args[i].Name == "amountIn":
+			return aa.Tokens[path[0]]
+		case len(path) == 1 || args[j].More > 0: // no end to be seen
+		case c.Function() == swapForQMS:
+			return qms
+		default:
+			return aa.Tokens[path[len(path)-1]]
+		}
+	}
+	return aa.Token{}
+}
+
+// Reads is an argument in other words: an amount with its symbol, or a time.
+func (p opPage) Reads(c asked, args []aa.Argument, i int) template.HTML {
+	if len(args[i].Values) != 1 || args[i].Values[0] == maxUint256 {
+		return ""
+	}
+	if args[i].Name == "deadline" {
+		// Some callers leave it open with a number that is no time.
+		if s, err := strconv.ParseInt(args[i].Values[0], 10, 64); err == nil && s < 1e11 {
+			return template.HTML(utc(time.Unix(s, 0)))
+		}
+		return ""
+	}
+	return tokens(args[i].Values[0], p.unit(c, args, i))
+}
 
 // asks joins an amount and what it is for, as far as both are known.
 func asks(amount template.HTML, word string, what template.HTML) template.HTML {
@@ -471,7 +535,7 @@ func (p opPage) Checked() template.HTML {
 		// With both named the line has no room for the verifier, which the
 		// tooltip has.
 		if bothSigned(p.Op) {
-			return `<span class="scheme">` + signedWith(p.Scheme, p.Op) + ` with ECDSA</span>`
+			return `<span class="scheme">` + signedWith(p.Scheme, p.Op) + `</span>`
 		}
 		by := template.HTML("account code")
 		if p.Verifier != "" {
@@ -560,7 +624,7 @@ func (g gasRow) Who() template.HTML {
 	case c.To == "":
 		return "Other calls"
 	case c.Name != "":
-		return template.HTML(`<span class="mono">` + escaped(c.Name) + `</span>`)
+		return template.HTML(`<span class="mono" translate="no">` + escaped(c.Name) + `</span>`)
 	case c.To == g.page.EntryPoint && c.Selector == "":
 		return "EntryPoint"
 	case c.To == g.page.Sender:
@@ -582,18 +646,27 @@ func (g gasRow) What() template.HTML {
 	case c.Selector == "" && c.To == g.page.EntryPoint:
 		return "prefund"
 	case aa.DataOnly(c.To):
-		return `<span data-tip="Called with data only, without a function selector">data only</span>`
+		return `<span data-tip="Hash function of ML-DSA-44&#10;Called with data only, without a function selector">hash</span>`
 	case c.Selector == "":
 		return ""
 	default:
-		return template.HTML(`<span class="mono">` + escaped(cmp.Or(aa.Function(c.Selector), c.Selector)) + `</span>`)
+		return template.HTML(`<span class="mono" translate="no">` + escaped(cmp.Or(aa.Function(c.Selector), c.Selector)) + `</span>`)
 	}
+}
+
+// number reads a field that holds one; one that the operation does not have is 0.
+func (p opPage) number(field string) *big.Int {
+	n, ok := new(big.Int).SetString(strings.TrimPrefix(p.Fields[field], "0x"), 16)
+	if !ok {
+		return new(big.Int)
+	}
+	return n
 }
 
 // limit reads a gas limit. One too large for a number limits nothing.
 func (p opPage) limit(field string) int64 {
-	n, _ := new(big.Int).SetString(strings.TrimPrefix(p.Fields[field], "0x"), 16)
-	if n == nil || !n.IsInt64() {
+	n := p.number(field)
+	if !n.IsInt64() {
 		return 0
 	}
 	return n.Int64()
@@ -658,7 +731,7 @@ func (p opPage) GasRows() []gasRow {
 	if rest := p.rest(); p.ValidationGas > 0 && rest >= 0 {
 		name := "Call and overhead"
 		if p.Factory != "" {
-			name = "Account creation, call and overhead"
+			name = "Creation, call and overhead"
 		}
 		add(gasRow{Name: name, Used: rest})
 		add(gasRow{Name: "Pre-verification", Used: p.limit("preVerificationGas")})

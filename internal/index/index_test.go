@@ -180,12 +180,12 @@ func TestReread(t *testing.T) {
 	// that its factory did not make is stored without it.
 	claimed, plain := b.Ops[0], b.Ops[0]
 	claimed.Unproven = true
-	plain.InitCode, plain.NoFactory = make([]byte, 20), true
+	plain.InitCode, plain.NoFactory, plain.FailedCall = make([]byte, 20), true, 2
 	b.TxHash, b.Ops = "0x2", []aa.OpResult{claimed, plain}
 	if err := ix.db.Save(ctx, []store.Block{{Number: 8, Bundles: []store.Bundle{*b}}}); err != nil {
 		t.Fatal(err)
 	}
-	if ops, err := ix.db.OpsByTx(ctx, "0x2"); err != nil || len(ops) != 1 || ops[0].Index != 1 || ops[0].Factory != "" {
+	if ops, err := ix.db.OpsByTx(ctx, "0x2"); err != nil || len(ops) != 1 || ops[0].Index != 1 || ops[0].Factory != "" || ops[0].Call.Failed != 2 {
 		t.Errorf("one claimed of two: %+v, %v", ops, err)
 	}
 }

@@ -6,7 +6,9 @@
   <div class="figs" id="totals" data-live="ops">
     <div><h2>User operations</h2><p class="fig">{{template "address count" .}}</p></div>
     {{- if .Account}}
-    <div><h2{{with .State}} data-tip="At block {{num .Block}}"{{end}}>Balance</h2><p class="fig">{{with .State}}{{coin .Balance.String}}{{else}}{{dash}}{{end}}</p></div>
+    <div>{{with .State}}{{if gt (.Deposit.Cmp .Balance) 0}}<h2 data-tip="In EntryPoint v0.7, at block {{num .Block}}&#10;Balance {{coinText .Balance.String}}">Deposit</h2><p class="fig">{{coin .Deposit.String}}</p>
+      {{- else}}<h2 data-tip="At block {{num .Block}}{{if gt .Deposit.Sign 0}}&#10;Deposit {{coinText .Deposit.String}}{{end}}">Balance</h2><p class="fig">{{coin .Balance.String}}</p>{{end}}
+      {{- else}}<h2>Balance</h2><p class="fig">{{dash}}</p>{{end}}</div>
     {{- else if eq .Role "factory"}}
     <div><h2>Accounts created</h2><p class="fig">{{num .Figures.Included}}</p></div>
     {{- else}}
@@ -20,7 +22,11 @@
     {{- else}}
     <div><h2 data-tip="Validation gas of the included operations">Validation gas</h2><p class="fig">{{template "address gas" $fees.ValidationGas}}</p></div>
     {{- end}}
-    {{- if not .Account}}
+    {{- if eq .Role "paymaster"}}
+    <div><h2{{with .State}} data-tip="In {{label $.Data.EntryPoint "entrypoint"}}, at block {{num .Block}}"{{end}}>Deposit</h2><p class="fig">{{with .State}}{{coin .Deposit.String}}{{else}}{{dash}}{{end}}</p></div>
+    {{- else if eq .Role "bundler"}}
+    <div><h2{{with .State}} data-tip="At block {{num .Block}}"{{end}}>Balance</h2><p class="fig">{{with .State}}{{coin .Balance.String}}{{else}}{{dash}}{{end}}</p></div>
+    {{- else if not .Account}}
     <div>{{if not .Sizes}}<h2>Signature size</h2><p class="fig">{{dash}}</p>
       {{- else if eq (len .Sizes) 1}}<h2>Signature size</h2><p class="fig">{{num .Smallest}}<small>bytes</small></p>
       {{- else}}<h2>Signature sizes</h2><p class="fig">{{num (len .Sizes)}}<small>{{num .Smallest}} to {{num .Largest}} bytes</small></p>{{end}}</div>
@@ -51,7 +57,7 @@
 </section>
 
 {{with .Keys}}<section class="sheet">
-  <header class="sec"><h2>Key changes</h2>{{if gt $.Data.KeyTotal (len .)}}<p class="nest">{{len .}} of {{num $.Data.KeyTotal}}</p>{{end}}</header>
+  <header class="sec"><h2>Key changes</h2>{{if gt $.Data.KeyTotal (len .)}}{{if $.Data.KeyList}}<a class="lk" href="{{$.Data.KeyList}}">All {{num $.Data.KeyTotal}}</a>{{else}}<p class="nest">{{len .}} of {{num $.Data.KeyTotal}}</p>{{end}}{{end}}</header>
   <div class="tw"><table class="ops keys" aria-label="Key changes">
     <thead><tr><th class="o-op">Operation</th><th class="o-call">Event</th><th class="o-status">Sent by</th><th class="o-payer"><span data-tip="Checks the signatures of the new key">Verifier</span></th><th class="o-age e">Age</th></tr></thead>
     <tbody>{{range .}}
@@ -71,9 +77,9 @@
 {{define "address head"}}{{with .Data}}<header class="sec id">{{glyph .Address 26}}
   {{- if .Name}}<h2>{{.Name}}</h2><span class="addr">{{.Address}}</span>{{else}}<h2 class="addr">{{.Address}}</h2>{{end}}{{copy .Address "address"}}
   {{- with .State}}{{with .Delegate}}<span class="tag pair">Delegated code{{address . "contract"}}</span>{{end}}{{end}}
-  <span id="also" data-live="ops">{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{end}}</span>
+  <span id="also" data-live="ops"><a class="lk note" href="{{.Explorer}}/address/{{.Address}}">QMSScan</a>{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{else}}{{if .Validates}}{{with .Total}}<a class="lk note" href="{{$.Data.List}}">Validation call of {{plural . "operation"}}</a>{{end}}{{end}}{{end}}</span>
   <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
-    {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{else}}<a class="btn" href="{{.Explorer}}/address/{{.Address}}">QMSScan</a>{{end}}</div></header>{{end}}{{end}}
+    {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{end}}</div></header>{{end}}{{end}}
 
 {{define "address count"}}{{$p := .}}<a href="{{.List}}">{{num .Total}}</a>
 {{- if or .Counts.Failed .Counts.Reverted}}<small>
@@ -95,7 +101,8 @@
   <header class="sec"><h2>{{if gt .Total 1}}Latest signature{{else}}Signature{{end}}</h2>
     {{- if eq .Split "l2"}}<p>One shape per byte</p>{{end}}<p class="at">{{operation .Drawn}}</p></header>
   <div class="pic{{if .Long}} long{{if gt (len .Shown) 1}} two{{end}}{{end}}"><canvas class="sign" data-sig="{{.Bytes}}" data-id="{{.Drawn.TxHash}}-{{.Drawn.Index}}-signature" role="img" aria-label="Signature, {{plural .Drawn.SignatureBytes "byte"}}"></canvas></div>
-  {{- if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
+  {{- if and .Long (eq (len .Sizes) 1) (eq .Split "t3")}}{{template "address facts" (slice .SizeFacts 0 2)}}
+  {{- else if and .Long .Sizes}}{{template "address sizes" .}}{{else}}{{template "address facts" .SizeFacts}}{{end}}</div>{{end}}
 
 {{define "address sizes"}}{{$p := .}}{{$wide := eq .Split "l2"}}{{$more := and .Account .Hidden}}<div class="tw"><table class="siz{{if $wide}} wide{{end}}" aria-label="Signature sizes">
 <thead><tr><th><span{{if not (or $wide $more)}} data-tip="Size of the signature, with its scheme or verifier"{{end}}>Signature, bytes</span>

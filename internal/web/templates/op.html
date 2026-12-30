@@ -10,7 +10,7 @@
     </div>
   </header>
   <dl class="facts">
-    <div><dt>Account</dt><dd>{{address .Sender "account" "full" "copy"}}{{if and .Factory .Included}}<span class="dim">Created in this operation</span>{{end}}<span class="note">{{age .Time " ago"}}</span></dd></div>
+    <div><dt>Account</dt><dd>{{address .Sender "account" "full" "copy"}}{{if and .Factory .Included}}<span class="dim">Created in this operation</span>{{end}}<span class="note">{{if .Included}}Included {{end}}{{age .Time " ago"}}</span></dd></div>
     <div{{if gt .Calls 1}} class="several"{{end}}><dt>Call</dt><dd>
       {{- if .Folded}}<details><summary>{{plural .Calls "call"}} <span class="lk">Show</span></summary>{{template "calls" .}}</details>
       {{- else}}{{template "calls" .}}{{end}}</dd></div>
@@ -55,7 +55,7 @@
   <header class="sec"><h2>Overview</h2></header>
   {{if .Drawn}}<div class="drawn">
     <p><span class="name">Signature</span>{{template "size" .}}{{with .Checked}}<span class="who">{{.}}</span>{{end}}</p>
-    <canvas class="sign" data-sig="{{.SignatureData}}" role="img" aria-label="Signature, {{num .SignatureBytes}} bytes"></canvas>
+    <canvas class="sign" data-tip="One shape per byte" data-sig="{{.SignatureData}}" role="img" aria-label="Signature, {{num .SignatureBytes}} bytes"></canvas>
   </div>
   <dl class="facts">{{template "nonce" .}}{{template "bundler" .}}</dl>
   <dl class="facts">{{template "transaction row" .}}{{template "when" .}}</dl>
@@ -90,17 +90,17 @@
 <section class="sheet data" id="data">
   <h2>Operation data</h2>
   {{with .Bytes "callData"}}<details name="data"><summary>Call data <span>{{num .}} bytes</span></summary><div id="calls">
-    <dl class="facts">{{with $p.AccountFunction}}<div><dt>Account function</dt><dd class="mono">{{.}}</dd></div>{{end}}
-    {{- range $i, $c := $p.Listed}}{{if $p.Calls}}<div class="nth"><dt>Call {{$p.Nth $i}}</dt><dd></dd></div>{{end}}
-      {{- if .To}}<div><dt>Target</dt><dd>{{address .To "contract" "full" "copy"}}</dd></div><div><dt>Value</dt><dd>{{.Amount}}</dd></div>{{with .Function}}<div><dt>Function</dt><dd class="mono">{{.}}</dd></div>{{end}}{{end}}
-      {{- range $a := .Args}}<div><dt class="mono">{{.Type}}</dt><dd>{{if eq (len .Values) 1}}{{$c.Argument .Type (index .Values 0)}}{{else}}<div class="lines">{{range .Values}}<p>{{$c.Argument $a.Type .}}</p>{{end}}{{if .More}}<p>{{num .More}} more</p>{{end}}</div>{{end}}</dd></div>{{end}}{{end}}</dl>
+    <dl class="facts">{{with $p.AccountFunction}}<div><dt>Account function</dt><dd class="mono" translate="no">{{.}}</dd></div>{{end}}
+    {{- range $c := $p.Listed}}{{with .Nth}}<div class="nth"><dt>Call {{.}}</dt><dd>{{if $c.Failed}}<span class="bad">Failed</span>{{end}}</dd></div>{{end}}
+      {{- if .To}}<div><dt>Target</dt><dd>{{address .To "contract" "full" "copy"}}</dd></div><div><dt>Value</dt><dd>{{.Amount}}</dd></div>{{with .Function}}<div><dt>Function</dt><dd class="mono" translate="no">{{.}}</dd></div>{{end}}{{end}}
+      {{- range $i, $a := .Args}}<div><dt class="mono" translate="no"{{if .Name}} data-tip="{{.Type}}"{{end}}>{{or .Name .Type}}</dt><dd>{{if eq (len .Values) 1}}{{$c.Argument .Type (index .Values 0)}}{{with $p.Reads $c $c.Args $i}}<span class="dim">{{.}}</span>{{end}}{{else}}<div class="lines">{{range .Values}}<p>{{$c.Argument $a.Type .}}</p>{{end}}{{if .More}}<p>{{num .More}} more</p>{{end}}</div>{{end}}</dd></div>{{end}}{{end}}</dl>
     {{- if and (gt $p.Calls (len $p.Listed)) (gt (len $p.Listed) 1)}}<p class="open">{{len $p.Listed}} of {{num $p.Calls}} calls</p>{{end}}
     {{- template "raw" ($p.Raw "callData" "call data")}}
   </div></details>{{end}}
   <details name="data"><summary>Gas and fee fields</summary><div><dl class="facts">{{range .Limits}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}</dl></div></details>
   {{with .Bytes "signature"}}<details name="data"><summary>Signature <span>{{num .}} bytes</span></summary><div>{{template "raw" ($p.Raw "signature" "signature")}}</div></details>{{end}}
-  <details name="data"><summary>JSON</summary><div id="json">
-    {{- if not .Large}}<div class="box json">{{copy .JSON "JSON"}}<pre>{{.Pretty}}</pre></div>{{end}}<p class="open"><a class="lk" href="{{.API}}">Open in API</a></p></div></details>
+  <details name="data"><summary>JSON</summary><div id="json" data-live="{{.Block}}">
+    {{- if not .Large}}<div class="box json">{{copy .JSON "JSON"}}<pre translate="no">{{.Pretty}}</pre></div>{{end}}<p class="open"><a class="lk" href="{{.API}}">Open in API</a></p></div></details>
   {{if .Hash}}<details name="data"><summary>API</summary><div class="curl">{{range .Curls $.Base}}{{box . "command"}}{{end}}</div></details>{{end}}
 </section>
 </div>
@@ -114,7 +114,7 @@
 {{define "size"}}<a class="lk" href="/operations?size={{.SignatureBytes}}">{{num .SignatureBytes}} bytes</a>{{end}}
 
 {{define "nonce"}}
-    <div><dt>Nonce</dt><dd>{{num .Sequence}}{{with .NonceKey}}<span class="dim">key</span><span class="mono" data-tip="{{.}}">{{short .}}</span>{{end}}</dd></div>
+    <div><dt>Nonce</dt><dd>{{num .Sequence}}{{with .NonceKey}}<span class="dim">key</span><span class="mono"{{if ne (short .) .}} data-tip="{{.}}"{{end}}>{{short .}}</span>{{end}}</dd></div>
     <div><dt>EntryPoint</dt><dd>{{address .EntryPoint "entrypoint" "copy"}}{{if ne (label .EntryPoint "entrypoint") "EntryPoint v0.7"}}<span class="dim">v{{.Version}}</span>{{end}}</dd></div>{{end}}
 
 {{define "bundler"}}
@@ -122,7 +122,7 @@
     <div><dt>Paymaster</dt><dd>{{if .Paymaster}}{{address .Paymaster "paymaster" "copy"}}{{else}}<span class="dim">None</span>{{end}}</dd></div>
     {{if .Factory}}<div><dt>Factory</dt><dd>{{address .Factory "factory" "copy"}}</dd></div>
     {{- else}}<div><dt>Precompiles</dt><dd><span>{{range $i, $c := .Precompiles}}{{if $i}}, {{end}}<span data-tip="{{.Name}}
-{{plural .Count "call"}} per operation"><span class="mono">{{.Name}}</span>{{if gt .Count 9}}<span class="dim">, {{plural .Count "call"}}</span>{{end}}</span>
+{{plural .Count "call"}} per operation"><span class="mono" translate="no">{{.Name}}</span>{{if gt .Count 9}}<span class="dim">, {{plural .Count "call"}}</span>{{end}}</span>
     {{- else}}{{if .ValidationCalls}}<span class="dim">None</span>{{else}}{{dash}}{{end}}{{end}}</span></dd></div>{{end}}{{end}}
 
 {{define "transaction row"}}<div><dt>Bundle transaction</dt><dd>{{transaction .TxHash "copy"}}</dd></div>{{end}}

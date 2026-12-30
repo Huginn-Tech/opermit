@@ -22,7 +22,7 @@ func TestNamed(t *testing.T) {
 		"0xa9059cbb": {Kind: "Function", Text: aa.Function("0xa9059cbb"), Note: "9 operations", Href: "/operations?call=0xa9059cbb", Code: true, Whole: true},
 		"mldsa44":    {Kind: "Scheme", Text: "ML-DSA-44", Href: "/operations?scheme=ML-DSA-44"},
 		"sphincs":    {Kind: "Scheme", Text: "SPHINCS+", Href: "/operations?scheme=SPHINCS%2B"},
-		"sponsorpay": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xd959…a8ee", Href: "/address/0xd9591c3d386ee885a1589b69731f80e72f02a8ee"},
+		"sponsorpay": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xd959…a8ee", Href: "/address/0xd9591c3d386ee885a1589b69731f80e72f02a8ee", Tail: "a8ee"},
 		"paymasters": {Kind: "Page", Text: "Paymasters", Href: "/paymasters", Whole: true},
 		"factor":     {Kind: "Page", Text: "Factories", Href: "/factories"},
 		"opermit 2":  {Kind: "Bundler", Text: "Opermit 2", Note: "0x2ea8…069e", Href: "/address/" + aa.Opermit2},
@@ -35,8 +35,11 @@ func TestNamed(t *testing.T) {
 		"simulate":        {Kind: "Page", Text: "Simulate", Href: "/simulate", Whole: true},
 		"user operations": {Kind: "Page", Text: "User operations", Href: "/operations", Whole: true},
 		"live demo":       {Kind: "Page", Text: "Live demo", Href: "/try", Whole: true},
+		"quantum":         {Kind: "Page", Text: "Post-quantum operations", Href: "/operations?scheme=any", Whole: true},
+		"docs":            {Kind: "Page", Text: "Guide", Href: "/developers", Whole: true},
+		"signature size":  {Kind: "Page", Text: "Validation gas by signature size", Href: "/validation", Whole: true},
 
-		"sponsorpaymaster 843e": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xfb18…843e", Href: "/address/0xfb18d10d985d634d2a539144eab7348ed030843e"},
+		"sponsorpaymaster 843e": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xfb18…843e", Href: "/address/0xfb18d10d985d634d2a539144eab7348ed030843e", Tail: "843e"},
 	} {
 		if got := named(typed, terms, reasons); len(got) == 0 || got[0] != want {
 			t.Errorf("%s: got %+v", typed, got)

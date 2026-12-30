@@ -32,7 +32,7 @@
 .verdict .six .fig .mono { font-size: 15px; font-weight: 500; line-height: 1; }
 .verdict .fig .tail { display: none; } /* no room here: its tooltip has the address */
 .verdict .six h2:has(em) { display: flex; justify-content: space-between; gap: 8px; width: auto; white-space: nowrap; }
-.verdict .six em { font-style: normal; font-weight: 400; }
+.verdict .six em { font-style: normal; font-weight: 400; font-variant-numeric: tabular-nums; }
 
 #finality { display: flex; }
 
@@ -53,9 +53,9 @@
 @keyframes turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { :is(.states .run, .mark.run)::before { animation: none; } }
 
-.attempts th:nth-child(1) { width: 110px; }
-.attempts th:nth-child(2) { width: 110px; }
-.attempts th:nth-child(3) { width: 120px; }
+.attempts th:nth-child(1) { width: 98px; }
+.attempts th:nth-child(2) { width: 98px; }
+.attempts th:nth-child(3) { width: 144px; }
 .attempts th:nth-child(5) { width: 170px; }
 .attempts th:nth-child(6) { width: 190px; }
 .attempts { --min: 860px; }
@@ -97,6 +97,7 @@
 .data .json i { font-style: normal; color: var(--ink3); }
 .data .open { padding: 4px 0 10px; font-size: 13px; font-weight: 500; }
 .data .lines p { min-height: 26px; }
+.data dt { overflow-wrap: anywhere; }
 .data .nth { min-height: 0; border: 0; padding: 14px 0 4px; }
 .data .nth dt { font-weight: 500; color: var(--ink); }
 /* five whole lines of long bytes, fading until they are scrolled to the end */
@@ -183,6 +184,13 @@
   .transfers th.amount { width: 24%; }
   .transfers .amount { padding-right: 28px; }
 }
+/* the names of the operation data in one row, also beside a scroll bar */
+@supports selector(::details-content) {
+  @media (min-width: 768px) and (max-width: 812px) {
+    .data > h2 { margin-right: 5px; }
+    .data summary { padding-inline: 6px; }
+  }
+}
 /* a phone */
 @media (max-width: 767px) {
   /* two lines: token and amount, then from and to */
@@ -195,8 +203,9 @@
   .transfers td:nth-child(3)::before { content: "From "; color: var(--ink3); }
   .transfers td:nth-child(4)::before { content: "To "; color: var(--ink3); }
   .verdict .acts { flex-wrap: wrap; flex-shrink: 1; }
+  .verdict .acts > [href^="/simulate"] ~ [href="#json"] { display: none; } /* the badge and the buttons on one line */
   /* the reason, then the calls */
-  #operation .verdict .facts:has(.why) { display: flex; flex-direction: column; }
+  #operation .verdict .facts:has(.why) { display: flex; flex-direction: column; reading-flow: flex-visual; }
   #operation .verdict .facts:has(.why) > :nth-child(2) { order: 1; border-bottom-color: transparent; }
   #operation .verdict .facts > .why { border-bottom-color: var(--line); }
   .lines .at { display: inline-flex; align-items: center; gap: 10px; min-width: 0; } /* "on" stays with its contract, "with" with its amount */
@@ -204,12 +213,17 @@
   .gas.uncharged .share { display: none; } /* no head says what it is a share of */
   .gas tr:last-child { border-bottom: 0; }
   .over .facts dd { white-space: normal; }
+  .over .facts dd:has(> .dim + .mono) { flex-wrap: wrap; } /* the key of a nonce goes under it as a whole */
+  .over .facts :has(+ .copy) { max-width: calc(100% - 33px); }
   .verdict .six .figs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .verdict .fig .adr { overflow: hidden; text-overflow: ellipsis; }
   .verdict .six .figs > div:nth-child(1) { grid-column: 1 / -1; }
   .verdict .six .figs > div:nth-child(3):last-child { grid-column: auto; }
   .over .facts > div, .over .facts:last-child > div { grid-template-columns: 124px minmax(0, 1fr); gap: 8px; }
   .drawn p { flex-wrap: wrap; gap: 0 10px; height: auto; padding-block: 10px; line-height: 24px; }
   .drawn .name { width: 122px; }
+  .data dt.mono { font-size: 12px; } /* the name of a parameter in one line */
   .drawn .who { flex-basis: 100%; margin-left: 0; }
 }
 @media (max-width: 380px) { .verdict .fig .adr { font-size: 13px; } }
+@media (max-width: 359px) { .verdict .six .figs { grid-template-columns: minmax(0, 140fr) minmax(0, 114fr); } } /* "SponsorPaymaster" whole */

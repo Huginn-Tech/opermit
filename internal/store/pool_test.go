@@ -162,7 +162,7 @@ func TestSponsored(t *testing.T) {
 		testOp{entryPoint: "canonical", sender: "a", paymaster: "p", outcome: "success", cost: 3_000, hoursAgo: 25},
 		testOp{entryPoint: "canonical", sender: "a", paymaster: "other", outcome: "success", cost: 3_000},
 		testOp{entryPoint: "canonical", sender: "b", paymaster: "p", outcome: "success", cost: 3},
-		// Anybody can name an account and a paymaster on an EntryPoint of his own.
+		// Anybody can name an account and a paymaster on an EntryPoint of their own.
 		testOp{entryPoint: "private", sender: "b", paymaster: "p", outcome: "success", cost: 3_000},
 	)
 	if spent, err := db.SponsorSpent(ctx, "canonical", "p"); err != nil || spent != 123 {

@@ -26,7 +26,7 @@ const (
 
 	// rules is raised when this program comes to read bundles differently. An
 	// index made by other rules is then read again.
-	rules = "9"
+	rules = "10"
 
 	portion = 20 // bundles read again between two looks at the chain
 

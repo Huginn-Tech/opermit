@@ -149,7 +149,7 @@ func (db *DB) Role(ctx context.Context, address string) (string, error) {
 }
 
 // EntryPoints lists the EntryPoints, oldest first. Anybody can add one, so
-// this and the lists below end at 100.
+// the list ends at 100.
 func (db *DB) EntryPoints(ctx context.Context) ([]string, error) {
 	rows, err := db.site.Query(ctx, `select entry_point from bundles where success group by 1 order by min(block_number) limit 100`)
 	if err != nil {

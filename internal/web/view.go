@@ -32,7 +32,7 @@ func init() {
 		"asset": asset, "menu": func() []menuItem { return menu }, "tabs": func() []menuItem { return devTabs }, "apiGroups": apiGroups, "source": func() string { return source },
 		"num": num, "plural": plural, "short": short, "utc": utc, "day": day, "ago": ago,
 		"coin": coin, "coinText": coinText, "gwei": gwei, "dash": func() template.HTML { return dash },
-		"icon": icon, "copy": copyButton, "address": address, "label": label, "glyph": glyph,
+		"icon": icon, "copy": copyButton, "address": address, "words": words, "label": label, "glyph": glyph,
 		"path": path, "operation": operationLink, "transaction": transaction, "blockLink": block, "age": age,
 		"mark": drawMark, "stat": stat, "badge": badge, "finality": finality, "states": states,
 		"call": call, "vgas": vgas, "od": od, "dot": dot, "tone": gasTone, "bar": drawBar, "box": box, "empty": empty,
@@ -238,6 +238,13 @@ func drawAddress(a, role, also string, options ...string) template.HTML {
 	return draw("address", p)
 }
 
+var nextWord = regexp.MustCompile(`([a-z0-9])([A-Z])`)
+
+// words lets a name of a contract break between its words, where it has no room.
+func words(name string) template.HTML {
+	return template.HTML(nextWord.ReplaceAllString(template.HTMLEscapeString(name), "$1<wbr>$2"))
+}
+
 // label is the same as plain text.
 func label(a, role string) string {
 	name := aa.Name(a, role)
@@ -249,8 +256,8 @@ func label(a, role string) string {
 
 var quarters = [4]string{"M0 0H7A7 7 0 0 1 0 7Z", "M7 0V7A7 7 0 0 1 0 0Z", "M7 7H0A7 7 0 0 1 7 0Z", "M0 7V0A7 7 0 0 1 7 7Z"}
 
-// glyph is the mark of an address: four quarter discs, the shape of the cup in
-// the logo, turned and toned by its bytes.
+// glyph is the mark of an address: four quarter discs, turned and toned by its
+// bytes.
 func glyph(a string, size int) template.HTML {
 	at := func(i int) int {
 		if len(a) < 4+2*i {
@@ -516,6 +523,15 @@ func signedWith(name string, o store.Op) template.HTML {
 	}
 	if _, precompiles := precompiled(o); precompiles != "" {
 		tip += "\n" + precompiles
+	}
+	return schemeOf(name, tip, o)
+}
+
+// schemeOf names the scheme of a signature, and ECDSA beside it when that was
+// checked too.
+func schemeOf(name, tip string, o store.Op) template.HTML {
+	if bothSigned(o) {
+		return scheme(name, tip) + ` <span class="also">+ ECDSA</span>`
 	}
 	return scheme(name, tip)
 }

@@ -110,7 +110,7 @@ func (s *server) simulateIndexed(r *http.Request, p *simulatePage) {
 	if hash := strings.ToLower(r.URL.Query().Get("h")); isHash.MatchString(hash) {
 		o, err := s.simulatable(r.Context(), hash)
 		if err == nil && o != nil {
-			p.Text, p.At, p.Latest = operationText(*o), o.Block-1, false
+			p.Text, p.At, p.Latest = string(inOrder(o.UserOp)), o.Block-1, false
 			s.answerText(p, func(op json.RawMessage) (*bundle.Simulation, error) {
 				return lookup(r.Context(), s.cache.visitors(), "simulated "+hash, time.Minute, func(ctx context.Context) (*bundle.Simulation, error) {
 					return s.simulation(ctx, &caller{addr: clientOf(r)}, op, p.At)
@@ -209,7 +209,8 @@ func (s *server) answerText(p *simulatePage, ask func(json.RawMessage) (*bundle.
 	}
 }
 
-// opFields are the fields of an operation in the format of the RPC.
+// opFields are the fields of an operation in the format of the RPC, in the
+// order of ERC-7769.
 var opFields = []string{
 	"sender", "nonce", "factory", "factoryData", "callData", "callGasLimit", "verificationGasLimit", "preVerificationGas",
 	"maxFeePerGas", "maxPriorityFeePerGas", "paymaster", "paymasterVerificationGasLimit", "paymasterPostOpGasLimit", "paymasterData", "signature",
@@ -305,17 +306,33 @@ func change(text string, values []string) string {
 	return text
 }
 
-// operationText writes an operation of the index with a line for each field.
-func operationText(o store.Op) string {
-	var fields map[string]string
-	json.Unmarshal(o.UserOp, &fields)
-	var b strings.Builder
+// writeOp writes an operation with a line for each field, or nothing when it
+// has none or others than opFields.
+func writeOp(fields map[string]string) json.RawMessage {
+	var b bytes.Buffer
+	n := 0
 	for _, name := range opFields {
 		if value := fields[name]; value != "" {
-			fmt.Fprintf(&b, "%s\n  %q: %q", map[bool]string{true: "{", false: ","}[b.Len() == 0], name, value)
+			fmt.Fprintf(&b, "%s\n  %q: %q", map[bool]string{true: "{", false: ","}[n == 0], name, value)
+			n++
 		}
 	}
-	return b.String() + "\n}"
+	if n == 0 || n < len(fields) {
+		return nil
+	}
+	b.WriteString("\n}")
+	return b.Bytes()
+}
+
+// inOrder returns an operation of the database, which has its own order, with
+// the fields in that of opFields. One of an older EntryPoint stays as it is.
+func inOrder(op json.RawMessage) json.RawMessage {
+	var fields map[string]string
+	json.Unmarshal(op, &fields)
+	if text := writeOp(fields); text != nil {
+		return text
+	}
+	return op
 }
 
 // simulatable returns an operation that the bundler could have been sent, or
@@ -343,14 +360,14 @@ func (s *server) samples(ctx context.Context) ([]sample, error) {
 	if err != nil || o == nil {
 		return nil, err
 	}
-	text := operationText(*o)
+	text := string(inOrder(o.UserOp))
 	all := []sample{{"valid", "Valid", text, o.Block - 1, text}}
 	if end := strings.LastIndexByte(text, '"') - 400; end > strings.Index(text, `"signature"`)+400 {
 		bit, _ := strconv.ParseUint(text[end:end+1], 16, 8)
 		all = append(all, sample{"signature", "Wrong signature", text[:end] + strconv.FormatUint(bit^1, 16) + text[end+1:], o.Block - 1, text})
 	}
 	if o, err = s.simulatable(ctx, sampledGas); o != nil {
-		text = operationText(*o)
+		text = string(inOrder(o.UserOp))
 		all = append(all, sample{"gas", "Low gas limit", change(text, []string{"verificationGasLimit", "0x927c0"}), o.Block - 1, text})
 	}
 	return all, err

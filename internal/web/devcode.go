@@ -12,9 +12,9 @@ import (
 	"github.com/Huginn-Tech/opermit/internal/eth"
 )
 
-// The code of the first operation, as the page shows and copies it. A line has
-// 74 characters at most: that is what half a page holds. Names in braces are
-// filled in from the page.
+// The code of the first operation, as the page shows and copies it. Half a page
+// holds 74 characters at its narrowest, 901 px; the few longer lines scroll there.
+// Names in braces are filled in from the page.
 
 // curl is one shell session, for plain sh. rpc prints each answer whole and
 // returns its fields after a comma, to go into the operation as they are. An
@@ -137,6 +137,7 @@ const bundler = createBundlerClient({
   userOperation: { estimateFeesPerGas: ` + fees + ` },
 })
 const hash = await bundler.sendUserOperation({ ` + operation + ` })
+  .catch(e => { console.error(e.details || e, e.url ?? ''); process.exit(1) })
 console.log('{site}/op/' + hash)
 const { success } = await bundler.waitForUserOperationReceipt({ hash })
 console.log(success)`
@@ -176,7 +177,7 @@ const client = createClient({ chain: qms, transport: http() })
 const account = await toSimpleSmartAccount({ client, owner, address })`
 )
 
-const ownSign = `// Your signer. It gets the hash of an operation, 0x and 64 digits.
+const ownSign = `// Your signer. It gets a hash in hex and returns the signature in hex.
 export async function sign(hash) {
   throw new Error('No signature yet for ' + hash)
 }
@@ -268,11 +269,11 @@ func (p developersPage) Languages() []language {
 	all := []language{
 		{"typescript", "TypeScript", []step{
 			{"Install", nodePackages, typescriptInstall},
-			{"Program", `<code>first.mjs</code><br>Sends a call from an ML-DSA-44 account. The first call creates the account, and the paymaster pays the gas.<br>With the key file of the <a class="lk" href="/try">Live demo</a> as <code>key.json</code>, or a new one.`, typescript},
+			{"Program", `<code>first.mjs</code><br>Sends a call from an ML-DSA-44 account. The first call creates the account, and the paymaster pays the gas.<br>With the key file of the <a class="lk" href="/try">Live demo</a> as <code>key.json</code>, or a new one. If a wallet holds a second key, see the <a class="lk" href="` + source + `#javascript">README</a>.`, typescript},
 			{"Run", "", "node first.mjs"},
 		}, false},
 		{"go", "Go", []step{
-			{"Command", "Go 1.27<br>Creates a key, then the account with its first call. The paymaster pays the gas.", goCommand},
+			{"Command", "Go 1.27 or later<br>Creates a key, then the account with its first call. The paymaster pays the gas.", goCommand},
 			{"Package", "", goInstall},
 			{"Program", "<code>main.go</code><br>With the key file of the command, or a new one.", goProgram},
 			{"Run", "", "go run ."},
@@ -286,18 +287,21 @@ func (p developersPage) Languages() []language {
 		}
 		fill = append(fill, "{sender}", a.Sender, "{nonce}", a.Nonce, "{signature}", signature, "{highest}", highest, "{tip}", tip)
 		sign := step{"Signature", "Yours, over the 32-byte hash.", "SIG=0x..."}
-		var check template.HTML
-		if !p.Fills() {
-			check = ` The <a class="lk" href="#account">account check</a> fills in both for yours.`
-		}
 		switch {
 		case p.Fills() && p.Check.Factory == aa.SimpleFactory:
 			sign.Note = "The owner's, over the hash as an Ethereum message."
 		case a.Signature == eth.Hex(account.Placeholder):
-			sign = step{"Signature", "For <code>key.json</code>, with the packages of TypeScript. A SimpleAccount signs the hash as an Ethereum message.", curlSign}
+			sign = step{"Signature", "For <code>key.json</code>, after the Install step of TypeScript. The owner of a SimpleAccount signs the hash as an Ethereum message.", curlSign}
+		}
+		from := template.HTML(`Your account as sender and an unused nonce key. The <a class="lk" href="#account">account check</a> fills in both for yours.`)
+		switch {
+		case p.Fills():
+			from = "For " + address(p.Check.Address, "account") + ", with an unused nonce."
+		case sign.Code == curlSign:
+			from += " An account of <code>key.json</code> is created by <code>opermit-account</code> or the TypeScript program."
 		}
 		all = append(all, language{"curl", "curl", []step{
-			{"Operation", "Your account as sender and an unused nonce key." + check + " An account of <code>key.json</code> is created by <code>opermit-account</code> or the TypeScript program.", curlStart},
+			{"Operation", "sh or bash<br>" + from, curlStart},
 			{"Gas", "With the paymaster's stub and a <a class=\"lk\" href=\"#schemes\">placeholder signature</a>.", curlGas},
 			{"Paymaster signature", "For exactly these fields. Any change needs a new one.", curlApproval},
 			{"Hash", "The outcome is <code>rejected</code> until the operation is signed.", curlHash},
@@ -328,9 +332,13 @@ func (p developersPage) own(opermit string) []step {
 	switch {
 	case !p.Fills():
 		install.Code += " permissionless@0.5.2"
-		return []step{install, {"Program", `<code>own.mjs</code><br>For a new SimpleAccount, with the gas paid by the paymaster. After an <a class="lk" href="#account">account check</a> it is for the checked account.`, simpleNew + calls}, run}
+		note := template.HTML("<code>own.mjs</code><br>For a new SimpleAccount, with the gas paid by the paymaster.")
+		if c == nil {
+			note += ` After an <a class="lk" href="#account">account check</a> it is for the checked account.`
+		}
+		return []step{install, {"Program", note, simpleNew + calls}, run}
 	case c.Contract.Key != "" && c.Contract.Size == len(account.PlaceholderFor(true)):
-		return []step{{"Command", "Go 1.27<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>. If a wallet holds the ECDSA key, open the file in the <a class=\"lk\" href=\"/try\">live demo</a>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
+		return []step{{"Command", "Go 1.27 or later<br>This account signs with ML-DSA-44 and ECDSA. Its key file is <code>key.json</code>. If a wallet holds the ECDSA key, open the file in the <a class=\"lk\" href=\"/try\">Live demo</a>.", "go install github.com/Huginn-Tech/opermit/cmd/opermit-account@latest\nopermit-account send --wait key.json"}}
 	case c.Contract.Key != "":
 		install.Note, install.Code = nodePackages, typescriptInstall
 		opermit = strings.NewReplacer("existsSync, readFileSync, writeFileSync", "readFileSync", typescriptKey, "").Replace(opermit)
@@ -347,6 +355,10 @@ func (p developersPage) own(opermit string) []step {
 	if !ok {
 		call = ownCalls[""]
 	}
+	does := template.HTML(", which calls itself.")
+	if call == ownCalls[""] {
+		does = ", without a call."
+	}
 	key, leaf := new(big.Int).Rsh(c.next(), 64), ""
 	if slices.Contains(c.Schemes, aa.LMS) {
 		leaf = " // the next leaf"
@@ -356,13 +368,13 @@ func (p developersPage) own(opermit string) []step {
 	case stub == "":
 		stub, form = "0x...", "a signature with the form and length of yours"
 	case last.Signature == "":
-		form = "this is for ECDSA. Another scheme needs a\n// signature with its own form and length"
+		form = "a placeholder for ECDSA. Another scheme needs a\n// signature with its own form and length"
 	}
 	program := strings.NewReplacer(append(known, "{imports}", call.Imports, "{key}", key.String()+"n", "{leaf}", leaf, "{call}", call.Code)...).Replace(ownProgram)
 	return []step{
 		install,
 		{"Signature", "<code>sign.mjs</code>", strings.NewReplacer("{form}", form, "{stub}", stub).Replace(ownSign)},
-		{"Program", "<code>own.mjs</code><br>For " + address(c.Address, "account") + ", which calls itself.", program + bundlerClient("sponsoredFees", "callData, nonce")},
+		{"Program", "<code>own.mjs</code><br>For " + address(c.Address, "account") + does, program + bundlerClient("sponsoredFees", "callData, nonce")},
 		run,
 	}
 }

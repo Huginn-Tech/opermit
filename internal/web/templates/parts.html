@@ -11,7 +11,7 @@
 {{define "address tip"}}{{if or .Also (not .Full)}} data-tip="{{.Address}}{{with .Also}}
 {{.}}{{end}}"{{end}}{{end}}
 
-{{define "address text"}}{{.Mark}}{{with .Name}}<span>{{.}}{{if $.Full}} {{end}}</span>{{end}}
+{{define "address text"}}{{.Mark}}{{with .Name}}<span>{{words .}}{{if $.Full}} {{end}}</span>{{end}}
 {{- if .Full}}<span class="mono">{{.Address}}</span>{{if .Name}}<span class="mono ends">{{short .Address}}</span>{{end}}
 {{- else if not .Name}}<span class="mono">{{short .Address}}</span>
 {{- else if .Tail}}<span class="mono tail opt"> {{.Tail}}</span>{{end}}
@@ -21,7 +21,7 @@
 
 {{define "transaction"}}<a class="lk mono" href="/tx/{{.Hash}}"{{if not .Full}} data-tip="{{.Hash}}"{{end}}>{{if .Full}}{{.Hash}}{{else}}{{short .Hash}}{{end}}</a>{{if .Copy}}{{copy .Hash "transaction hash"}}{{end}}{{end}}
 
-{{define "age"}}<time datetime="{{.Time.Format "2006-01-02T15:04:05Z"}}" data-tip="{{utc .Time}}{{if .Block}}
+{{define "age"}}<time translate="no" datetime="{{.Time.Format "2006-01-02T15:04:05Z"}}" data-tip="{{utc .Time}}{{if .Block}}
 Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}}{{.Tail}}</time>{{end}}
 
 {{define "stat"}}<span class="stat{{if .Bad}} bad{{end}}">{{mark .Outcome}}{{.Word}}</span>{{end}}
@@ -35,18 +35,19 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 
 {{define "call"}}<span class="call"><span class="cut">
 {{- if .Amount}}<span class="opt">Send </span><span{{with .Exact}} data-tip="{{.}} QMS"{{end}}>{{.Amount}}</span><span class="unit opt"> QMS</span>
-{{- else if .Function}}<span class="mono"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Function}}</span>
+{{- else if .Function}}<span class="mono" translate="no"{{with .Tip}} data-tip="{{.}}"{{end}}>{{.Function}}</span>
 {{- else}}{{.Text}}{{end}}</span>
 {{- if .Target}} <span class="to"><span{{if .Quiet}} class="opt"{{end}}>{{.Word}} </span>{{.Target}}</span>{{end}}
 {{- if .More}} <span class="rest" data-tip="{{.All}}">+{{num .More}}<span> {{if eq .More 1}}call{{else}}calls{{end}}</span></span>{{end}}</span>{{end}}
 
 {{/* One call an account was asked to make, with a link to its target. */}}
-{{define "request"}}
+{{define "request"}}{{with .Nth}}<span class="nth">{{.}}</span> {{end}}
 {{- if .Text}}<span>{{.Text}}</span>{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}
 {{- else if .Message}}<span>Message “{{.Message}}”</span> {{template "target" .}}{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}
-{{- else if .Function}}{{if not .Name}}<span class="dim">Function</span> {{end}}<span class="mono">{{or .Name .Function}}</span>
+{{- else if .Function}}{{if not .Name}}<span class="dim">Function</span> {{end}}<span class="mono" translate="no">{{or .Name .Function}}</span>
   {{- if .Own}} <span class="dim">on the account</span>{{else}} {{template "target" .}}{{if .Sends}} <span class="at"><span class="dim">with</span> {{.Amount}}</span>{{end}}{{end}}
 {{- else}}<span>{{if .Sends}}Send {{.Amount}}{{else}}Empty call{{end}}</span> {{template "target" .}}{{end}}
+{{- if .Failed}} <span class="bad">Failed</span>{{end}}
 {{- end}}
 
 {{define "target"}}<span class="at"><span class="dim">{{if .Function}}on{{else}}to{{end}}</span> {{if .Self}}<span>itself</span>{{else}}{{address .To "contract" "full" "copy"}}{{end}}</span>{{end}}
@@ -63,7 +64,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 {{define "ops"}}<div class="tw"{{with .ID}} id="{{.}}"{{end}}><table class="ops" aria-label="User operations">
 <thead><tr>{{range .Heads}}<th class="o-{{.Key}}{{if .Right}} e{{end}}">{{if .Tip}}<span data-tip="{{.Tip}}">{{.Head}}</span>{{else}}{{.Head}}{{end}}</th>{{end}}</tr></thead>
 <tbody>
-{{$heads := .Heads}}{{range $o := .Ops}}<tr data-go data-id="{{.TxHash}}-{{.Index}}"{{if eq (path .) $.Current}} class="current"{{end}}>
+{{$heads := .Heads}}{{range $o := .Ops}}<tr data-id="{{.TxHash}}-{{.Index}}"{{if eq (path .) $.Current}} class="current" aria-current="true"{{else}} data-go{{end}}>
 {{- range $heads}}<td class="o-{{.Key}}{{if .Right}} e{{end}}">{{$.Cell $o .Key}}</td>{{end}}</tr>
 {{else}}<tr><td class="empty" colspan="{{len .Heads}}">{{or .Empty "No user operations"}}</td></tr>
 {{end}}</tbody>
@@ -71,7 +72,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 
 {{define "more"}}<div class="more">{{if .Href}}{{if .Total}}<span>{{num .First}} to <span data-shown="{{.First}}">{{num .Shown}}</span> of {{num .Total}}</span>{{end}}<a class="btn" data-more href="{{.Href}}">Show more</a>{{end}}</div>{{end}}
 
-{{define "box"}}<div class="box">{{copy .Value .What}}<pre tabindex="0">{{.Value}}</pre></div>{{end}}
+{{define "box"}}<div class="box">{{copy .Value .What}}<pre tabindex="0" translate="no">{{.Value}}</pre></div>{{end}}
 
 {{define "empty"}}<div class="empty"><b>{{.Title}}</b>{{with .Text}}<p>{{.}}</p>{{end}}</div>{{end}}
 
@@ -92,7 +93,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 {{define "desk"}}<nav class="desk" aria-label="Developers">{{range tabs}}<a href="{{.Href}}"{{if eq .Text $.Tab}} aria-current="page"{{end}}>{{.Text}}</a>{{end}}</nav>{{end}}
 
 {{define "network"}}<dl class="network">
-  <div><dt>Endpoint</dt><dd><span class="mono">{{.Base}}/rpc</span>{{copy (print .Base "/rpc") "endpoint URL"}}</dd></div>
+  <div><dt>Bundler RPC</dt><dd><span class="mono">{{slice .Base 8}}/rpc</span>{{copy (print .Base "/rpc") "bundler RPC URL"}}</dd></div>
   <div><dt>EntryPoint v0.7</dt><dd><span class="mono wide">0x0000000071727De22E5E9d8BAf0edAc6f37da032</span><span class="mono tight" aria-hidden="true">0x0000…a032</span>{{copy "0x0000000071727De22E5E9d8BAf0edAc6f37da032" "EntryPoint address"}}</dd></div>
   <div><dt>Chain ID</dt><dd><span class="mono">19480</span>{{copy "19480" "chain ID"}}</dd></div>
 </dl>{{end}}

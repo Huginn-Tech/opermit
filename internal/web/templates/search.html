@@ -7,4 +7,4 @@
 {{else}}  {{empty "No match" "Hash, address, block, verifier, signature size or reason"}}
 {{end}}</section>{{end}}
 
-{{define "part-matches"}}{{range .Data}}<a role="option" href="{{.Href}}"><span class="k">{{.Kind}}</span><span{{if .Code}} class="mono"{{end}}>{{.Text}}</span>{{with .Note}}<span class="m">{{.}}</span>{{end}}</a>{{else}}<p><b>No match</b><br>Hash, address, block, verifier, signature size or reason</p>{{end}}{{end}}
+{{define "part-matches"}}{{range .Data}}<a role="option" href="{{.Href}}"><span class="k">{{.Kind}}</span><span{{if .Code}} class="mono"{{end}}>{{.Text}}</span>{{if .Note}}<span class="m{{if .Tail}} tail{{end}}">{{or .Tail .Note}}</span>{{end}}</a>{{else}}<p><b>No match</b><br>Hash, address, block, verifier, signature size or reason</p>{{end}}{{end}}

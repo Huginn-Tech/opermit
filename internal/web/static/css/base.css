@@ -89,7 +89,7 @@
   --ink3: light-dark(#5f6963, #929c97);
   --link: light-dark(#08694d, #79d3b1);
   --brand: light-dark(#0b3b2b, #d5ede0);
-  --bead: light-dark(#d4640a, #f19a45); /* the dot of the logo */
+  --bead: light-dark(#d4640a, #f19a45); /* the lower part of the logo */
 
   --fin: light-dark(#87938d, #69736e); /* not measured */
   --v1: light-dark(#d5812d, #ad6c2e);
@@ -144,6 +144,27 @@
   --mono: "Chivo Mono", "Mono fallback", "Courier New", monospace; /* none with a slashed zero */
 }
 [data-theme="light"] { color-scheme: light; }
+/* A browser without light-dark(), an iPhone with iOS 16 say, has the dark theme
+   alone: the same values again. */
+@supports not (color: light-dark(#fff, #000)) {
+  @media screen {
+    :root, [data-theme] {
+      color-scheme: dark;
+      --page: #090c0b; --sheet: #161b19; --sunk: #1e2522; --hover: #202824; --current: #25332c; --edge: #333e39;
+      --cell: #2d3732; --line: #262d2a; --line2: #434d48; --on: rgb(255 255 255 / .1);
+      --on-line: rgb(255 255 255 / .2); --over: rgb(255 255 255 / .06); --rule: #6f7a75;
+      --ink: #edf1ef; --ink2: #b8c1bc; --ink3: #929c97; --link: #79d3b1; --brand: #d5ede0; --bead: #f19a45;
+      --fin: #69736e; --v1: #ad6c2e; --v1-toned: #ad6c2e; --v2: #e08a35; --v3: #ffc27d; --new: #2a2017;
+      --bad: #f0706f; --bad-bg: #331b1c; --bad-fill: #c93a50; --ok: #52c79b; --ok-bg: #17342a;
+      --s1: #8fb8a5; --s2: #4f7565; --g0: #232b27; --g1: #9cc7b4; --g2: #4f7565; --b0: #3c4843; --b1: #26352e;
+      --b2: #41655a; --b3: #6f9f8b; --b4: #a8d0bd;
+      --bar: #0c2a1f; --bar-ink: #e3f1ea; --bar-ink2: #94b7a7; --bar-line: #214a3a; --bar-field: #113527;
+      --bar-bead: #f19a45; --find: #0a1511; --find-line: #457a64;
+      --tip: #e9eeeb; --tip-ink: #141a17; --lift: 0 10px 28px rgb(0 0 0 / .6);
+    }
+  }
+  .theme { display: none !important; }
+}
 
 
 /* base */
@@ -189,7 +210,7 @@ main:focus { outline: 0; }
 }
 .skip {
   position: absolute;
-  left: 16px;
+  left: max(var(--side), (100% - 1400px) / 2); /* over the logo */
   top: -60px;
   z-index: 60;
   padding: 8px 14px;
@@ -198,6 +219,7 @@ main:focus { outline: 0; }
   color: var(--tip-ink);
 }
 .skip:focus { top: 10px; }
+.skip:focus-visible { outline-color: var(--bar-ink); }
 
 
 /* type: nothing above 24 px */
@@ -339,6 +361,7 @@ td, .sub, .sec, .count, .states, .facts dd, .tip, .sug, .net, .latest { font-var
 }
 .find:hover { border-color: var(--bar-ink2); }
 .find:focus-within { border-color: var(--bar-ink); outline: 1px solid var(--bar-ink); }
+[data-theme="light"] .find:focus-within { outline-width: 2px; outline-offset: 2px; } /* white too, so the ring stands off it */
 .find input {
   flex: 1;
   min-width: 0;
@@ -395,10 +418,15 @@ kbd {
   white-space: nowrap;
 }
 .sug a:hover, .sug a[aria-selected="true"] { background: var(--sunk); }
+.sug a[aria-selected="true"] { outline: 2px solid var(--link); outline-offset: -2px; } /* chosen with the arrow keys, not only under the pointer */
 .sug a > * { line-height: 38px; }
 .sug .k { width: 132px; }
 .sug .k + span { max-width: calc(100% - 132px); overflow: hidden; text-overflow: ellipsis; }
 .sug .m { margin-left: auto; padding-left: 24px; } /* without room it breaks into a second line, which is not shown */
+/* but a name gives way to the end of its address, which tells it from another of the same name */
+.sug a:has(.tail) { flex-wrap: nowrap; }
+.sug a:has(.tail) > :is(.k, .tail) { flex: none; }
+.sug .tail { padding-left: 10px; }
 @media (max-width: 900px) {
   .sug .k { width: 104px; }
   .sug .k + span { max-width: calc(100% - 104px); }
@@ -412,6 +440,7 @@ kbd {
 .tip {
   position: fixed;
   z-index: 50;
+  width: max-content; /* as wide as its text, wherever it stood last */
   max-width: min(420px, 100vw - 24px);
   padding: 7px 11px;
   border-radius: var(--r2);
@@ -456,14 +485,14 @@ kbd {
   .top .end { gap: 14px; }
   .nav { gap: 0; }
 }
+/* the bar needs 1,218 px above the first and 1,190 px above the second; a scrollbar, up
+   to 17 px wide, is part of the width that is asked for here */
 @media (max-width: 1240px) {
-  .band .wrap { grid-template-columns: minmax(384px, 1fr) minmax(0, 480px); } /* the longest title has its room */
-}
-@media (max-width: 1200px) {
   :root { --side: 20px; }
   .top .wrap { gap: 20px; }
+  .band .wrap { grid-template-columns: minmax(384px, 1fr) minmax(0, 480px); } /* the longest title has its room */
 }
-@media (max-width: 1195px) {
+@media (max-width: 1210px) {
   .top .wrap { gap: 16px; }
   .top .end { gap: 8px; }
   .demo { margin-right: 8px; }
@@ -501,15 +530,19 @@ kbd {
 /* what does nothing without the script is not shown without it */
 html:not(.js) :is(.theme, .look, .burger, .find kbd, [data-copy], .pic, .drawn .sign) { display: none; }
 
-/* the marks keep their colors where the browser sets its own */
+/* the marks keep their colors where the browser sets its own: those for its
+   ground, whichever theme the page has */
 @media (forced-colors: active) {
-  .od, .bar, .track, .cols, .sq, .blocks > *, .ring, .median, .range, .net::before, .mark.run::before { forced-color-adjust: none; }
+  :root, [data-theme] { color-scheme: light dark; }
+  .od, .bar, .track, .cols, .sq, .blocks > *, .ring :is(svg, i), .median, .range, .key .limit, .net::before, .mark.run::before { forced-color-adjust: none; }
   .mark.wait { border: 1px solid CanvasText; }
-  .nav a { border-color: Canvas; }
-  .nav a[aria-current] { border-color: Highlight; }
-  .tabs > :is(h2, a) { border-color: Canvas; }
-  .tabs > h2 { border-color: Highlight; }
-  html .seg > :is([aria-current], [aria-pressed="true"], :has(:checked)) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  /* what is open or chosen has a tone of its own elsewhere */
+  .nav a, .tabs > :is(h2, a, button), .desk a, .data summary { border-color: Canvas !important; }
+  .nav a[aria-current], .tabs:has(> a:not(.lk)) > h2, .tabs > [aria-pressed="true"], .desk [aria-current], .data [open] > summary { border-color: Highlight !important; }
+  html :is(.seg > :is([aria-current], [aria-pressed="true"], :has(:checked)), .demo[aria-current]) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  tr.current, .sug a[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: 2px; }
+  .sug a[aria-selected="true"] { outline-offset: -2px; }
+  .tip { outline: 1px solid; }
 }
 
 @media print {

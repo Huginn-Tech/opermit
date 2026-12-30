@@ -146,6 +146,8 @@ func (s *server) routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /developers", s.developers)
 	mux.HandleFunc("POST /developers", s.developers) // compares a public key, which is too long for an address
+	mux.HandleFunc("GET /developers.md", s.guideText)
+	mux.HandleFunc("GET /llms.txt", s.llms)
 	mux.HandleFunc("GET /api", s.apiPage)
 
 	mux.HandleFunc("GET /simulate", s.simulate)

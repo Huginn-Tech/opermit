@@ -113,7 +113,7 @@ func (s *server) loadHome(ctx context.Context, status store.Status) (*homeData, 
 	for i, o := range ops {
 		ops[i].Reason = ownWords(o)
 	}
-	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: "op account call status sig vgas payer age"} // nearly every fee is below what a column can show
+	d.Latest = opTable{Ops: ops[:min(6, len(ops))], Columns: allColumns}
 	if i := slices.IndexFunc(ops, func(o store.Op) bool { return o.Included() && o.Hash != "" }); i >= 0 {
 		d.receipt = ops[i].Hash
 	}
@@ -280,7 +280,7 @@ func apiCalls(base, receipt string) []apiCall {
 		{"Bundler API", "/api#bundler", gasName(bundle.MaxValidationGas) + " validation gas", validationLimit,
 			"/rpc", read, post(read, params)},
 		{"REST API", "/api#rest", "Operations, bundles", "", "/api/v1", "Latest user operation", "curl '" + base + "/api/v1/operations?limit=1'"},
-		{"Account module", "/developers", "For viem", "", "/sdk/mldsa44.mjs", "Download", "curl -O " + base + "/sdk/mldsa44.mjs"},
+		{"Account SDK", "/developers", "For viem", "", "/sdk/mldsa44.mjs", "Download", "curl -O " + base + "/sdk/mldsa44.mjs"},
 	}
 }
 
@@ -293,7 +293,7 @@ func gasShareOf(v store.Overview) gasShare {
 
 func millions(v float64) string {
 	if v >= 1e9 {
-		return fmt.Sprintf("%.1fB", v/1e9)
+		return fmt.Sprintf("%.2fB", v/1e9)
 	}
 	return fmt.Sprintf("%.1fM", v/1e6)
 }
@@ -348,6 +348,7 @@ func knownReasons(all []store.Failure) []reasonRow {
 		if r == nil {
 			continue
 		}
+		r.Meaning = strings.TrimSuffix(r.Meaning, ".") // a line of a tooltip has no full stop
 		i := slices.IndexFunc(rows, func(row reasonRow) bool { return row.Label == r.Label })
 		if i < 0 {
 			rows = append(rows, reasonRow{r, f.Ops, f.Last, "/operations?reason=" + url.QueryEscape(f.Raw)})

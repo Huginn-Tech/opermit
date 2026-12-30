@@ -1,14 +1,14 @@
 {{define "main"}}{{$p := .Data}}{{$l := .Data.Limits}}
 <div class="dev page">
-<div class="side">{{template "desk" .}}{{template "map" .}}</div>
+<div class="side">{{template "desk" .}}{{template "map" .}}<button class="copy named" type="button" data-copy data-from="/developers.md" aria-label="Copy the guide as Markdown">{{icon "copy"}}<span><span>Copy as </span>Markdown</span></button></div>
 <div class="body">
 {{template "network" .}}
 <section class="sheet first" id="start">
   <header class="sec"><h2>First operation</h2><div class="acts"><div class="seg" role="radiogroup" aria-label="Language">
     {{range .Data.Languages}}<label><input class="vh" type="radio" name="language" value="{{.Class}}"{{if .Open}} checked{{end}}>{{.Name}}</label>{{end}}</div></div></header>
   <div class="langs">{{range .Data.Languages}}
-    <div class="{{.Class}}">{{range .Steps}}
-      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0">{{.Code}}</pre>{{copy .Code (print .Name " code")}}{{with .Prints}}<pre class="reply" tabindex="0"><a class="lk" href="/op/{{.}}">{{$p.Site}}/op/{{.}}</a>
+    <div class="{{.Class}}" role="group" aria-label="{{.Name}}">{{range .Steps}}
+      <div class="step"><div><h3>{{.Name}}</h3>{{with .Note}}<p>{{.}}</p>{{end}}</div><div class="code cmd"><pre tabindex="0" translate="no">{{.Code}}</pre>{{copy .Code (print .Name " code")}}{{with .Prints}}<pre class="reply" tabindex="0" translate="no"><a class="lk" href="/op/{{.}}">{{$p.Site}}/op/{{.}}</a>
 true</pre>{{end}}</div></div>{{end}}
     </div>{{end}}
   </div>
@@ -34,9 +34,9 @@ true</pre>{{end}}</div></div>{{end}}
   <tr><td class="t-scheme strong"><a class="lk" href="/operations?scheme={{.Name}}">{{.Name}}</a></td><td class="t-by">{{.Checker}}</td><td class="t-bytes">{{.Bytes}}</td><td class="t-bar">{{bar .Median $p.Top (tone .Median)}}</td><td class="t-gas e strong"><span data-tip="{{num .Low}} to {{num .High}}">{{num .Median}}</span></td></tr>{{end}}
   </tbody></table></div>
   <dl class="keys">
-    <div><dt>Public endpoint</dt><dd>Any scheme, within the <a class="lk" href="#limits">limits</a></dd></div>
+    <div><dt>Bundler RPC</dt><dd>Any scheme, within the <a class="lk" href="#limits">limits</a></dd></div>
     <div><dt>Placeholders</dt><dd>{{range .Data.Placeholders}}{{copy .Hex (print .Name " placeholder signature") (print .Name)}}{{end}}</dd></div>
-    <div><dt>One-time keys</dt><dd>LMS and WOTS: a leaf signs one operation. If it is dropped, resend the same bytes; to change the fees, sign with the next leaf.</dd></div>
+    <div><dt>One-time keys</dt><dd>LMS and WOTS: a leaf signs one operation. If it is dropped, resend the same bytes; to change the fees, sign with the next leaf</dd></div>
   </dl>
 </section>{{end}}
 
@@ -50,11 +50,12 @@ true</pre>{{end}}</div></div>{{end}}
   <dl class="facts">
     <div><dt>Key replacement</dt><dd>Signed by the current and the new key</dd></div>
     <div><dt>Recovery</dt><dd>Optional recovery key, 2-day delay</dd></div>
-    <div><dt>Cancellation</dt><dd>By the current key, before it takes effect</dd></div>
+    <div><dt>Cancellation</dt><dd>By the current key, until completion</dd></div>
   </dl>
   <dl class="facts whole">
     <div><dt>Factory</dt><dd>{{address .Data.Factory "factory" "copy"}}</dd></div>
-    <div><dt>Modules</dt><dd><span><a class="lk mono" href="/sdk/mldsa44.mjs">mldsa44.mjs</a> <span class="dim">viem</span></span><span><span class="mono">opermit/account</span> <span class="dim">Go</span></span><span><span class="mono">opermit-account</span> <span class="dim">command line</span></span></dd></div>
+    <div><dt>SDK</dt><dd><span><a class="lk mono" href="/sdk/mldsa44.mjs">mldsa44.mjs</a> <span class="dim">viem</span></span><span><span class="mono">opermit/account</span> <span class="dim">Go</span></span><span><span class="mono">opermit-account</span> <span class="dim">command line</span></span></dd></div>
+    <div><dt>Signer</dt><dd><span>Key file, HSM or KMS</span><span><a class="lk mono" href="https://github.com/Huginn-Tech/opermit/blob/main/sdk/openssl.mjs">openssl.mjs</a> <span class="dim">example</span></span></dd></div>
   </dl>
 </section>
 
@@ -82,7 +83,7 @@ true</pre>{{end}}</div></div>{{end}}
   <dl class="facts">
     {{with .Data.Bundler}}{{$own := .Sponsorship}}<div><dt class="mono">maxFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Max}}{{with $own}} <span class="dim">{{.Fees.Max}} wei when sponsored</span>{{end}}</dd></div>
     <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">{{.Fees.Tip}} wei when sponsored</span>{{end}}</dd></div>{{end}}
-    <div><dt>Time in mempool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{.Median}} seconds</span>{{end}}{{end}}</dd></div>
+    <div><dt>Time in mempool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{plural .Median "second"}}</span>{{end}}{{end}}</dd></div>
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>
@@ -91,8 +92,8 @@ true</pre>{{end}}</div></div>{{end}}
   <dl class="facts">
     <div><dt>Per IP address</dt><dd>{{index $l "sends"}} sends or {{index $l "estimates"}} estimates a minute</dd></div>
     <div><dt>Concurrent calls</dt><dd>{{index $l "atOnce"}} per IP address</dd></div>
-    <div><dt>Batch</dt><dd>{{index $l "calls"}} bundler calls, {{index $l "batch"}} reads</dd></div>
-    <div><dt>Reads</dt><dd>20 a second, 20 concurrent</dd></div>
+    <div><dt>JSON-RPC batch</dt><dd>{{index $l "calls"}} bundler calls, {{index $l "batch"}} reads</dd></div>
+    <div><dt>Reads per IP address</dt><dd>20 a second, 20 concurrent</dd></div>
     <div><dt>Per account</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} pending operations</span></dd></div>
     <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} pending each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Opermit's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation rules</dt><dd><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562">ERC-7562</a></dd></div>

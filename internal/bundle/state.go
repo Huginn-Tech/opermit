@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -15,7 +16,7 @@ import (
 )
 
 // Account is an address as the latest block has it. Deposit, stake and nonce
-// are those the canonical EntryPoint keeps for it; amounts are in wei.
+// are those an EntryPoint keeps for it; amounts are in wei.
 type Account struct {
 	Block        uint64   `json:"block"`
 	Balance      *big.Int `json:"balance"`
@@ -33,16 +34,16 @@ const accountTime = time.Second
 var isAddress = regexp.MustCompile(`^0x[0-9a-f]{40}$`)
 
 // account answers GET /account/{address}, for the web process, which has no
-// connection to the node.
+// connection to the node. ?entryPoint= asks another one than the canonical.
 func (b *Bundler) account(w http.ResponseWriter, r *http.Request) {
-	address := r.PathValue("address")
-	if !isAddress.MatchString(address) {
+	address, entryPoint := r.PathValue("address"), cmp.Or(r.URL.Query().Get("entryPoint"), EntryPoint)
+	if !isAddress.MatchString(address) || !isAddress.MatchString(entryPoint) {
 		http.Error(w, "not an address", http.StatusBadRequest)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), accountTime)
 	defer cancel()
-	a, err := readAccount(ctx, b.node, address)
+	a, err := readAccount(ctx, b.node, address, entryPoint)
 	reply(w, a, err)
 }
 
@@ -54,9 +55,9 @@ func nonceQuery(address string, nonce *big.Int) string {
 	return fmt.Sprintf("%s%s%s%064x", getNonce, strings.Repeat("0", 24), address[2:], new(big.Int).Rsh(nonce, 64))
 }
 
-func readAccount(ctx context.Context, node *eth.Client, address string) (*Account, error) {
+func readAccount(ctx context.Context, node *eth.Client, address, entryPoint string) (*Account, error) {
 	view := func(input string) eth.Request {
-		return eth.Request{Method: "eth_call", Params: []any{map[string]string{"to": EntryPoint, "input": input}, "latest"}}
+		return eth.Request{Method: "eth_call", Params: []any{map[string]string{"to": entryPoint, "input": input}, "latest"}}
 	}
 	res, err := node.Batch(ctx, []eth.Request{
 		{Method: "eth_blockNumber"},

@@ -209,7 +209,7 @@ const (
 )
 
 // endpointTip says what bundle.MaxValidationGas is of.
-var endpointTip = "Public endpoint\n" + validationLimit
+var endpointTip = "Opermit's bundler\n" + validationLimit
 
 // newGasScale reaches from 4,000 gas to what the public endpoint accepts, and
 // further when a value needs it.
@@ -364,7 +364,7 @@ func drawFlow(hours []store.Hour, now time.Time, days int) activityChart {
 		if s.Ops == most || last && days > 0 {
 			open += ` class="lead"`
 		}
-		b.WriteString(open + " data-tips" + told(name+"\n"+plural(s.Ops, "operation")+split("post-quantum", s.PostQuantum, rest, s.Rest())+split("failed", s.Failed, "reverted", s.Reverted)) +
+		b.WriteString(open + " data-tips" + told(name+"\n"+plural(s.Ops, "operation")+split("post-quantum", s.PostQuantum, strings.Replace(rest, "Other", "other", 1), s.Rest())+split("failed", s.Failed, "reverted", s.Reverted)) +
 			"><b>" + layout{short: days == 0}.write(s.Ops) + "</b>" + stacked(s, most, hatch) + date + end + "</div>")
 	}
 	b.WriteString("</div>")
@@ -388,11 +388,7 @@ func drawFlow(hours []store.Hour, now time.Time, days int) activityChart {
 	} {
 		key += "<li>" + k.mark + `<span data-tip="` + k.tip + `">` + k.name + `</span><b class="long">` + num(k.all) + `</b><b class="brief">` + num(k.late) + "</b></li>"
 	}
-	c := activityChart{Note: "Operations by " + by, Tip: "An operation sent in two bundles counts twice", HTML: template.HTML(b.String()), Key: template.HTML(key + "</ul>")}
-	if days == 0 {
-		c.Note += ", UTC"
-	}
-	return c
+	return activityChart{Note: "Operations by " + by + ", UTC", Tip: "An operation sent in two bundles counts twice", HTML: template.HTML(b.String()), Key: template.HTML(key + "</ul>")}
 }
 
 // split is a line of a tooltip with the parts that are not 0.
@@ -667,7 +663,7 @@ func (a activity) Draw() activityChart {
 	if many {
 		c.Note = "Operations by day"
 	} else {
-		c.Note, c.Tip = "By validation gas", "One dot per operation. The highest validation gas at the bottom, failures on top\n"
+		c.Note, c.Tip = "By validation gas", "One dot per operation\nThe highest validation gas at the bottom, failures on top\n"
 	}
 	c.Tip += "An operation sent in two bundles counts twice"
 	return c

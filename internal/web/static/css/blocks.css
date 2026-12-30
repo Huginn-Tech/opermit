@@ -54,7 +54,8 @@
 .sec > p {
   min-width: 0;
   padding-top: 1px;
-  overflow: hidden;
+  overflow: clip;
+  overflow-clip-margin: 4px; /* room for the ring of a link */
   text-overflow: ellipsis;
   font-size: 13px;
   line-height: 20px;
@@ -69,7 +70,7 @@
 .sec.id .copy { margin-left: -6px; }
 .sec.id .glyph { margin: 0; }
 .sec.id .badge { justify-content: center; min-width: 94px; } /* the hash keeps its place whatever the outcome */
-.sec .hash { font: 350 14px/20px var(--mono); letter-spacing: 0; word-spacing: 0; }
+.sec .hash { font: 350 14px/20px var(--mono); font-variant-ligatures: none; letter-spacing: 0; word-spacing: 0; }
 .sec .addr { font: 400 16px/24px var(--mono); letter-spacing: -.01em; word-spacing: 0; }
 .sec h2 + .addr { font-size: 14px; color: var(--ink2); } /* behind a name */
 
@@ -241,15 +242,20 @@ tr.current, tr[data-go]:hover {
 .o-block { width: 70px; }
 .o-account { width: 120px; }
 .o-status { width: 167px; }
-.o-sig { width: 153px; }
+.o-sig { width: 196px; }
 /* not the precompile, nor the end of a shared name */
 .ops .o-sig .opt { position: absolute; clip-path: inset(50%); }
 .o-vgas { width: 91px; }
-.o-fee { width: 84px; }
+.o-fee { width: 81px; }
 .o-payer { width: 173px; }
 .ops .o-payer { padding-left: 5px; }
 .o-age { width: 59px; }
 .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a reason has two lines, which the row has room for, and nearly all of the gap */
+@media (min-width: 768px) {
+  .ops .o-status:not(:last-child) { padding-right: 2px; }
+  .ops .stat .cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
+}
 .call { display: flex; align-items: baseline; gap: 4px; }
 /* The function says most, so an address behind it is shortened first, down to a
    few letters. The end of a name that others share goes as a whole: it breaks into
@@ -300,6 +306,7 @@ tr.current, tr[data-go]:hover {
 /* addresses, copy */
 
 .adr { white-space: nowrap; }
+.adr wbr { display: none; } /* breaks even here; only facts on phones wrap a name */
 .adr .ends { display: none; } /* of an address behind a name, for places without room for all of it */
 .glyph { display: inline-block; margin-right: 8px; vertical-align: -3px; fill: var(--g0); }
 .glyph g { fill: var(--g1); }
@@ -363,7 +370,7 @@ tr.current, tr[data-go]:hover {
 .ops .vgas { min-width: 81px; margin-left: -14px; padding-left: 14px; font-weight: 500; }
 
 /* a signature: its size, then its scheme or who checked it, quieter */
-.sig > :first-child { display: inline-block; min-width: 38px; margin-right: 4px; }
+.sig > :first-child { display: inline-block; min-width: 38px; margin-right: 2px; }
 .by, .by a { color: var(--ink3); }
 .by .lk:hover { color: var(--link); }
 
@@ -453,7 +460,7 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
 .btn[aria-disabled="true"] { cursor: default; }
 /* what the page is for: one button of it */
 .btn.main { border-color: var(--brand); background: var(--brand); font-weight: 600; color: var(--page); }
-.btn.main:hover { border-color: var(--link); background: var(--link); }
+@media (hover: hover) { .btn.main:hover { border-color: var(--link); background: var(--link); } } /* a finger leaves no hover behind */
 .btn.main[aria-disabled="true"] { border-color: var(--line2); background: var(--line); color: var(--ink3); }
 .sec:not(.id) .btn { height: 28px; }
 
@@ -531,6 +538,7 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
 .lines { flex: 1; min-width: 0; }
 .lines p { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
 .several .lines p { min-height: 28px; }
+.lines .nth { min-width: 8px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 .facts .several { align-items: start; }
 .several dt { line-height: 28px; }
 .several summary { line-height: 28px; cursor: pointer; list-style: none; }
@@ -546,7 +554,7 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
 .gas td { overflow: visible; }
 .gas .sum td { font-weight: 600; }
 .gas .usual { display: block; font-size: 12px; line-height: 20px; color: var(--ink3); }
-.usual .lk { padding: 0; }
+.usual .lk { padding-block: 0; }
 .gas .med td { height: 58px; padding-block: 9px 8px; vertical-align: top; }
 .gas .med .track { margin-top: 5px; }
 .gas .open td { border-bottom-color: transparent; }
@@ -572,31 +580,36 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
 
 /* narrower windows */
 
-/* A laptop. The table of operations hides the ends of names, the words
-   Send and "on" and the marks of accounts. */
+/* A laptop. In the table of operations the fee, nearly the same in every row,
+   goes before a name is cut, then the ends of names, the words Send and "on" and
+   the marks of accounts; the widths allow for a scroll bar. */
+@media (max-width: 1479px) {
+  .ops .o-fee:has(+ .o-payer) { display: none; }
+}
 @media (max-width: 1430px) {
   .ops .o-block:has(+ .o-call) { display: none; }
   .ops:not(.keys) .opt:not(.unit, .call .tail) { position: absolute; clip-path: inset(50%); }
   .to:has(> .opt) { margin-left: 3px; }
   .ops .glyph { display: none; }
   .o-account { width: 96px; }
-  .o-sig { width: 146px; }
   .o-payer { width: 144px; }
   .ops .o-payer { padding-left: 4px; }
 }
 /* an address keeps its "on": two pieces of code side by side read as one */
-@media (min-width: 1145px) and (max-width: 1430px) {
+@media (min-width: 860px) and (max-width: 1430px), (max-width: 767px) {
   .ops .to > .opt:has(+ a > .mono:first-child) { position: static; clip-path: none; }
   .ops .to:has(> .opt + a > .mono:first-child) { margin-left: 0; }
 }
-/* the fee, nearly the same in every row, goes before a name is cut; the widths
-   allow for a scroll bar */
-@media (max-width: 1352px) {
-  .ops .o-fee:has(+ .o-payer) { display: none; }
+/* but the page of a block has a column more, and the address would be cut */
+@media (min-width: 860px) and (max-width: 1082px) {
+  .ops :not(.o-op) + .o-account + .o-call .to > .opt { position: absolute; clip-path: inset(50%); }
+  .ops :not(.o-op) + .o-account + .o-call .to:has(> .opt) { margin-left: 3px; }
+}
+@media (min-width: 1280px) and (max-width: 1310px) {
+  .o-status { width: 141px; }
 }
 @media (max-width: 1279px) {
   .o-payer { display: none; }
-  .o-sig { width: 187px; }
   .ops .o-vgas:has(+ .o-fee + .o-payer:last-child) { padding-right: 0; }
   .fig:not(.word) .wei { font-size: 18px; }
 }
@@ -604,7 +617,7 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
   .o-fee { display: none; }
 }
 @media (min-width: 1001px) and (max-width: 1152px) {
-  .o-sig { width: 146px; }
+  .o-status { width: 122px; }
 }
 /* From here a table that does not fit scrolls inside its card. --min is the
    least width of its columns. */
@@ -687,5 +700,5 @@ td .stat:not(.bad), td > time { color: var(--ink2); } /* the usual is said quiet
   .gas .inner.end { padding-bottom: 7px; }
   .gas .inner.end td:first-child::before { bottom: 9px; }
   .gas .in { display: flex; flex-wrap: wrap; gap: 0 8px; padding-left: 16px; }
-  .gas .usual { white-space: normal; }
+  .gas .usual { width: calc(100vw - 2 * var(--side) - 2 * var(--pad) - 2px); white-space: normal; }
 }

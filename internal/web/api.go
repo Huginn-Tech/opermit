@@ -156,7 +156,7 @@ func operations(ops []store.Op, finalized int64, full bool) []operation {
 			out[i].FailedOperation = &ops[i].FailedOp
 		}
 		if full {
-			out[i].ValidationCalls, out[i].UserOperation = o.ValidationCalls, o.UserOp
+			out[i].ValidationCalls, out[i].UserOperation = o.ValidationCalls, inOrder(o.UserOp)
 		}
 	}
 	return out
@@ -489,7 +489,7 @@ func (s *server) byHash(ctx context.Context, c *caller, q rpcRequest) (any, erro
 	o := ops[0]
 	if q.Method == "eth_getUserOperationByHash" {
 		return map[string]any{
-			"userOperation": o.UserOp, "entryPoint": aa.Checksum(o.EntryPoint),
+			"userOperation": inOrder(o.UserOp), "entryPoint": aa.Checksum(o.EntryPoint),
 			"blockNumber": quantity(o.Block), "blockHash": o.BlockHash, "transactionHash": o.TxHash,
 		}, nil
 	}
@@ -545,7 +545,7 @@ func (s *server) sent(ctx context.Context, hash string) (any, error) {
 		return nil, err
 	}
 	return map[string]any{
-		"userOperation": o.UserOp, "entryPoint": entryPoint,
+		"userOperation": inOrder(o.UserOp), "entryPoint": entryPoint,
 		"blockNumber": nil, "blockHash": nil, "transactionHash": nil,
 	}, nil
 }

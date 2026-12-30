@@ -17,8 +17,9 @@ import (
 // match is something that fits what was typed into the search field.
 type match struct {
 	Kind, Text, Note, Href string
-	Code                   bool // Text is a hash, an address or a function
-	Whole                  bool // it was typed completely
+	Code                   bool   // Text is a hash, an address or a function
+	Whole                  bool   // it was typed completely
+	Tail                   string // the end of the address, if another contract has the same name
 }
 
 const maxMatches = 8
@@ -173,12 +174,12 @@ var pages = []struct{ text, href, words string }{
 	{"Operations in reverted bundles", "/operations?outcome=reverted", "reverted"},
 	{"Successful operations", "/operations?outcome=success", "successful"},
 	{"Sponsored operations", "/operations?payer=paymaster", "sponsored"},
-	{"Post-quantum operations", "/operations?scheme=any", "postquantum"},
+	{"Post-quantum operations", "/operations?scheme=any", "postquantum quantum"},
 	{"Gas sponsorship", "/developers#sponsorship", "sponsorship"},
 	{"User operations", "/operations", "user operations"},
 	{"Blocks", "/blocks", "blocks"},
 	{"Accounts", "/accounts", "accounts smart"},
-	{"Validation gas by signature size", "/validation", "validation signatures sizes verifiers gas"},
+	{"Validation gas by signature size", "/validation", "validation signatures sizes signaturesizes verifiers gas"},
 	{"Paymasters", "/paymasters", "paymasters"},
 	{"Bundlers", "/bundlers", "bundlers"},
 	{"EntryPoints", "/entrypoints", "entrypoints"},
@@ -186,7 +187,7 @@ var pages = []struct{ text, href, words string }{
 	{"Failure reasons", "/reasons", "failure reasons errors"},
 	{"REST API", "/api#rest", "api rest"},
 	{"Bundler API", "/api#bundler", "bundler rpc"},
-	{"Guide", "/developers", "guide developers"},
+	{"Guide", "/developers", "guide developers docs"},
 	{"Simulate", "/simulate", "simulate simulation"},
 	{"Live demo", "/try", "demo"},
 }
@@ -219,7 +220,7 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 			if aa.IsVerifier(a) {
 				kind = "Verifier"
 			}
-			found = append(found, match{Kind: kind, Text: name, Note: short(a), Href: "/address/" + a})
+			found = append(found, match{Kind: kind, Text: name, Note: short(a), Href: "/address/" + a, Tail: aa.Tail(a)})
 		}
 	}
 	for _, a := range []string{aa.Opermit, aa.Opermit2} {

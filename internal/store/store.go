@@ -215,7 +215,9 @@ func saveBundle(ctx context.Context, tx pgx.Tx, b Block, bu Bundle) error {
 			factory = ""
 		}
 		userop, _ := json.Marshal(o.Fields(bu.Version))
-		call, _ := json.Marshal(aa.DecodeCall(o.CallData))
+		asked := aa.DecodeCall(o.CallData)
+		asked.Failed = o.FailedCall
+		call, _ := json.Marshal(asked)
 		var calls []byte
 		if o.ValidationCalls != nil {
 			calls, _ = json.Marshal(o.ValidationCalls)

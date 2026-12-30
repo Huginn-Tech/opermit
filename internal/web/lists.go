@@ -68,12 +68,12 @@ type filterKind struct {
 const addressForm = "An address is 0x and 40 characters"
 
 var filterKinds = []filterKind{
+	{"scheme", "Signature scheme", "One of ML-DSA-44, WOTS, LMS, SPHINCS+ and any", ""},
 	{"size", "Signature size", "A number of bytes, such as 2912", ""},
 	{"payer", "Fee payer", "One of account, paymaster, none and unknown", ""},
 	{"entryPoint", "EntryPoint", addressForm, "entrypoint"},
 	{"reason", "Reason", "The message of the contract, or none", ""},
 	{"outcome", "Status", "One of success, failed, reverted, not_executed and included", ""},
-	{"scheme", "Signature scheme", "One of ML-DSA-44, WOTS, LMS, SPHINCS+ and any", ""},
 	{"verifier", "Verifier", "An address, or none", "contract"},
 	{"sender", "Account", addressForm, "account"},
 	{"paymaster", "Paymaster", addressForm, "paymaster"},
@@ -88,7 +88,7 @@ var filterKinds = []filterKind{
 }
 
 const (
-	picks    = 4  // so many of the filters are menus
+	picks    = 5  // so many of the filters have a menu, the first two the same
 	menuRows = 20 // EntryPoints and reasons in a menu, the most frequent ones
 	longText = 80 // characters of a message; all of it is in the tooltip
 )
@@ -159,11 +159,16 @@ type option struct {
 	Value, Text string
 }
 
+type optionGroup struct {
+	Name    string // empty when the menu has only one
+	Options []option
+}
+
 // picker is a filter with the values it can have.
 type picker struct {
 	filterKind
 	Value, Text string
-	Options     []option
+	Groups      []optionGroup
 	Full        string // the text of the value, not cut
 }
 
@@ -182,8 +187,8 @@ type chip struct {
 func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 	const path = "/operations"
 	p := page{Title: "User operations · Opermit", Heading: "User operations", Menu: "User operations",
-		Description: "User operations on QMS Testnet with account, call, outcome, signature, validation gas and fee."}
-	asked, q, blank := r.URL.Query(), url.Values{}, false
+		Description: "User operations on QMS Testnet with account, call, outcome, signature, validation gas and fee payer."}
+	asked, q, form := r.URL.Query(), url.Values{}, false
 	for _, k := range filterKinds {
 		v := asked.Get(k.Key)
 		if k.Key != "reason" && strings.HasPrefix(v, "0x") {
@@ -192,10 +197,18 @@ func (s *server) operations(w http.ResponseWriter, r *http.Request) {
 		if v != "" {
 			q.Set(k.Key, v)
 		} else if asked.Has(k.Key) {
-			blank = true
+			form = true
 		}
 	}
-	if blank { // a form sends its empty fields too
+	if asked.Has("signature") { // the menu of schemes and sizes
+		form = true
+		if v := asked.Get("signature"); isNumber(v, 9) {
+			q.Set("size", v)
+		} else if v != "" {
+			q.Set("scheme", v)
+		}
+	}
+	if form { // which sends its empty fields too
 		http.Redirect(w, r, listLink(path, q, "", ""), http.StatusSeeOther)
 		return
 	}
@@ -329,7 +342,10 @@ func (s *server) operationList(ctx context.Context, status store.Status, f store
 	}
 	var chips []chip
 	var hidden []option
-	for _, k := range filterKinds[picks:] {
+	for i, k := range filterKinds {
+		if i < picks && (k.Key != "size" || !q.Has("scheme")) { // the menu shows the scheme of the two
+			continue
+		}
 		v := q.Get(k.Key)
 		inSwitch := slices.ContainsFunc(switched, func(c choice) bool { return k.Key == "outcome" && c.ID == v })
 		if v != "" && k.Key != "before" && !inSwitch {
@@ -398,8 +414,53 @@ func (s *server) operationTabs(ctx context.Context, status store.Status, open st
 	}, nil
 }
 
+// signaturePicker is the menu for the scheme of a signature and for its size.
+// ECDSA is no scheme in the data: it stands beside them with each size that has
+// no other signature.
+func signaturePicker(q url.Values, schemes []store.Scheme, sizes []store.Size) picker {
+	schemeKind, sizeKind := filterKinds[0], filterKinds[1]
+	var types, others []option
+	for _, x := range schemes { // all of them, then the most used first
+		if x.Ops > 0 {
+			name := cmp.Or(x.Name, store.AnyScheme)
+			types = append(types, option{name, schemeKind.text(name, nil)})
+		}
+	}
+	sizes = slices.SortedFunc(slices.Values(sizes), func(a, b store.Size) int { return a.Bytes - b.Bytes })
+	for _, z := range sizes {
+		o := option{strconv.Itoa(z.Bytes), num(z.Bytes) + " bytes"}
+		if z.ECDSA && z.Bytes <= shortSignature {
+			o.Text = "ECDSA, " + o.Text
+			types = append(types, o)
+		} else {
+			others = append(others, o)
+		}
+	}
+	p := picker{filterKind: filterKind{Key: "signature", Name: "Signature"}, Value: cmp.Or(q.Get("scheme"), q.Get("size"))}
+	is := func(o option) bool { return o.Value == p.Value }
+	if i := slices.IndexFunc(slices.Concat(types, others), is); i >= 0 {
+		p.Text = slices.Concat(types, others)[i].Text
+	} else if q.Has("scheme") {
+		p.Text = schemeKind.text(p.Value, nil)
+		types = append(types, option{p.Value, p.Text})
+	} else if p.Value != "" {
+		p.Text = sizeKind.text(p.Value, nil)
+		others = append(others, option{p.Value, p.Text})
+	}
+	p.Full, p.Groups = p.Text, []optionGroup{{"Type", types}, {"Size", others}}
+	return p
+}
+
 // pickers are the filters with a menu, with the values that occur.
 func (s *server) pickers(ctx context.Context, status store.Status, q url.Values) ([]picker, error) {
+	v, err := s.overview(ctx, status)
+	if err != nil {
+		return nil, err
+	}
+	schemes, err := s.schemeSums(ctx, status)
+	if err != nil {
+		return nil, err
+	}
 	sizes, err := s.sizes(ctx, status)
 	if err != nil {
 		return nil, err
@@ -414,15 +475,9 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 	}
 	values := map[string][]string{}
 	for _, p := range payers {
-		values["payer"] = append(values["payer"], p.Value)
-	}
-	bytes := make([]int, len(sizes))
-	for i, z := range sizes {
-		bytes[i] = z.Bytes
-	}
-	slices.Sort(bytes)
-	for _, n := range bytes {
-		values["size"] = append(values["size"], strconv.Itoa(n))
+		if p.Value != store.PayerUnknown || v.Unknown > 0 {
+			values["payer"] = append(values["payer"], p.Value)
+		}
 	}
 	for _, e := range entryPoints[:min(menuRows, len(entryPoints))] {
 		values["entryPoint"] = append(values["entryPoint"], e.Address)
@@ -430,8 +485,8 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 	for _, r := range reasons[:min(menuRows, len(reasons))] {
 		values["reason"] = append(values["reason"], r.Key())
 	}
-	var out []picker
-	for _, k := range filterKinds[:picks] {
+	out := []picker{signaturePicker(q, schemes, sizes)}
+	for _, k := range filterKinds[2:picks] {
 		p := picker{filterKind: k, Value: q.Get(k.Key)}
 		l := values[k.Key]
 		if p.Value != "" {
@@ -444,13 +499,15 @@ func (s *server) pickers(ctx context.Context, status store.Status, q url.Values)
 				l = append(slices.Clone(l), p.Value)
 			}
 		}
+		var options []option
 		for _, v := range l {
-			p.Options = append(p.Options, option{v, k.text(v, reasons)})
+			options = append(options, option{v, k.text(v, reasons)})
 		}
 		if k.Key == "reason" && p.Value != "" && p.Value != store.None && !occurs(p.Value, reasons) {
 			p.Text, p.Full = "Unknown message", "Unknown message"
-			p.Options[len(p.Options)-1].Text = p.Text
+			options[len(options)-1].Text = p.Text
 		}
+		p.Groups = []optionGroup{{"", options}}
 		out = append(out, p)
 	}
 	return out, nil
@@ -600,7 +657,7 @@ func (r rankRow) sizes() template.HTML {
 	if len(other) > 1 {
 		unit = " sizes"
 	}
-	return " " + r.several("Other sizes\n"+strings.Join(other, ", ")+" bytes",
+	return " " + r.several("Other"+unit+"\n"+strings.Join(other, ", ")+" bytes",
 		template.HTML("+"+num(len(other))+`<span class="opt">`+unit+`</span>`))
 }
 
@@ -651,7 +708,7 @@ func (s *server) ranks(w http.ResponseWriter, r *http.Request, l rankList) {
 	var beside *tab // a link at the right of the head
 	switch l {
 	case paymasters:
-		beside = &tab{ID: "sponsored", Href: "/operations?payer=" + store.PaidByPaymaster, Text: template.HTML(plural(v.ByPaymaster, "sponsored operation"))}
+		beside = &tab{ID: "sponsored", Href: "/operations?payer=" + store.PaidByPaymaster, Text: template.HTML(strings.Replace(plural(v.ByPaymaster, "sponsored operation"), " operation", `<span class="opt">&nbsp;operation`, 1) + "</span>")}
 	case bundlers:
 		beside = &tab{ID: "api", Href: "/api#bundler", Text: "Bundler API"}
 	}

@@ -403,12 +403,15 @@ func TestFirstError(t *testing.T) {
 	const reverted = "execution reverted"
 	const invalid = "invalid opcode: INVALID"
 	starved := []eth.Call{{Calls: []eth.Call{{Error: OutOfGas}}, Error: reverted, Output: "0x"}}
+	unpaid := load(t, "155450").Trace.Calls[1] // an account that sends more than it has
+	unpaid.Output = "0x"                       // and says nothing about it
 	for _, c := range []struct {
 		want string
 		call eth.Call
 	}{
 		{reverted, eth.Call{Error: reverted, Output: "0x"}},
 		{OutOfGas, eth.Call{Error: reverted, Output: "0x", Calls: starved}},
+		{noBalance, unpaid},
 		{"panic 0x11", eth.Call{Error: reverted, Output: errPanic + zeroWord[2:64] + "11", Calls: starved}},
 		{invalid, eth.Call{Error: invalid, Calls: starved}},
 		// Caught, and followed by another call.
@@ -416,6 +419,47 @@ func TestFirstError(t *testing.T) {
 	} {
 		if got := firstError(&eth.Call{Calls: []eth.Call{c.call}}); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
+		}
+	}
+}
+
+// The account runs behind a proxy, whose code makes the calls in its name.
+func TestFailedCall(t *testing.T) {
+	const reverted = "execution reverted"
+	account, other := precompile(0x1111), precompile(0x2222)
+	batch := func(n int) Op {
+		words := []any{32, n}
+		for i := range n {
+			words = append(words, 32*n+96*i+32*i)
+		}
+		for range n {
+			words = append(words, other, 0, 96, 0)
+		}
+		return Op{Sender: account, CallData: calldata(Selector("executeBatch((address,uint256,bytes)[])"), words...)}
+	}
+	made := func(to string, failures ...string) eth.Call {
+		c := eth.Call{Type: "DELEGATECALL", From: account, To: precompile(0x3333)}
+		for _, failure := range failures {
+			inner := []eth.Call{{Type: "CALL", From: to, To: account, Error: reverted, Calls: []eth.Call{{Type: "CALL", From: account, To: other, Error: reverted}}}}
+			c.Calls = append(c.Calls, eth.Call{Type: "CALL", From: account, To: to, Error: failure, Calls: inner})
+		}
+		return c
+	}
+	for name, c := range map[string]struct {
+		op   Op
+		call eth.Call
+		want int
+	}{
+		"the first of two":     {batch(2), made(other, reverted), 1},
+		"the second":           {batch(2), made(other, "", OutOfGas), 2},
+		"none of them":         {batch(2), made(other, "", ""), 0},
+		"none was made":        {batch(2), made(other), 0},
+		"a call alone":         {batch(1), made(other, reverted), 0},
+		"more than were asked": {batch(2), made(other, "", "", reverted), 0},
+		"another one":          {batch(2), made(account, reverted), 0},
+	} {
+		if got := failedCall(&eth.Call{Calls: []eth.Call{{Type: "CALL", To: account, Calls: []eth.Call{c.call}}}}, c.op); got != c.want {
+			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
 	}
 }

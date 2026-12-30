@@ -25,10 +25,11 @@ type addressRole struct {
 	Columns    string // of that list
 }
 
-const allColumns = "op account call status sig vgas fee payer age"
+// Without the fee: nearly every one is below what a column can show.
+const allColumns = "op account call status sig vgas payer age"
 
 var addressRoles = map[string]addressRole{
-	"account":    {"Account", "Accounts", "sender", "op block call status sig vgas fee payer age"},
+	"account":    {"Account", "Accounts", "sender", "op block call status sig vgas payer age"},
 	"paymaster":  {"Paymaster", "Paymasters", "paymaster", "op account call status sig vgas fee age"},
 	"bundler":    {"Bundler", "Bundlers", "bundler", allColumns},
 	"entrypoint": {"EntryPoint", "EntryPoints", "entryPoint", allColumns},
@@ -41,6 +42,7 @@ const (
 	addressOps    = 25  // operations in the list
 	longSignature = 200 // a longer signature is drawn as a field, a shorter one as a line
 	keyEvents     = 5   // changes of its keys above the list
+	accountSizes  = 2   // signature sizes in the table of an account
 )
 
 // address serves /address/{address} for an address in any role.
@@ -80,11 +82,16 @@ func (s *server) address(w http.ResponseWriter, r *http.Request) {
 		}
 		p = &kept
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), stateWait)
+	defer cancel()
 	switch p.Word() {
-	case "Account":
-		p.State = s.accountState(r.Context(), a)
+	case "Account", "Bundler":
+		p.State = s.accountState(ctx, a, bundle.EntryPoint)
+	case "Paymaster":
+		p.State = s.accountState(ctx, a, p.EntryPoint())
+		p.Budget = s.sponsorship(ctx, a)
 	case "Contract":
-		st := s.accountState(r.Context(), a)
+		st := s.accountState(ctx, a, bundle.EntryPoint)
 		p.NoCode = st != nil && st.Code == 0
 	}
 	s.render(w, r, http.StatusOK, "address", page{
@@ -122,12 +129,13 @@ func readAddress(s string) (string, bool) {
 // addressPage is an address with the operations that name it in its role, or
 // for a contract that no operation calls, with those whose validation did.
 type addressPage struct {
-	Address, Role string          // the role as store.Role has it
-	Status        store.Status    // that all of this was loaded with
-	Validates     bool            // only validations called it
-	NoCode        bool            // the chain has none there, whatever it was sent
-	List          string          // path of the list of its operations
-	State         *bundle.Account // nil when it is not known
+	Address, Role string              // the role as store.Role has it
+	Status        store.Status        // that all of this was loaded with
+	Validates     bool                // only validations called it
+	NoCode        bool                // the chain has none there, whatever it was sent
+	List          string              // path of the list of its operations
+	State         *bundle.Account     // nil when it is not known
+	Budget        *bundle.Sponsorship // of the paymaster that the bundler has, or nil
 
 	Ops      []store.Op // the latest
 	First    store.Op
@@ -177,22 +185,7 @@ func (s *server) loadAddress(ctx context.Context, status store.Status, a, role s
 	if p.Everyone, err = s.sizes(ctx, status); err != nil {
 		return p, err
 	}
-	// The latest first, or the most used where only some have room.
-	slices.SortStableFunc(p.Sizes, func(x, y store.Size) int {
-		if role != "account" && len(p.Sizes) > 3 {
-			if d := y.Ops - x.Ops; d != 0 {
-				return d
-			}
-		}
-		return y.Latest.Time.Compare(x.Latest.Time)
-	})
-	for _, z := range p.Sizes {
-		slices.SortStableFunc(z.Parts, func(x, y store.Cost) int { return y.Ops - x.Ops })
-	}
-	p.Drawn = p.Ops[0]
-	if len(p.Sizes) > 0 {
-		p.Drawn = p.Sizes[0].Latest
-	}
+	p.order()
 	if role == "account" {
 		whole, err := s.db.OpAt(ctx, p.Drawn.TxHash, int32(p.Drawn.Index)) // with its signature
 		if err != nil {
@@ -207,6 +200,24 @@ func (s *server) loadAddress(ctx context.Context, status store.Status, a, role s
 	}
 	p.Activity, err = s.addressActivity(ctx, f, &p)
 	return p, err
+}
+
+// order puts the most used size first, so that a new operation hardly moves a
+// row, and picks the signature to draw: the latest, whose size has a row.
+func (p *addressPage) order() {
+	slices.SortFunc(p.Sizes, func(x, y store.Size) int { return cmp.Or(y.Ops-x.Ops, x.Bytes-y.Bytes) })
+	for _, z := range p.Sizes {
+		slices.SortStableFunc(z.Parts, func(x, y store.Cost) int { return y.Ops - x.Ops })
+	}
+	p.Drawn = p.Ops[0]
+	if len(p.Sizes) == 0 {
+		return
+	}
+	drawn := slices.MaxFunc(p.Sizes, func(x, y store.Size) int { return x.Latest.Time.Compare(y.Latest.Time) })
+	p.Drawn = drawn.Latest
+	if i := slices.IndexFunc(p.Sizes, func(z store.Size) bool { return z.Bytes == drawn.Bytes }); p.Account() && i >= accountSizes {
+		p.Sizes = slices.Insert(slices.Delete(p.Sizes, i, i+1), accountSizes-1, drawn)
+	}
 }
 
 // called counts the operations that call an address. The account of the live
@@ -256,6 +267,15 @@ func (s *server) addressActivity(ctx context.Context, f store.Filter, p *address
 func (p *addressPage) Total() int   { return p.Counts.Of("") }
 func (p *addressPage) Name() string { return aa.Name(p.Address, p.Role) }
 
+// EntryPoint is the one that most operations of a paymaster went to. It has the
+// deposit that pays for them.
+func (p *addressPage) EntryPoint() string {
+	if all := p.Figures.Common["entrypoint"].Top; len(all) > 0 {
+		return all[0].Value
+	}
+	return bundle.EntryPoint
+}
+
 func (addressPage) Explorer() string { return explorer }
 
 // Word is the role as a word. A contract is an address with code: validation
@@ -289,6 +309,17 @@ func (p *addressPage) KeyEvent(e store.KeyEvent) string {
 		return "Recovery finished"
 	}
 	return "Key replaced"
+}
+
+// KeyList is the list of the operations that replaced its keys. Where a recovery
+// or a call that failed makes it differ from the changes, it is empty.
+func (p *addressPage) KeyList() string {
+	for _, f := range p.Figures.Common["function"].Top {
+		if f.Value == replaceKeys && f.Ops == p.KeyTotal {
+			return p.Where("call", replaceKeys)
+		}
+	}
+	return ""
 }
 
 func (p *addressPage) IsFunction(s store.Shared) bool { return isFunction(s) }
@@ -338,7 +369,7 @@ func (p *addressPage) Hidden() []store.Size { return p.Sizes[p.places():] }
 
 func (p *addressPage) places() int {
 	if p.Account() {
-		return min(len(p.Sizes), 2)
+		return min(len(p.Sizes), accountSizes)
 	}
 	return min(len(p.Sizes), 4)
 }
@@ -463,7 +494,10 @@ func (p *addressPage) Overview() []addressFact {
 	bundler := p.parties("bundler", "Bundler", "Bundlers")
 	paymaster := p.parties("paymaster", "Paymaster", "Paymasters")
 	factory := p.parties("factory", "Factory", "Factories")
-	sponsored := addressFact{Label: "Sponsored", Ops: p.Figures.SponsoredOps, OpsLink: p.Where("payer", store.PaidByPaymaster)}
+	sponsored := addressFact{Label: "Sponsored"}
+	if n := p.Figures.SponsoredOps; n > 0 {
+		sponsored.Value = link(p.Where("payer", store.PaidByPaymaster), plural(n, "operation"), "")
+	}
 	switch p.Role {
 	case "account":
 		if made := p.Figures.Common["factory"].Top; len(made) > 0 {
@@ -471,7 +505,7 @@ func (p *addressPage) Overview() []addressFact {
 		} else {
 			factory.Value = `<span class="dim" data-tip="Not created by a user operation">–</span>`
 		}
-		called := p.parties("target", "Call target", "Call target")
+		called := p.parties("target", "Call target", "Call targets")
 		if self := p.Figures.Common["self"]; called.Value == "" && self.All > 0 {
 			called = p.most("Call target", "", []addressValue{{Value: "<span>Itself</span>", Ops: self.Top[0].Ops}}, 1, p.Total())
 		}
@@ -480,6 +514,10 @@ func (p *addressPage) Overview() []addressFact {
 		gas := addressFact{Label: "Paymaster gas", Value: dash}
 		if n := p.Figures.PaymasterGas; n > 0 {
 			gas.Value = template.HTML(`<span data-tip="Gas of the validatePaymasterUserOp call">` + num(n) + `</span><span class="dim">validation, median</span>`)
+		}
+		if b := p.Budget; b != nil { // whether it can still pay says more
+			left := strings.TrimSuffix(coinText(b.Left), " QMS")
+			gas = addressFact{Label: "Daily budget", Value: coin(b.Budget) + template.HTML(`<span class="dim">`+left+" left today</span>")}
 		}
 		return []addressFact{first, gas, entry, bundler, factory}
 	case "bundler":
@@ -549,7 +587,13 @@ func (p *addressPage) SizeList(z store.Size) string {
 }
 
 // The cells of the wide table.
-func (p *addressPage) SizeAlone(z store.Size) template.HTML   { return sizeLink(z.Bytes, "", "") }
+func (p *addressPage) SizeAlone(z store.Size) template.HTML {
+	var by template.HTML
+	if z.Scheme != "" {
+		by = schemeOf(z.Scheme, "", z.Latest)
+	}
+	return sized(sizeLink(z.Bytes, "", ""), by)
+}
 func (p *addressPage) Precompiles(z store.Size) template.HTML { return precompileList(z.Cost) }
 
 // CheckedBy names the verifier of a size, or says how many there are.
@@ -587,12 +631,15 @@ func (p *addressPage) Same(size store.Size) *store.Cost {
 }
 
 // SizeCell is a size and its scheme, or what checked it, for the narrow table.
-// The page of a verifier does not repeat its own name.
+// The page of a verifier says the scheme alone.
 func (p *addressPage) SizeCell(z store.Size) template.HTML {
 	by, name := signedWith(z.Scheme, z.Latest), verifierName(z.Cost)
 	switch {
 	case p.Role == "verifier":
-		by, name = "", ""
+		by, name = "", z.Scheme
+		if z.Scheme != "" {
+			by = scheme(z.Scheme, "")
+		}
 	case len(z.Parts) > 1:
 		var lines []string
 		for _, c := range z.Parts {
@@ -602,10 +649,14 @@ func (p *addressPage) SizeCell(z store.Size) template.HTML {
 		name = plural(len(z.Parts), "verifier")
 		by = template.HTML(`<span data-tip="` + escaped(list) + `">` + name + "</span>")
 		if z.Scheme != "" {
-			by = scheme(z.Scheme, list)
+			by = schemeOf(z.Scheme, list, z.Latest)
 		}
 	}
-	return `<span class="sig"><span>` + sizeLink(z.Bytes, "", name) + `</span> <span class="by">` + by + "</span></span>"
+	return sized(sizeLink(z.Bytes, "", name), by)
+}
+
+func sized(size, by template.HTML) template.HTML {
+	return `<span class="sig"><span>` + size + `</span> <span class="by">` + by + "</span></span>"
 }
 
 // verifierName names what checked the signatures, with their scheme, as text.
@@ -631,7 +682,11 @@ func sizeLink(bytes int, unit, also string) template.HTML {
 	if also != "" {
 		tip += "\n" + also
 	}
-	return link(fmt.Sprintf("/validation#%d", bytes), num(bytes)+unit, tip)
+	to := link(fmt.Sprintf("/validation#%d", bytes), num(bytes), tip)
+	if unit == "" {
+		return to
+	}
+	return template.HTML(strings.TrimSuffix(string(to), "</a>") + `<span class="opt">` + unit + "</span></a>")
 }
 
 // SizeFacts describes one signature size: that of the signature drawn, or the
@@ -641,16 +696,24 @@ func (p *addressPage) SizeFacts() []addressFact {
 	drawn := store.Cost{Verifier: p.Drawn.Verifier, Scheme: p.Drawn.Scheme, Latest: p.Drawn}
 	z := store.Size{Bytes: p.Drawn.SignatureBytes, Cost: drawn, Parts: []store.Cost{drawn}}
 	values := []addressValue{{Value: sizeLink(z.Bytes, " bytes", "")}}
-	if len(p.Sizes) > 0 {
-		z, values = p.Sizes[0], nil
+	sizes := slices.Clone(p.Sizes) // that of the signature drawn comes first
+	if i := slices.IndexFunc(sizes, func(x store.Size) bool { return x.Bytes == p.Drawn.SignatureBytes }); i > 0 {
+		sizes = slices.Insert(slices.Delete(sizes, i, i+1), 0, p.Sizes[i])
 	}
-	for _, x := range p.Sizes {
+	if len(sizes) > 0 {
+		z, values = sizes[0], nil
+	}
+	for _, x := range sizes {
 		values = append(values, addressValue{sizeLink(x.Bytes, " bytes", ""), num(x.Bytes) + " bytes", x.Ops, p.SizeList(x)})
 	}
 	size := p.most("Signature size", "Signature size", values, len(values), p.Total())
 	own := p.Role == "verifier"
-	if !own && z.Scheme != "" {
+	switch {
+	case z.Scheme == "":
+	case own: // it does not check the ECDSA key beside it
 		size.Value += `<span class="by">` + scheme(z.Scheme, "") + "</span>"
+	default:
+		size.Value += `<span class="by">` + schemeOf(z.Scheme, "", z.Latest) + "</span>"
 	}
 	facts := []addressFact{size}
 
@@ -671,7 +734,7 @@ func (p *addressPage) SizeFacts() []addressFact {
 			all += x.Gas
 		}
 		facts = append(facts, addressFact{Label: "Lowest gas", Value: gasAmount(z.Low)}, addressFact{Label: "Highest gas", Value: gasAmount(z.High)},
-			addressFact{Label: "Share", Value: template.HTML(pct(z.Gas, all) + `<span class="dim">of all validation gas</span>`)})
+			addressFact{Label: "Share", Value: template.HTML(escaped(percentOf(z.Gas, 100*z.Gas/all)) + `<span class="dim">of all validation gas</span>`)})
 	}
 	if compare || p.Role == "paymaster" {
 		name := "Median gas"
@@ -742,13 +805,14 @@ const (
 var stateSlots = make(chan struct{}, stateRuns)
 
 // accountState asks the bundle process, which has the node, for the state of an
-// address: balance, deposit, code and so on. Visitors who ask for the same one
-// share an answer. It is nil when there is none in time.
-func (s *server) accountState(ctx context.Context, address string) *bundle.Account {
+// address: balance, code and so on, and the deposit it has in an EntryPoint.
+// Visitors who ask for the same one share an answer. It is nil when there is none
+// in time.
+func (s *server) accountState(ctx context.Context, address, entryPoint string) *bundle.Account {
 	if s.bundler == nil {
 		return nil
 	}
-	a, err := cached(ctx, s.cache.visitors(), "state "+address, func(ctx context.Context) (*bundle.Account, error) {
+	a, err := cached(ctx, s.cache.visitors(), "state "+address+" "+entryPoint, func(ctx context.Context) (*bundle.Account, error) {
 		select {
 		case stateSlots <- struct{}{}:
 			defer func() { <-stateSlots }()
@@ -758,10 +822,23 @@ func (s *server) accountState(ctx context.Context, address string) *bundle.Accou
 		ctx, cancel := context.WithTimeout(ctx, stateWait)
 		defer cancel()
 		a := &bundle.Account{}
-		return a, s.bundler.get(ctx, "/account/"+address, a)
+		return a, s.bundler.get(ctx, "/account/"+address+"?entryPoint="+entryPoint, a)
 	})
 	if err != nil {
 		return nil
 	}
 	return a
+}
+
+// sponsorship is what the bundler still pays today through a paymaster, or nil
+// when it is not the bundler's or there is no answer in time.
+func (s *server) sponsorship(ctx context.Context, paymaster string) *bundle.Sponsorship {
+	if s.bundler == nil {
+		return nil
+	}
+	status, err := s.bundlerStatus(ctx)
+	if err != nil || status.Sponsorship == nil || status.Sponsorship.Paymaster != paymaster {
+		return nil
+	}
+	return status.Sponsorship
 }

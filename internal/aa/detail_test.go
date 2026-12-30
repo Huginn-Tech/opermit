@@ -57,9 +57,10 @@ func TestArguments(t *testing.T) {
 		"other kinds":      {calldata(Selector("setValidator(address,bytes)"), alice, 64, 0), nil},
 		"too short":        {calldata("0xa9059cbb", alice), nil},
 		"list too long":    {calldata(Selector("swapExactETHForTokens(uint256,address[],address,uint256)"), 5, 128, alice, 99, 9000), nil},
-		"transfer":         {calldata("0xa9059cbb", alice, 5), []Argument{{Type: "address", Values: []string{alice}}, {Type: "uint256", Values: []string{"5"}}}},
-		"list": {path(2), []Argument{{Type: "uint256", Values: []string{"5"}}, {Type: "address[]", Values: []string{bob, bob}},
-			{Type: "address", Values: []string{alice}}, {Type: "uint256", Values: []string{"99"}}}},
+		"transfer":         {calldata("0xa9059cbb", alice, 5), []Argument{{Type: "address", Name: "to", Values: []string{alice}}, {Type: "uint256", Name: "value", Values: []string{"5"}}}},
+		"no names":         {calldata(Selector("set(uint256)"), 5), []Argument{{Type: "uint256", Values: []string{"5"}}}},
+		"list": {path(2), []Argument{{Type: "uint256", Name: "amountOutMin", Values: []string{"5"}}, {Type: "address[]", Name: "path", Values: []string{bob, bob}},
+			{Type: "address", Name: "to", Values: []string{alice}}, {Type: "uint256", Name: "deadline", Values: []string{"99"}}}},
 	} {
 		if got := Arguments(c.data); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %+v, want %+v", name, got, c.want)

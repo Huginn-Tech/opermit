@@ -71,6 +71,49 @@ func TestFilterForm(t *testing.T) {
 	}
 }
 
+// The menu of signatures sends a scheme or a size under one name.
+func TestSignatureForm(t *testing.T) {
+	for query, want := range map[string]string{
+		"signature=ML-DSA-44&payer=":          "/operations?scheme=ML-DSA-44",
+		"signature=SPHINCS%2B&size=6176":      "/operations?scheme=SPHINCS%2B&size=6176",
+		"signature=2420&size=2912&payer=none": "/operations?payer=none&size=2420",
+		"signature=&size=2912":                "/operations?size=2912",
+		"signature=":                          "/operations",
+	} {
+		w := get(listServer(), "/operations?"+query)
+		if to := w.Header().Get("Location"); w.Code != 303 || to != want {
+			t.Errorf("%s: %d %s", query, w.Code, to)
+		}
+	}
+}
+
+func TestSignaturePicker(t *testing.T) {
+	schemes := []store.Scheme{{Ops: 12}, {Name: aa.MLDSA44, Ops: 9}, {Name: aa.LMS, Ops: 3}}
+	sizes := []store.Size{{Bytes: 2912, Cost: store.Cost{Scheme: aa.MLDSA44}}, {Bytes: 416, Cost: store.Cost{ECDSA: true}}, {Bytes: 65, Cost: store.Cost{ECDSA: true}}}
+	for _, c := range []struct{ query, text, want string }{
+		{"", "", "Type: any ML-DSA-44 LMS 65; Size: 416 2912;"},
+		{"scheme=any", "Post-quantum", "Type: any ML-DSA-44 LMS 65; Size: 416 2912;"},
+		{"size=65", "ECDSA, 65 bytes", "Type: any ML-DSA-44 LMS 65; Size: 416 2912;"},
+		{"size=2912", "2,912 bytes", "Type: any ML-DSA-44 LMS 65; Size: 416 2912;"},
+		{"size=2912&scheme=LMS", "LMS", "Type: any ML-DSA-44 LMS 65; Size: 416 2912;"},
+		{"size=7", "7 bytes", "Type: any ML-DSA-44 LMS 65; Size: 416 2912 7;"},
+		{"scheme=WOTS", "WOTS", "Type: any ML-DSA-44 LMS 65 WOTS; Size: 416 2912;"},
+	} {
+		q, _ := url.ParseQuery(c.query)
+		p, got := signaturePicker(q, schemes, sizes), []string{}
+		for _, g := range p.Groups {
+			values := ""
+			for _, o := range g.Options {
+				values += " " + o.Value
+			}
+			got = append(got, g.Name+":"+values+";")
+		}
+		if p.Text != c.text || strings.Join(got, " ") != c.want {
+			t.Errorf("%s: %q, %s", c.query, p.Text, got)
+		}
+	}
+}
+
 func TestListLink(t *testing.T) {
 	q := url.Values{"payer": {"account"}, "before": {"9.0x1.0"}, "outcome": {"failed"}}
 	for _, c := range []struct{ key, value, want string }{
@@ -234,7 +277,7 @@ func TestSignatureScheme(t *testing.T) {
 		{store.Op{Outcome: aa.Success, SignatureBytes: 2508, Scheme: aa.LMS},
 			[]string{"2,508", ">LMS</a>"}, []string{"account&#39;s own code"}},
 		{store.Op{Outcome: aa.Success, SignatureBytes: 2912, Verifier: verifier},
-			[]string{`href="/address/` + verifier, "MLDSA44Verifier"}, nil},
+			[]string{`href="/address/` + verifier, "MLDSA44<wbr>Verifier"}, nil},
 	} {
 		got := string(signature(c.op))
 		for _, want := range append(c.want, c.tips...) {
@@ -256,20 +299,27 @@ func TestMenus(t *testing.T) {
 	}
 	kept(ctx, &s.cache, status, "reasons", func(context.Context) ([]store.Failure, error) { return reasons, nil })
 	kept(ctx, &s.cache, status, "rank entrypoint", func(context.Context) ([]store.Party, error) { return parties, nil })
+	kept(ctx, &s.cache, status, "schemes", func(context.Context) ([]store.Scheme, error) { return nil, nil })
 	kept(ctx, &s.cache, status, "sizes", func(context.Context) ([]store.Size, error) { return nil, nil })
+	kept(ctx, &s.cache, status, "overview", func(context.Context) (store.Overview, error) { return store.Overview{}, nil })
 	rare := reasons[900].Raw
 	menus, err := s.pickers(ctx, status, url.Values{"reason": {rare}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range menus {
-		switch n := len(m.Options); m.Key {
+		options := m.Groups[0].Options
+		switch n := len(options); m.Key {
+		case "payer": // no "Unknown": every payer is known here
+			if n != 3 {
+				t.Errorf("%d fee payers: %v", n, options)
+			}
 		case "entryPoint":
 			if n != menuRows {
 				t.Errorf("%d EntryPoints", n)
 			}
 		case "reason": // the chosen one is always among them
-			if n != menuRows+1 || m.Options[menuRows].Value != rare || m.Full != rare || len([]rune(m.Text)) != longText {
+			if n != menuRows+1 || options[menuRows].Value != rare || m.Full != rare || len([]rune(m.Text)) != longText {
 				t.Errorf("%d reasons, %q", n, m.Text)
 			}
 		}
@@ -277,7 +327,7 @@ func TestMenus(t *testing.T) {
 	// A message that no operation has is not shown, and still filters.
 	menus, _ = s.pickers(ctx, status, url.Values{"reason": {"Moved to example.org"}})
 	m := menus[slices.IndexFunc(menus, func(p picker) bool { return p.Key == "reason" })]
-	if got := m.Options[menuRows]; m.Text != "Unknown message" || m.Full != m.Text || got != (option{"Moved to example.org", m.Text}) {
+	if got := m.Groups[0].Options[menuRows]; m.Text != "Unknown message" || m.Full != m.Text || got != (option{"Moved to example.org", m.Text}) {
 		t.Errorf("%q, %q, %v", m.Text, m.Full, got)
 	}
 }

@@ -10,13 +10,14 @@
   :is(.sort, td.e > .lk)::after { position: absolute; inset: -9px; content: ""; } /* room for a finger */
   .sec:not(.tabs) > .lk::after { position: absolute; inset: -12px -10px; content: ""; }
   .copy::after { position: absolute; inset: -7px -5px -7px -2px; content: ""; }
+  td :is(a, button):focus-visible { padding-block: 0; } /* a row is as low as its ring */
   .top :is(.burger, .look) { position: relative; }
   .top :is(.burger, .look)::after { position: absolute; inset: -11px -3px; content: ""; }
   .seg > *, .sec .seg > *, .pick { height: 36px; }
   .demo { position: relative; height: 34px; margin-right: 12px; padding: 0 9px; } /* over the room of the search icon */
   .find kbd { display: none; }
   /* smaller type makes an iPhone enlarge the page when the field gets the focus */
-  .find input, .dev .ask input, .simulate .edit textarea { font-size: 16px; }
+  .find input, .pick select, .dev .ask input, .simulate .edit textarea { font-size: 16px; }
   .find input::placeholder { font-size: 14px; }
 
   .sec { flex-wrap: wrap; gap: 4px 10px; height: auto; min-height: 44px; padding-block: 8px; }
@@ -24,6 +25,7 @@
   .sec.tabs { flex-wrap: nowrap; padding-block: 0; overflow-x: auto; scroll-padding-inline: var(--pad); scrollbar-width: none; }
   .tabs > :is(h2, a) { padding: 0 9px; }
   .tabs > h2 { scroll-initial-target: nearest; }
+  .tabs > :focus-visible { outline-offset: -2px; } /* the row scrolls and would cut it */
   .tabs .btn { display: none; }
   .sec.id :is(.hash, .addr) { font-size: 13px; line-height: 20px; }
   /* what happened and the buttons, then the hash */
@@ -34,7 +36,9 @@
   .facts > div { grid-template-columns: 104px minmax(0, 1fr); gap: 10px; }
   .facts dd > .note { margin-left: 0; }
   .facts :has(+ .copy) { max-width: calc(100% - 36px); }
-  .facts .adr { white-space: normal; word-break: break-all; }
+  .facts .adr { white-space: normal; }
+  .facts .adr wbr { display: inline; }
+  .facts .adr .mono:not(.tail) { word-break: break-all; } /* a name breaks between its words */
 
   .figs, .figs:has(> .wide) { grid-auto-flow: row; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .figs > div:nth-child(n) { grid-column: auto; }
@@ -44,7 +48,7 @@
   .fig:not(.word) .wei { font-size: 16px; }
   .fig.word .wei { font-size: 13px; }
 
-  .gas .inner.end td:nth-child(n) { height: auto; padding: 0; }
+  .gas .inner.end td:nth-child(n) { height: auto; padding: 5px 0 0; }
 
   .ops, .ops tbody { display: block; }
   .ops thead { position: absolute; clip-path: inset(50%); }
@@ -69,7 +73,22 @@
   .ops .vgas { min-width: 0; margin-left: 0; }
   .ops .vgas::after { content: " validation gas"; font-size: 12px; font-weight: 400; color: var(--ink3); }
   .ops .stat { height: 26px; }
+  /* a reason has two lines where no row is exchanged while the list is read */
+  .list .ops td.o-status:nth-child(n), .list .ops .stat.bad { height: auto; min-height: 26px; }
+  .list .ops .stat .cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
   .ops td.empty:nth-child(n) { flex-basis: 100%; height: auto; }
+  .ops .o-vgas > .dim { display: none; } /* a dash alone says nothing */
+  .ops .sig > :first-child:not(:has(+ .by > .lk))::after { content: " bytes"; color: var(--ink3); }
+  .near .ops td.o-block { display: block; order: 3; }
+  .near .ops td.o-age { display: none; }
+
+  /* a link of the footer has the width of its column and room for a thumb */
+  .foot .wrap { gap: 14px; padding-bottom: 22px; }
+  .foot .brand { margin-bottom: 4px; }
+  .foot p { line-height: 28px; }
+  .foot li { justify-items: stretch; }
+  .foot li a { line-height: 34px; }
+  .foot h2 { margin-bottom: 0; }
 }
 @media (max-width: 415px) {
   .top .wrap { gap: 4px; }
@@ -98,19 +117,56 @@
 
 /* the counts of four outcomes, with five digits each */
 @media (max-width: 429px) {
+  .filters .seg .widest { justify-items: center; }
   .filters .seg a { flex-direction: column; gap: 0; height: 44px; padding-inline: 5px; font-size: 12px; line-height: 17px; }
 }
+/* two names have no room for the bytes, nor beside the number of a block */
+@media (max-width: 389px) {
+  .ops .sig > :first-child:has(+ .by .also) { position: absolute; clip-path: inset(50%); }
+}
+@media (min-width: 390px) and (max-width: 399px) {
+  .ops tr { column-gap: 8px; }
+}
+@media (max-width: 343px) {
+  .ops .by .also { position: absolute; clip-path: inset(50%); }
+}
+@media (max-width: 429px) {
+  .near .sig > :first-child:has(+ .by .also) { position: absolute; clip-path: inset(50%); }
+}
 @media (max-width: 374px) {
+  /* the three names fit, so none of their pages opens with the row scrolled */
+  .sec.tabs:not(:has(> .lk)) { padding-right: 0; }
+  .tabs > :is(h2, a) { padding-inline: 8px; }
+  .sheet .figs > div { padding-inline: 10px; }
   .sheet .figs .fig:not(.word) { font-size: 18px; }
 }
 /* the narrowest phones: what may not break to a second line comes closer */
 @media (max-width: 359px) {
-  .sheet .figs > div { padding-inline: 10px; }
   .who .facts > div { grid-template-columns: 88px minmax(0, 1fr); gap: 4px; }
-  .tabs > :is(h2, a) { padding-inline: 6px; font-size: 13px; }
+  .tabs > :is(h2, a) { padding-inline: 5px; font-size: 13px; }
+  .tabs > .lk .opt { position: absolute; clip-path: inset(50%); }
   .title { gap: 8px; }
   .act .key { gap: 5px; font-size: 11px; letter-spacing: -.01em; }
   .act .key .od { margin-right: 3px; }
   .latest { grid-template-columns: minmax(0, 1fr) 102px; gap: 4px; }
-  .ops .sig > :first-child:has(+ .by:not(:empty)) { position: absolute; clip-path: inset(50%); }
+  .ops tr { column-gap: 8px; }
+  .ops .o-sig { font-size: 12px; }
+  .ops .sig > :first-child:has(+ .by:not(:empty)), .sig > :first-child:has(+ .by .also) { position: absolute; clip-path: inset(50%); }
+}
+
+/* The browser inside an Android app enlarges the text by the font size of the
+   phone: then the heading and the first sentence break, and the network is
+   "QMS" alone. At the usual size nothing changes. */
+@media (max-width: 499px) {
+  .title { height: auto; min-height: 46px; padding-block: 8px; }
+  .seek .band:not(.bare) .wrap { min-height: 0; padding-bottom: 46px; }
+  h1, .ways > p { white-space: normal; }
+  .top .end, .net { min-width: 0; }
+  .net b { height: 1lh; overflow-y: clip; white-space: normal; }
+  .look { flex: none; }
+  .burger { flex-shrink: 99999; min-width: 22px; } /* gives way first, as before */
+  .key { flex-wrap: wrap; }
+  .act .key { height: auto; min-height: 20px; }
+  .dev .network dd { min-width: 0; }
+  .dev .network .mono { overflow: hidden; text-overflow: ellipsis; }
 }

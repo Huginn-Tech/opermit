@@ -10,6 +10,7 @@
 }
 @media (min-width: 1101px) and (max-width: 1120px) {
   .dev:has(+ .simulate) .network .mono { font-size: 12px; }
+  .simulate .lines p { column-gap: 6px; } /* "swapExactTokensForTokens on UniswapV2Router02" on one line */
 }
 
 .simulate { display: grid; grid-template-columns: minmax(0, 1fr) var(--two); gap: 0 var(--gap); align-items: start; }
@@ -78,6 +79,13 @@
 .simulate #answer .gas .of { width: 96px; }
 .simulate #answer .gas .in { grid-template-columns: 160px auto; }
 
+/* a call that needs two lines: "on" stays with its contract, "with" with its amount */
+.simulate .lines .at { display: flex; align-items: center; gap: inherit; }
+/* beside the text field a call has its line only with the ends of an address behind a name */
+@media (min-width: 1101px) {
+  .simulate .lines .adr span:has(+ .ends) { display: none; }
+  .simulate .lines .ends { display: inline; }
+}
 @media (max-width: 1240px) {
   .simulate .send select { padding: 0 22px 0 9px; font-size: 12px; }
   .simulate .send .state svg { right: 8px; }

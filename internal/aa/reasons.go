@@ -56,6 +56,7 @@ var reverts = map[string]struct{ label, meaning string }{
 	"AA51": {"Fee above the prefund", "The fee was higher than the prefund."},
 	"AA95": {"Bundle out of gas", "The bundle transaction had too little gas."},
 
+	"AA23 reverted: account: prefund failed":          {"Prefund failed", "The account did not cover the operation's highest fee."},
 	"EntryPoint: invalid nonce":                       {"Invalid nonce", "The nonce was already used or is out of order."},
 	"EntryPoint: account signature validation failed": {"Invalid signature", "The account did not accept the signature."},
 	"EntryPoint: account validation failed":           {"Validation failed", "The account did not pass validation."},
@@ -67,9 +68,11 @@ var reverts = map[string]struct{ label, meaning string }{
 var failures = map[string]struct{ label, meaning string }{
 	"out of gas":              {"Out of gas", "The call ran out of gas."},
 	"execution reverted":      {"Call reverted", "The call reverted."},
+	noBalance:                 {"Balance too low", "The balance was lower than the amount to send."},
 	"custom error 0xdeadaa51": {"Fee above the prefund", "The fee was higher than the prefund, so the call was rolled back."},
 	"custom error " + Selector("PostOpReverted(bytes)"): {"Paymaster postOp reverted", "The paymaster's postOp reverted."},
 
+	"Withdraw amount too large":                         {"Withdraw amount too large", "The amount was higher than the deposit."},
 	"TransferHelper::transferFrom: transferFrom failed": {"Transfer refused", "The token refused the transfer, as it does when the balance or the approval is too low."},
 }
 
@@ -96,6 +99,9 @@ func ReasonOf(outcome, raw string) *Reason {
 			r.Label, r.Meaning = r.Code+" "+k.label, k.meaning
 			if m := inner.FindStringSubmatch(raw); m != nil {
 				r.Label, r.Meaning = r.Code+" "+capital(m[1]), strings.Replace(k.meaning, " or ran out of gas", "", 1)
+				if own, ok := reverts[raw]; ok {
+					r.Meaning = own.meaning
+				}
 			}
 		} else if k, ok := reverts[raw]; ok {
 			r.Label, r.Meaning = k.label, k.meaning

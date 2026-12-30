@@ -207,7 +207,7 @@ func TestShareFailsInCompany(t *testing.T) {
 }
 
 // A shared bundle that reverts costs once, is nobody's fault, and does not
-// happen again: whoever is at fault finds himself alone in the next.
+// happen again: the operation at fault is alone in the next.
 func TestShareReverts(t *testing.T) {
 	b, n, db := newSharing(t)
 	n.charged = `,"gasUsed":"0x186a0","effectiveGasPrice":"0x5f5e10d"`

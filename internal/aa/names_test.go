@@ -91,7 +91,7 @@ func TestOwnFunctions(t *testing.T) {
 func TestReasons(t *testing.T) {
 	for _, c := range []struct{ outcome, raw, code, label, meaning, stage string }{
 		{Reverted, "AA25 invalid account nonce", "AA25", "AA25 Invalid nonce", "The nonce was already used or is out of order.", StageValidation},
-		{Reverted, "AA23 reverted: account: prefund failed", "AA23", "AA23 Prefund failed", "The account's validation reverted.", StageValidation},
+		{Reverted, "AA23 reverted: account: prefund failed", "AA23", "AA23 Prefund failed", "The account did not cover the operation's highest fee.", StageValidation},
 		{Reverted, "AA23 reverted", "AA23", "AA23 Validation reverted", "The account's validation reverted or ran out of gas.", StageValidation},
 		{Reverted, "QuantumSafeAccount: only EntryPoint", "", "Wrong EntryPoint", "The account does not accept calls from this EntryPoint.", StageValidation},
 		{Reverted, "AA50 postOp reverted", "AA50", "AA50 Paymaster postOp reverted", "The paymaster's postOp reverted.", StageAfterCall},
@@ -105,6 +105,7 @@ func TestReasons(t *testing.T) {
 		{Reverted, "", "", "No reason given", "", StageUnknown},
 		{Failed, "out of gas", "", "Out of gas", "The call ran out of gas.", ""},
 		{Failed, "execution reverted", "", "Call reverted", "The call reverted.", ""},
+		{Failed, "insufficient balance for transfer", "", "Balance too low", "The balance was lower than the amount to send.", ""},
 		{Failed, "custom error 0xad7954bc", "", "Paymaster postOp reverted", "The paymaster's postOp reverted.", ""},
 		{Failed, "TransferHelper::transferFrom: transferFrom failed", "", "Transfer refused",
 			"The token refused the transfer, as it does when the balance or the approval is too low.", ""},

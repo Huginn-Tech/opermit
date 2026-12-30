@@ -70,7 +70,7 @@ func TestListsAreEscaped(t *testing.T) {
 		clean(t, "developers", drawPage(t, "developers", true, developersPage{Endpoint: evil, Limits: limits(), Asked: evil, Starter: &starter{evil, evil, evil, evil}}))
 		clean(t, "blocks", drawn(t, s, "blocks", map[string]any{"Rows": []blockRow{{store.BlockRow{Number: 7, TxHash: evil, Hash: evil, Bundler: evil, Counts: store.Counts{Failed: 1}}}}, "Live": "ops", "Finalized": int64(5), "More": more{}}))
 		clean(t, "ops", drawn(t, s, "ops", map[string]any{"Table": opTable{Ops: []store.Op{o}, Columns: allColumns}, "More": more{First: 1, Shown: 2, Total: 3, Href: "/operations?before=" + url.QueryEscape(evil)},
-			"Pickers": []picker{{filterKind: filterKinds[0], Value: evil, Text: evil, Full: evil, Options: []option{{evil, evil}}}},
+			"Pickers": []picker{{filterKind: filterKinds[0], Value: evil, Text: evil, Full: evil, Groups: []optionGroup{{evil, []option{{evil, evil}}}}}},
 			"Chips":   []chip{{Name: "Reason", Text: evil, Href: "/operations"}}, "Hidden": []option{{"reason", evil}}, "Filtered": true, "JSON": "/api/v1/operations?reason=" + url.QueryEscape(evil)}))
 	}
 	for _, state := range []string{store.Pending, store.Sent, store.Dropped, store.Failed} {

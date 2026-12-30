@@ -117,20 +117,20 @@ html:not(.js) .picture { display: none; }
 .ends { margin-top: -14px; }
 .ends li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template: 1fr 1fr / minmax(0, 1fr) auto;
   align-items: center;
   gap: 0 12px;
   height: 60px;
   white-space: nowrap;
 }
 .ends li + li { border-top: 1px solid var(--line); }
-.ends p { align-self: end; overflow: hidden; text-overflow: ellipsis; line-height: 20px; }
+.ends p { align-self: end; overflow: clip; overflow-clip-margin: 4px; text-overflow: ellipsis; line-height: 20px; }
 .ends p a { margin-right: 10px; font-weight: 500; }
 .ends p span { font-size: 13px; }
-.ends code { grid-column: 1; align-self: start; display: flex; line-height: 20px; color: var(--ink2); }
+.ends code { grid-column: 1 / -1; align-self: start; display: flex; line-height: 20px; color: var(--ink2); }
 .ends code span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ends div { grid-area: 1 / 2 / 3; display: flex; gap: 2px; margin-right: -8px; }
-.ends .copy { height: 30px; margin: 0; }
+.ends div { grid-area: 1 / 2; align-self: end; display: flex; gap: 2px; margin: 0 -8px -3px 0; }
+.ends .copy { height: 26px; margin: 0; }
 
 /* Validation: the lanes are in charts.css */
 .figs.six h2:has(small) { display: flex; justify-content: space-between; gap: 8px; width: auto; white-space: nowrap; }
@@ -183,6 +183,7 @@ html:not(.js) .picture { display: none; }
 @media (min-width: 768px) and (max-width: 1240px) { .figs.six > div:last-child:nth-child(3n + 1) { grid-column: 1 / -1; } }
 /* five cards beside each other have no room for their names */
 @media (min-width: 1101px) and (max-width: 1199px) {
+  #signatures:has(.also) .cap > :nth-child(4) small { display: none; } /* two names need the room */
   .figs.totals { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .figs.totals > div { grid-column: span 2; }
   .figs.totals > :nth-child(n + 4) { grid-column: span 3; }
@@ -207,8 +208,10 @@ html:not(.js) .picture { display: none; }
   .sizes th:nth-child(3) { width: 78px; }
   .sizes th:nth-child(n + 5) { width: 82px; }
   .sizes .plot { padding-right: 16px; }
+  .by-scheme :is(th, td):nth-child(3) { display: revert; } /* the card has the whole width */
 }
 @media (min-width: 768px) and (max-width: 1180px) {
+  .ends p span { display: revert; }
   .split.slim { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .slim > :last-child { grid-column: 1 / -1; }
 }
@@ -217,6 +220,8 @@ html:not(.js) .picture { display: none; }
   .roles th:nth-child(1) { width: 76px; }
   .roles th:nth-child(4) { width: 62px; }
 }
+@media (min-width: 390px) and (max-width: 767px) { .roles .g { padding-left: 14px; } }
+@media (min-width: 1181px) and (max-width: 1240px) { .roles .g { padding-left: 12px; } }
 /* a size and its median, what checked it and its operations, the lane, and below
    it where the gas was used; the head keeps the scale */
 @media (max-width: 960px) {
@@ -262,12 +267,14 @@ html:not(.js) .picture { display: none; }
   .activity .brief { display: revert; }
 }
 @media (max-width: 767px) {
+  .sizes tr { grid-template-columns: 92px minmax(0, 1fr) auto; } /* "Operations 9,999" */
   /* the median takes nothing from the column below it */
   .sizes td:nth-child(1) { grid-column: 1; overflow: visible; }
   .sizes tr:not(.part) td:nth-child(5) { grid-column: 2 / -1; }
   .sizes .part:not(.keyed) td:nth-child(3) { display: none; }
   .sizes .keyed td:nth-child(3) { order: 3; grid-column: 1 / -1; }
   .sizes .part td:nth-child(9) { order: 1; font-size: 12px; line-height: 18px; text-align: left; overflow: visible; }
+  .sizes .part td.e > .lk::after { inset-block: -9px 0; } /* its room for a finger ends where the next name begins */
   .figs.totals > div:nth-child(n) { grid-column: auto; }
   .figs.totals > div:last-child { grid-column: 1 / -1; }
   .activity .sec p { min-width: 170px; } /* both notes need the same room */
@@ -285,6 +292,11 @@ html:not(.js) .picture { display: none; }
   .cap > :nth-child(4) { grid-area: 2 / 2 / 3 / 4; }
   .cap > :nth-child(5) { grid-area: 1 / 3; }
   .cap > :nth-child(6) { grid-area: 2 / 3; }
+}
+/* two names have no room beside "Post-quantum" */
+@media (min-width: 360px) and (max-width: 409px) {
+  .cap:has(.also) > :first-child { position: absolute; clip-path: inset(50%); }
+  .cap:has(.also) > :nth-child(3) { margin-left: 0; }
 }
 @media (max-width: 499px) {
   .activity .key { justify-content: space-between; gap: 6px; height: auto; margin: 0 0 9px; }
@@ -304,6 +316,7 @@ html:not(.js) .picture { display: none; }
   .cap > :nth-child(3) { margin: 0 96px 0 98px; }
 }
 @media (max-width: 359px) {
+  .figs.six .fig small { display: none; } /* it would stand under the figure */
   .ways > :first-child { font-size: 12px; }
   .activity .key { font-size: 11px; }
   .activity .key .sq { margin-right: 4px; }
@@ -314,4 +327,7 @@ html:not(.js) .picture { display: none; }
   .payers .ring em { display: none; }
   .sizes td:nth-child(6) { grid-column: 2 / -1; }
   .sizes td:nth-child(7) { display: none; }
+}
+@media (max-width: 383px) {
+  .by-reason td:first-child { padding-block: 2px; line-height: 18px; white-space: normal; }
 }

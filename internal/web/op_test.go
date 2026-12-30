@@ -69,7 +69,7 @@ func TestGasRows(t *testing.T) {
 	}{
 		{"0.7", func(*store.Op) {}, "Account validation 40/100, 30, 3, Paymaster validation 5, Call and overhead 35, Pre-verification 20, Gas used 100"},
 		{"0.6 has one limit for several phases", func(o *store.Op) { o.Version = "0.6" }, "Account validation 40, 30, 3, Paymaster validation 5, Call and overhead 35, Pre-verification 20, Gas used 100"},
-		{"new account", func(o *store.Op) { o.Factory = "0x03" }, "Account validation 40, 30, 3, Paymaster validation 5, Account creation, call and overhead 35, Pre-verification 20, Gas used 100"},
+		{"new account", func(o *store.Op) { o.Factory = "0x03" }, "Account validation 40, 30, 3, Paymaster validation 5, Creation, call and overhead 35, Pre-verification 20, Gas used 100"},
 		{"reverted", func(o *store.Op) { o.Outcome, o.GasUsed = aa.Reverted, 0 }, "Account validation 40/100, 30, 3, Paymaster validation 5"},
 		{"less than its parts", func(o *store.Op) { o.GasUsed = 50 }, "Account validation 40/100, 30, 3, Paymaster validation 5, Gas used 50"},
 		{"not measured", func(o *store.Op) { o.ValidationGas, o.PaymasterValidationGas = 0, 0 }, "Gas used 100"},
@@ -110,9 +110,12 @@ func TestWhatHappened(t *testing.T) {
 		{"nonce ahead", reverted("AA25 invalid account nonce"), store.Related{LastNonce: "3"}, []string{"Last included nonce before this block: 3."}},
 		{"included later", reverted("AA25 invalid account nonce"), store.Related{NonceUsed: at(60, hash)}, []string{"This operation was included later, in block"}},
 		{"account exists", reverted("AA10 sender already constructed"), store.Related{Created: at(30, "0x33")}, []string{"The account was created in block"}},
+		{"no prefund", reverted("AA21 didn't pay prefund"), store.Related{}, []string{"The account did not cover the operation's highest fee of 0.00125 QMS."}},
+		{"no prefund, says the account", reverted("AA23 reverted: account: prefund failed"), store.Related{}, []string{"The account did not cover the operation's highest fee of 0.00125 QMS."}},
+		{"empty paymaster", reverted("AA31 paymaster deposit too low"), store.Related{}, []string{"The paymaster's deposit did not cover the operation's highest fee of 0.00125 QMS."}},
 		{"another one failed", func() store.Op { o := reverted("AA25 invalid account nonce"); o.Index = 1; return o }(), store.Related{}, []string{`href="/tx/0xaa/0"`, "Operation 1</a> of this bundle caused the revert."}},
 	} {
-		p := opOf(c.op, map[string]string{"callGasLimit": "0x32"})
+		p := opOf(c.op, map[string]string{"callGasLimit": "0x32", "verificationGasLimit": "0x4b", "maxFeePerGas": "0x9184e72a000"})
 		p.Related = c.related
 		var said []string
 		for _, s := range slices.Concat(p.Meaning(), p.Followed()) {
@@ -124,6 +127,11 @@ func TestWhatHappened(t *testing.T) {
 			}
 		}
 	}
+
+	batch := opOf(store.Op{Outcome: aa.Failed, Reason: "no", GasCost: "5"}, map[string]string{"callData": eth.Hex(batchOf(asked{To: kUSDT}, asked{To: router}))})
+	if said := fmt.Sprint(batch.Meaning()); said != "[The call reverted. None of the calls had any effect. The account paid the fee.]" {
+		t.Errorf("a batch: %s", said)
+	}
 }
 
 // A signature that needs a second one beside it names both.
@@ -134,10 +142,10 @@ func TestChecked(t *testing.T) {
 		precompile string
 		want       string
 	}{
-		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "ecrecover", `">ML-DSA-44</a> with ECDSA</span>`},
-		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "p256verify", `">ML-DSA-44</a> with ECDSA</span>`},
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "ecrecover", `">ML-DSA-44</a> <span class="also">+ ECDSA</span></span>`},
+		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "p256verify", `">ML-DSA-44</a> <span class="also">+ ECDSA</span></span>`},
 		{store.Op{Scheme: aa.MLDSA44, Verifier: verifier}, "", `scheme=ML-DSA-44">ML-DSA-44</a>, </span>`},
-		{store.Op{Scheme: aa.WOTS, Verifier: someone}, "ecrecover", `">WOTS</a> with ECDSA</span>`},
+		{store.Op{Scheme: aa.WOTS, Verifier: someone}, "ecrecover", `">WOTS</a> <span class="also">+ ECDSA</span></span>`},
 		{store.Op{Scheme: aa.WOTS}, "ecrecover", `scheme=WOTS">WOTS</a>, </span>account code`},
 		{store.Op{Scheme: "SPHINCS+"}, "", `scheme=SPHINCS%2B">SPHINCS+</a>`},
 		{store.Op{Outcome: aa.Success, Sender: someone}, "ecrecover", accountCode},
@@ -255,7 +263,7 @@ func TestAsks(t *testing.T) {
 		"nothing":            {kUSDT, calling(transferred, someone, 0), "0 kUSDT" + to + "itself"},
 		"the smallest unit":  {kUSDT, calling(transferred, someone, 1), `<span data-tip="0.000000000000000001">&lt;0.000001</span> kUSDT` + to + "itself"},
 		"nearly everything":  {kUSDT, calling(transferred, someone, maxUint256[:77]+"4"), "1.157e59</span> kUSDT" + to + "itself"},
-		"approve":            {kUSDT, calling(approved, router, all), exact + ` <span class="dim">for</span> <span class="adr" data-tip="` + router + `"><span>UniswapV2Router02</span></span>`},
+		"approve":            {kUSDT, calling(approved, router, all), exact + ` <span class="dim">for</span> <span class="adr" data-tip="` + router + `"><span>Uniswap<wbr>V2<wbr>Router02</span></span>`},
 		"approve everything": {kUSDT, calling(approved, other, maxUint256), `<span data-tip="2^256 - 1">Maximum</span> kUSDT <span class="dim">for</span> ` + unnamed},
 		"withdraw":           {wqms, calling(withdrawn, 100000000000000), "0.0001 WQMS"},
 		"withdraw a deposit": {bundle.EntryPoint, calling(paidOut, someone, 1000000000000000000), "1 QMS" + to + "itself"},
@@ -299,6 +307,42 @@ func TestAsks(t *testing.T) {
 	h, _ := simulateServer(t, refusedAnswer)
 	if page := submit(h, url.Values{"op": {`{"sender":"` + someone + `","callData":"` + data + `"}`}}); !strings.Contains(page, "swapExactTokensForTokens") || strings.Contains(page, "asks") {
 		t.Error("the calls of a simulation have changed")
+	}
+}
+
+// The data of a call has the names of the parameters, amounts with their symbols
+// and the call at which a batch stopped.
+func TestReads(t *testing.T) {
+	const addLiquidity = "addLiquidityETH(address,uint256,uint256,uint256,address,uint256)"
+	p := opPage{Op: store.Op{Sender: someone, EntryPoint: bundle.EntryPoint}}
+	for _, c := range []struct {
+		to   string
+		data []byte
+		want string
+	}{
+		{router, calling(swapForTokens, 2000000000000000000, 3000000000000000000, 160, someone, 1798617600, 2, kUSDT, kUSDC), "amountIn 2 kUSDT, amountOutMin 3 kUSDC, path , to , deadline 30 Dec 2026, 08:00:00 UTC"},
+		{router, calling(swapForTokens, 5000000000000000000, 0, 160, someone, maxUint256, 2, someone, kUSDC), "amountIn , amountOutMin 0 kUSDC, path , to , deadline "},
+		{router, calling(addLiquidity, kUSDT, 5000000000000000000, 0, 1000000000000000000, someone, 0), "token , amountTokenDesired 5 kUSDT, amountTokenMin 0 kUSDT, amountETHMin 1 QMS, to , deadline 1 Jan 1970, 00:00:00 UTC"},
+		{kUSDT, calling("approve(address,uint256)", router, maxUint256), "spender , value "},
+		{kUSDT, calling("set(uint256)", 5), " "},
+	} {
+		call := asked{To: c.to, Data: c.data}
+		var got []string
+		for i, a := range call.Args() {
+			got = append(got, a.Name+" "+string(p.Reads(call, call.Args(), i)))
+		}
+		if strings.Join(got, ", ") != c.want {
+			t.Errorf("got  %s\nwant %s", strings.Join(got, ", "), c.want)
+		}
+	}
+
+	data := eth.Hex(batchOf(asked{To: kUSDT, Data: calling("approve(address,uint256)", router, 5)}, asked{To: router, Data: calling(swapForTokens, 5, 5, 160, someone, 9, 2, kUSDT, kUSDC)}))
+	s, _ := newServer(t, accept)
+	s.handler()
+	page := drawn(t, s, "op", opOf(store.Op{Sender: someone, Outcome: aa.Failed, Call: &aa.Call{Kind: "batch", Count: 2, Failed: 2}}, map[string]string{"callData": data}))
+	if strings.Count(page, `<span class="bad">Failed</span>`) != 2 || !strings.Contains(page, `<dt>Call 2</dt><dd><span class="bad">Failed</span></dd>`) ||
+		!strings.Contains(page, `<span class="nth">2</span> <span class="mono" translate="no">swapExactTokensForTokens</span>`) || !strings.Contains(page, `<dt class="mono" translate="no" data-tip="uint256">amountOutMin</dt>`) {
+		t.Errorf("the failed call is not marked in %s", page)
 	}
 }
 

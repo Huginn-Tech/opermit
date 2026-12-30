@@ -3,7 +3,7 @@
 /* the head: what it is, and the figures one line high */
 .pair { display: inline-flex; align-items: center; padding-right: 0; }
 .pair .adr { margin-left: 7px; padding: 0 8px; border-left: 1px solid var(--line2); font-weight: 400; }
-#also:empty { display: none; }
+#also { display: flex; gap: 16px; }
 #totals { padding-block: 14px 4px; }
 #totals .bad { position: relative; z-index: 1; }
 #totals a.bad:hover, a.give:hover, .who a.of:hover {
@@ -16,12 +16,15 @@
 
 .sheet:has(> #list) { padding-bottom: 3px; }
 /* the event and its sender stand on the columns of the operations under them */
-@media (min-width: 768px) { .keys .o-payer { display: table-cell; width: 40%; } }
-@media (min-width: 1280px) { .keys .o-payer { width: 381px; } }
-@media (min-width: 1353px) { .keys .o-payer { width: 465px; } }
-@media (min-width: 1431px) { .keys .o-payer { width: 501px; } }
-/* a phone has no heads: an address alone would read as the new key */
-@media (max-width: 767px) { .keys .o-status:has(a)::before { content: "Sent by "; color: var(--ink3); } }
+@media (min-width: 768px) { .ops.keys .o-payer { display: table-cell; width: 195px; padding-left: 0; } }
+@media (min-width: 1001px) { .ops.keys .o-payer { width: 287px; } }
+@media (min-width: 1280px) { .ops.keys .o-payer { width: 431px; } }
+@media (min-width: 1431px) { .ops.keys .o-payer { width: 460px; } }
+/* a phone has no heads: only another sender is named, with what it is */
+@media (max-width: 767px) {
+  .keys .o-status:has(a)::before { content: "Sent by "; color: var(--ink3); }
+  .ops.keys td.o-status:not(:has(a)) { display: none; }
+}
 
 /* The row of cards stands on lines of 42 px: a fact, the head of a table, one
    of its rows. The signature and the chart are whole steps of them, so the
@@ -51,11 +54,15 @@ a.give:hover { color: var(--link); }
 
 .siz th:nth-last-child(2) { width: 98px; }
 .siz th:last-child, .few th:last-child { width: 74px; }
-.siz.wide { --min: 676px; }
+.siz.wide { --min: 650px; }
 .siz.wide th:first-child { width: 150px; }
 .siz.wide th:nth-child(3) { width: 182px; }
 .siz.wide th:nth-child(4) { width: 104px; }
 .siz.wide th.every { width: 92px; }
+
+/* two names for a signature */
+@media (min-width: 768px) { .siz.wide:has(.also) th:first-child { width: 208px; } }
+@media (min-width: 768px) and (max-width: 1430px) { .siz.wide:has(.also) th:nth-child(3) { width: 108px; } }
 
 .sec > .at { margin-left: auto; }
 .pic { display: flex; align-items: center; height: 42px; border-bottom: 1px solid var(--line); }
@@ -73,7 +80,7 @@ a.give:hover { color: var(--link); }
 
 /* What gives way as the cards get narrower: a count beside "+4" first. */
 @media (max-width: 1480px) {
-  .who .adr:has(.opt) ~ .n:has(+ .give) { display: none; }
+  .who .adr ~ .n:has(+ .give) { display: none; }
 }
 @media (max-width: 1435px) {
   .act + .facts .n:has(+ .give) { display: none; }
@@ -88,15 +95,22 @@ a.give:hover { color: var(--link); }
 }
 @media (max-width: 1380px) {
   .who .facts > div { grid-template-columns: 96px minmax(0, 1fr); gap: 8px; }
-  .siz.wide th:first-child { width: 126px; }
+  .siz.wide th:first-child { width: 138px; }
+  .siz.wide th:nth-child(3) { width: 150px; }
   .t3 .siz th:last-child { width: 68px; }
   .t3 .siz .by { font-size: 13px; }
 }
 @media (min-width: 1101px) and (max-width: 1265px), (max-width: 359px) {
   .t3 .siz .by { position: absolute; clip-path: inset(50%); }
 }
-@media (max-width: 1260px) {
-  .who .adr ~ .n:has(+ .give) { display: none; }
+/* two names need the room of the word "bytes" */
+@media (min-width: 1101px) and (max-width: 1265px), (max-width: 430px) {
+  .who dd:has(.also) .opt { position: absolute; clip-path: inset(50%); }
+}
+/* two names have no room beside the size */
+@media (max-width: 430px), (min-width: 768px) and (max-width: 859px), (min-width: 1266px) and (max-width: 1279px) {
+  .t3 .siz td:has(.also) { line-height: 18px; }
+  .t3 .siz .by:has(.also) { display: block; }
 }
 /* on a phone the verifier stands under the size, and the precompiles are on
    the page of each operation */
@@ -112,7 +126,7 @@ a.give:hover { color: var(--link); }
   .siz.wide tbody tr { padding-block: 5px; }
   .siz.wide tr + tr { border-top: 1px solid var(--line); }
   .siz.wide td:nth-child(n) { height: 32px; padding-block: 0; border-bottom: 0; line-height: 32px; }
-  .siz.wide td:nth-child(2) { grid-area: 2 / 1 / 3 / -1; }
+  .siz.wide td:nth-child(2) { grid-area: 3 / 1 / 4 / -1; }
 }
 /* the head takes a second line when it has several marks */
 @media (max-width: 1240px) {
@@ -122,11 +136,19 @@ a.give:hover { color: var(--link); }
   .act .fl { padding-left: 7px; }
   .who dd > span ~ .n { display: none; }
 }
-/* a phone: the name, then the address in two lines beside the buttons */
+/* a phone: the name, then the address in two lines beside the buttons; the
+   scheme of a signature on a line of its own */
 @media (max-width: 519px) {
+  .siz.wide :is(td:first-child, .sig) { display: contents; }
+  .who .siz.wide .sig > :nth-child(n) { position: static; clip-path: none; line-height: 32px; }
+  .siz.wide .by { grid-area: 2 / 1 / 3 / -1; }
+  .siz.wide .by:empty { display: none; }
   .sec.id h2:has(+ .addr) { flex-basis: calc(100% - 36px); line-height: 32px; }
   .sec.id h2 + .addr { width: 21ch; word-break: break-all; }
-  #also { order: 1; line-height: 22px; }
+  /* what the address is to others goes under the buttons, which keep their place */
+  #also { display: contents; }
+  #also > :is(a + a, h2 + .addr ~ * > a) { order: 1; }
+  .sec.id h2.addr ~ .acts { flex: 1 0 calc(100% - 80px); justify-content: flex-end; }
 }
 /* five figures in one row */
 @media (min-width: 1101px) and (max-width: 1240px) {
@@ -136,4 +158,7 @@ a.give:hover { color: var(--link); }
 @media (max-width: 359px) {
   .who .facts > div { grid-template-columns: 88px minmax(0, 1fr); gap: 4px; }
   .sec.id h2 + .addr { width: 14ch; } /* three lines */
+  #totals small { white-space: normal; }
+  #totals .fig .wei { font-size: 14px; }
+  .who dd .by:has(.also) { font-size: 12px; }
 }

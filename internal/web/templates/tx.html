@@ -11,10 +11,10 @@
   </dl>
   <div class="figs">
     <div><h2>User operations</h2><p class="fig">{{num .Total}}</p></div>
-    <div><h2 data-tip="{{if gt .Total 1}}Sum over the operations.&#10;{{end}}Gas of the accounts' validateUserOp calls">Validation gas</h2><p class="fig">{{if .Gas}}{{num .Gas}}{{else}}–{{end}}</p></div>
+    <div><h2 data-tip="{{if gt .Total 1}}Sum over the operations&#10;{{end}}Gas of the accounts' validateUserOp calls">Validation gas</h2><p class="fig">{{if .Gas}}{{num .Gas}}{{else}}–{{end}}</p></div>
     <div><h2 data-tip="Gas of the bundle transaction">Gas used</h2><p class="fig">{{num .BundleGas}}</p></div>
     <div><h2 data-tip="Paid by the bundler">Bundle transaction fee</h2><p class="fig">{{coin .BundleFee}}</p></div>
-    <div><h2 data-tip="{{if gt .Charged 1}}Sum over the operations.&#10;{{end}}Charged to accounts and paymasters">Operation fees</h2><p class="fig">{{if .Charged}}{{coin .Fees}}{{else}}–{{end}}</p></div>
+    <div><h2 data-tip="{{if gt .Charged 1}}Sum over the operations&#10;{{end}}Charged to accounts and paymasters">Operation fees</h2><p class="fig">{{if .Charged}}{{coin .Fees}}{{else}}–{{end}}</p></div>
   </div>
 </section>
 <section class="sheet parts">

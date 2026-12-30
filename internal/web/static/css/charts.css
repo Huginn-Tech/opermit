@@ -209,7 +209,7 @@
 .key .sq.ec { background: var(--g2); }
 .key .median { width: 10px; height: 10px; margin-right: 7px; border-radius: 50%; background: var(--v2); }
 .key .range { width: 20px; height: 3px; margin-right: 8px; border-radius: 1.5px; background: var(--v2); }
-.key .limit { width: 1px; height: 14px; margin-right: 8px; background: var(--line2); }
+.key .limit { width: 1px; height: 14px; margin-right: 8px; background: var(--rule); }
 @media (max-width: 1100px) { /* a line for the title, the next for the marks */
   .sec:has(> .key .erc) { flex-wrap: wrap; row-gap: 4px; height: auto; padding-block: 8px; }
   .sec > .key:has(.erc) { flex: 0 1 auto; flex-wrap: wrap; gap: 2px 18px; margin-left: 0; }
@@ -227,10 +227,12 @@
 .lane { display: block; width: 100%; height: 46px; overflow: visible; }
 .lane.head { height: 16px; }
 .scale { container-type: inline-size; }
-@container (max-width: 299.9px) { .lane.head .shared { display: none; } } /* no room beside 1M */
+/* the limits keep their names, the powers of ten beside them go */
+@container (max-width: 299.9px) { .lane.head text:has(+ .shared) { display: none; } }
+@container (max-width: 179.9px) { .lane.head text:has(+ text + .shared) { display: none; } }
 .lane text { fill: currentColor; text-anchor: middle; }
 .tick { height: calc(100% + 2px); fill: var(--line); shape-rendering: crispEdges; }
-.tick.limit { fill: var(--line2); }
+.tick.limit { fill: var(--rule); }
 .lane .lead, .lane .range { transform: translateY(.5px); }
 .lane .lead { stroke: var(--line); }
 .lane .range { stroke: var(--c); stroke-width: 3; stroke-linecap: round; }
@@ -239,7 +241,8 @@
 .part .lane .range { stroke-width: 2; transform: none; }
 .part .lane circle { r: 3.5px; transform: translateY(.5px); }
 /* the scale stays in sight above its lanes, as the column names of a list do */
-@media (min-width: 1241px) {
+@media (min-width: 961px) {
+  .tw:has(> .sizes) { overflow: visible; } /* the table always fits its card */
   .sizes th { position: sticky; top: 56px; z-index: 2; background: var(--sheet); }
   .sizes th:first-child { box-shadow: calc(var(--pad) * -1) 0 0 var(--sheet); }
   .sizes th:last-child { box-shadow: var(--pad) 0 0 var(--sheet); }

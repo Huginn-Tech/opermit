@@ -2,7 +2,7 @@
 <section class="figs six" id="figures" data-live="ops" aria-label="Validation gas by signature scheme">
   <div><h2 data-tip="Validation gas of all accounts, as a share of all gas used">Validation gas share</h2><p class="fig">{{.Share.Percent}}</p>
     <p class="sub">{{.Share.Validation}} of {{.Share.Used}} gas</p></div>{{range .Schemes}}
-  <div><h2 data-tip="Median validation gas, {{plural .Ops "included operation"}}">{{.Name}} <small>median</small></h2><p class="fig"><a href="{{.Href}}">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</a></p>
+  <div><h2 data-tip="Median validation gas, {{plural .Ops "included operation"}}">{{.Name}} <small>median</small></h2><p class="fig"><a href="{{.Href}}">{{if .Median}}{{num .Median}}{{else}}{{dash}}{{end}}</a>{{if .Median}}<small>gas</small>{{end}}</p>
     <p class="sub">{{.Bytes}} bytes</p></div>{{end}}
 </section>
 

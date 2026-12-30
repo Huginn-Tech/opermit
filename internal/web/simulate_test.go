@@ -37,6 +37,20 @@ func simulateServer(t *testing.T, answer string) (http.Handler, *received) {
 	return s.handler(), got
 }
 
+// The database returns the fields of an operation in an order of its own.
+// One of v0.6 has other fields and stays.
+func TestInOrder(t *testing.T) {
+	for _, c := range [][2]string{
+		{`{"nonce":"0x1","sender":"0xaa","signature":"0x","callData":"0x12","factory":"0xbb"}`, `{"sender":"0xaa","nonce":"0x1","factory":"0xbb","callData":"0x12","signature":"0x"}`},
+		{`{"nonce":"0x1","sender":"0xaa","initCode":"0x"}`, `{"nonce":"0x1","sender":"0xaa","initCode":"0x"}`},
+		{"null", "null"},
+	} {
+		if got, err := json.Marshal(inOrder(json.RawMessage(c[0]))); err != nil || string(got) != c[1] {
+			t.Errorf("%s, %v", got, err)
+		}
+	}
+}
+
 func visit(h http.Handler, path string) string {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -64,7 +78,7 @@ func TestSimulatePage(t *testing.T) {
 	h, got := simulateServer(t, refusedAnswer)
 	page := visit(h, "/simulate?t=gas")
 	has(t, page, `<a href="/simulate?t=gas" aria-current="true">Low gas limit</a>`, `data-line="6"`, "&#34;verificationGasLimit&#34;: &#34;0x927c0&#34;",
-		"</svg>Rejected</span>", "AA24 signature error", "The verifier ran out of gas and the account treated that as a wrong signature.", "MLDSA44Verifier", "ML-DSA-44",
+		"</svg>Rejected</span>", "AA24 signature error", "The verifier ran out of gas and the account treated that as a wrong signature.", "MLDSA44<wbr>Verifier", "ML-DSA-44",
 		`<span class="mono">validateUserOp</span>`, `<span class="bad">out of gas</span>`, "1,459,691", `value="verificationGasLimit 0x1645eb"`, "Not reached",
 		`<option value="200609" selected>Block 200,609`, "2,420</span></span>")
 	if strings.Contains(page, "style=") {
@@ -106,7 +120,7 @@ func TestSimulatePage(t *testing.T) {
 
 	h, _ = simulateServer(t, `"result":{"outcome":"accepted","scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
 		"validationCalls":[{"to":"0x0000000000000000000000000000000000000001","name":"ecrecover"}]}`)
-	has(t, visit(h, "/simulate?h="+sampled), ">ML-DSA-44</a> with ECDSA</span>")
+	has(t, visit(h, "/simulate?h="+sampled), `>ML-DSA-44</a> <span class="also">+ ECDSA</span></span>`)
 }
 
 // One limit is for the creation and the validation of a new account. A change

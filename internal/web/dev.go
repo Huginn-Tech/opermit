@@ -250,7 +250,7 @@ func (p placeholder) Hex() string { return eth.Hex(bundle.Placeholder(p.Size)) }
 
 func (developersPage) Placeholders() []placeholder {
 	return []placeholder{
-		{"ECDSA", 65}, {aa.MLDSA44, len(account.PlaceholderFor(false))}, {aa.MLDSA44 + " with ECDSA", len(account.PlaceholderFor(true))}, {aa.LMS, 2508},
+		{"ECDSA", 65}, {aa.MLDSA44, len(account.PlaceholderFor(false))}, {aa.MLDSA44 + " + ECDSA", len(account.PlaceholderFor(true))}, {aa.LMS, 2508},
 	}
 }
 
@@ -431,7 +431,7 @@ func (s *server) checkAccount(ctx context.Context, client netip.Prefix, a string
 	if err != nil {
 		return nil, err
 	}
-	if c.State = s.accountState(ctx, a); c.State == nil {
+	if c.State = s.accountState(ctx, a, bundle.EntryPoint); c.State == nil {
 		return nil, errNoAnswer
 	}
 	if c.State.Code == 0 {
@@ -580,13 +580,14 @@ func (c *accountCheck) answers(limits map[string]int) [10]need {
 		for i, b := range c.Sizes {
 			sizes[i] = num(b)
 		}
-		by := template.HTML("Account code")
+		size := strings.Join(sizes[:min(3, len(sizes))], ", ") + " bytes"
+		got := template.HTML(size)
 		if len(c.Schemes) > 0 {
-			by = template.HTML(escaped(strings.Join(c.Schemes, ", ")))
+			got = template.HTML(escaped(strings.Join(c.Schemes, ", "))) + small(size)
 		} else if len(c.Verifiers) > 0 {
-			by = address(c.Verifiers[0], "contract")
+			got = address(c.Verifiers[0], "contract") + small(size)
 		}
-		n[3] = need{Met: "yes", Got: by + small(strings.Join(sizes[:min(3, len(sizes))], ", ")+" bytes")}
+		n[3] = need{Met: "yes", Got: got}
 	} else if c.Contract != nil && c.Contract.Key != "" {
 		n[3] = need{Met: "yes", Got: aa.MLDSA44}
 	}
@@ -618,7 +619,7 @@ func (c *accountCheck) answers(limits map[string]int) [10]need {
 		case c.funds() > 0:
 			n[8] = need{Met: "yes"}
 			if c.State.Balance.Sign() > 0 {
-				n[8].Got += coin(c.State.Balance.String()) + small("balance ")
+				n[8].Got += coin(c.State.Balance.String()) + small("balance") + " "
 			}
 			if c.State.Deposit.Sign() > 0 {
 				n[8].Got += coin(c.State.Deposit.String()) + small("deposit")
@@ -733,9 +734,9 @@ func (p developersPage) Verdict() verdict {
 	}
 	switch {
 	case c.EntryPoint != bundle.EntryPoint:
-		return no("Other EntryPoint", "The public endpoint accepts operations of the canonical EntryPoint v0.7.")
+		return no("Other EntryPoint", "The bundler accepts operations of the canonical EntryPoint v0.7.")
 	case c.Largest > p.Limits["bytes"] || c.Gas > int64(p.Limits["validation"]):
-		return no("Over a limit", "Its operations so far exceed the endpoint's limits.")
+		return no("Over a limit", "Its operations so far exceed the bundler's limits.")
 	case c.funds() == 0 && !c.sponsored():
 		return yes("Fund the account or use a paymaster, then estimate, sign and send.")
 	case c.Contract.Mismatch == bundle.SignatureReverted:

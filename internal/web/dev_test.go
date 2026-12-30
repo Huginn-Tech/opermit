@@ -95,7 +95,7 @@ func TestRequest(t *testing.T) {
 		t.Error(text)
 	}
 	quoted := apiRequest{Path: "/rpc", Body: `{"a":"it's"}`}
-	if !strings.Contains(quoted.Curl(), `'{"a":"it'\''s"}'`) {
+	if !strings.Contains(quoted.Curl(), "'{\n  \"a\": \"it'\\''s\"\n}'") {
 		t.Error(quoted.Curl())
 	}
 	if got := (apiRequest{Path: "/a?b=1&c=2", Base: "https://example.org"}).Curl(); got != "curl 'https://example.org/a?b=1&c=2'" {
@@ -150,7 +150,7 @@ func TestLanguages(t *testing.T) {
 	// What a run prints stands under it, and only the command is copied.
 	page := drawPage(t, "developers", true, p)
 	for _, command := range []string{"node first.mjs", "go run ."} {
-		_, run, _ := strings.Cut(page, `<pre tabindex="0">`+command+"</pre>")
+		_, run, _ := strings.Cut(page, `<pre tabindex="0" translate="no">`+command+"</pre>")
 		run, _, _ = strings.Cut(run, "</div>")
 		if !strings.Contains(run, `data-copy="`+command+`"`) || !strings.Contains(run, `<a class="lk" href="/op/`+guided+`">https://example.org/op/`+guided+"</a>\ntrue</pre>") {
 			t.Errorf("%s prints %s", command, run)
@@ -338,8 +338,13 @@ func TestOwnAccount(t *testing.T) {
 		if simple := c.name == "SimpleAccount"; strings.Contains(string(curl[4].Note), "as an Ethereum message") != simple {
 			t.Errorf("%s: signature %s", c.name, curl[4].Note)
 		}
-		if strings.Contains(string(curl[0].Note), "account check") == p.Fills() {
+		if note := string(curl[0].Note); strings.Contains(note, "account check") == p.Fills() || strings.Contains(note, "key.json") && curl[4].Code != curlSign {
 			t.Errorf("%s: operation %s", c.name, curl[0].Note)
+		}
+		for _, x := range own.Steps {
+			if strings.Contains(string(x.Note), "account check") || strings.Contains(string(x.Note), "calls itself") && strings.Contains(code, "callData = '0x'") {
+				t.Errorf("%s: %s", c.name, x.Note)
+			}
 		}
 		if i := slices.IndexFunc(all, func(l language) bool { return l.Open }); all[i].Class != c.open {
 			t.Errorf("%s: %s is open", c.name, all[i].Class)
@@ -361,6 +366,81 @@ func TestDevelopersPage(t *testing.T) {
 	}
 	if strings.Contains(drawPage(t, "developers", false, p), "Compare") {
 		t.Error("the key comparison without a bundler")
+	}
+}
+
+// The guide as text has every heading, name and piece of code of the page.
+func TestGuideText(t *testing.T) {
+	p := curlLanguage()
+	p.Limits, p.Schemes = limits(), []schemeRow{{Name: aa.LMS, Sizes: []int{2508}, Median: 1_234_567, Low: 5, High: 9}}
+	page := drawPage(t, "developers", true, p)
+	text := markdown(page, "https://example.org/developers", "")
+	_, body, _ := strings.Cut(page, `<div class="body">`)
+	body, _, _ = strings.Cut(body, "</main>")
+	names := regexp.MustCompile(`<(?:h2|h3|dt|th)[^>]*>([^<]+)<`).FindAllStringSubmatch(body, -1)
+	if len(names) < 50 {
+		t.Errorf("found only %d names", len(names))
+	}
+	for _, m := range names {
+		if m[1] != "Placeholders" && m[1] != "Validation gas" && !strings.Contains(text, m[1]) { // buttons, and a drawing
+			t.Errorf("no %s in the text", m[1])
+		}
+	}
+	for _, l := range p.Languages() {
+		one := markdown(page, "https://example.org/developers", l.Class)
+		for _, x := range l.Steps {
+			if code := "\n" + x.Code + "\n```\n"; !strings.Contains(text, code) || !strings.Contains(one, code) {
+				t.Errorf("%s, %s: no code in the text", l.Name, x.Name)
+			}
+		}
+		if !strings.Contains(one, "\n### "+l.Name+"\n") || strings.Count(one, "\n### ") != 1 {
+			t.Errorf("%s is not alone in its text", l.Name)
+		}
+	}
+	for _, want := range []string{
+		"\n- Bundler RPC: https://example.org/rpc\n", "\n#### Program\n\n`first.mjs`\n\nSends a call", "\n```go\npackage main", "(https://example.org/try)",
+		"\n|---|---|---|---|\n| [LMS](https://example.org/operations?scheme=LMS) | Account code | 2,508 | 1,234,567 (5 to 9) |", "](https://example.org/developers#limits)",
+		"\n- Factory: [MLDSA44AccountFactory (0x",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("no %q in %s", want, text)
+		}
+	}
+	checked := checked(func(c *accountCheck) { c.Factory, c.State.Deposit = aa.SimpleFactory, big.NewInt(2e15) })
+	checked.Endpoint = p.Endpoint
+	text = markdown(drawPage(t, "developers", true, checked), "https://example.org/developers", "")
+	if want := "\nSupported · Estimate with the placeholder, then sign and send. · [Code"; !strings.Contains(text, want) || !strings.Contains(text, "\nconst address = '"+aa.Checksum(someone)+"'") {
+		t.Errorf("not for the account that was checked: %s", text)
+	}
+	if want := "0.001 QMS (balance) 0.002 QMS (deposit)\n"; !strings.Contains(text, want) {
+		t.Errorf("no %q in %s", want, text)
+	}
+	if text := markdown(page, "https://a:b/developers", ""); !strings.Contains(text, "[Live demo](/try)") {
+		t.Errorf("a Host that is none: %s", text)
+	}
+	if left := regexp.MustCompile(`</|&#|<(?:span|div|p|a) |\(\)`).FindString(regexp.MustCompile("(?s)```.*?```").ReplaceAllString(text, "")); left != "" {
+		t.Errorf("%s is left of the page", left)
+	}
+}
+
+// Every page that llms.txt names is there.
+func TestLLMs(t *testing.T) {
+	h := (&server{}).handler()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "https://example.org/llms.txt", nil))
+	paths := regexp.MustCompile(`https://example\.org(/[^\s)]*)`).FindAllStringSubmatch(w.Body.String(), -1)
+	mux := http.NewServeMux()
+	(&server{}).routes(mux)
+	if len(paths) != 5 || strings.Contains(w.Body.String(), "{") {
+		t.Errorf("%s", w.Body)
+	}
+	for _, m := range paths {
+		if m[1] == "/rpc" || m[1] == "/api/v1" || strings.HasPrefix(m[1], "/sdk/") {
+			continue
+		}
+		if _, route := mux.Handler(httptest.NewRequest(http.MethodGet, m[1], nil)); route != "GET "+m[1] {
+			t.Errorf("%s leads to %q", m[1], route)
+		}
 	}
 }
 

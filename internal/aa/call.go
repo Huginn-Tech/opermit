@@ -21,6 +21,10 @@ type Call struct {
 	// function. The main call is the last one that is not a token approval; when
 	// it only sends a value, the batch has none.
 	Main string `json:"main,omitempty"`
+
+	// Failed is the call of a batch, from 1, at which an operation that failed
+	// stopped.
+	Failed int `json:"failed,omitempty"`
 }
 
 // maxTargets bounds the addresses kept of one batch.

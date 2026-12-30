@@ -37,7 +37,7 @@ type apiRequest struct {
 
 func (q apiRequest) URL() string { return q.Base + q.Path }
 
-// Curl is the request as a command. A long body has a line for each field.
+// Curl is the request as a command. A body has a line for each field.
 func (q apiRequest) Curl() string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 	if q.Body == "" {
@@ -46,11 +46,7 @@ func (q apiRequest) Curl() string {
 		}
 		return "curl " + q.URL()
 	}
-	body := q.Body
-	if len(body) > 64 {
-		body = indent(body)
-	}
-	return "curl " + q.URL() + " \\\n  -H 'content-type: application/json' -d " + quote(body)
+	return "curl " + q.URL() + " \\\n  -H 'content-type: application/json' -d " + quote(indent(q.Body))
 }
 
 func (q apiRequest) Shown() template.HTML { return cutBytes(q.Curl()) }
@@ -269,8 +265,8 @@ func (s *server) examples(ctx context.Context) (map[string]apiRequest, error) {
 	if err != nil || sent == nil {
 		return out, err
 	}
-	q := call4337("eth_sendUserOperation", sent.UserOp, entryPoint)
-	q.Answer, q.Op = indent(`{"jsonrpc":"2.0","id":1,"result":"`+sent.Hash+`"}`), sent
+	q := call4337("eth_sendUserOperation", inOrder(sent.UserOp), entryPoint)
+	q.Answer, q.Op = indent(`{"id":1,"jsonrpc":"2.0","result":"`+sent.Hash+`"}`), sent
 	out["send"] = q
 	bundler, err := s.bundlerStatus(ctx)
 	if err != nil || bundler.Sponsorship == nil {
@@ -289,16 +285,16 @@ func (s *server) sponsored(ctx context.Context, out map[string]apiRequest, op st
 	if paid != nil {
 		op = *paid
 	}
-	var fields map[string]any
+	var fields map[string]string
 	if err := json.Unmarshal(op.UserOp, &fields); err != nil {
 		return err
 	}
 	chain, none := quantity(chainID), map[string]any{}
 	out["stub"] = s.ask(ctx, call4337("pm_getPaymasterStubData",
-		map[string]any{"sender": fields["sender"], "nonce": fields["nonce"], "callData": fields["callData"]}, entryPoint, chain, none))
-	maps.DeleteFunc(fields, func(name string, _ any) bool { return name == "signature" || strings.HasPrefix(name, "paymaster") })
+		writeOp(map[string]string{"sender": fields["sender"], "nonce": fields["nonce"], "callData": fields["callData"]}), entryPoint, chain, none))
+	maps.DeleteFunc(fields, func(name, _ string) bool { return name == "signature" || strings.HasPrefix(name, "paymaster") })
 	fields["maxFeePerGas"], fields["maxPriorityFeePerGas"] = feesHex(by.Fees)
-	out["approval"] = call4337("pm_getPaymasterData", fields, entryPoint, chain, none)
+	out["approval"] = call4337("pm_getPaymasterData", writeOp(fields), entryPoint, chain, none)
 	return nil
 }
 
@@ -381,7 +377,7 @@ func (s *server) run(ctx context.Context) (map[string]apiRequest, error) {
 	}
 	if sent != nil {
 		// On the block before its own the nonce is still free.
-		out["simulate"] = s.ask(ctx, call4337("opermit_simulateUserOperation", sent.UserOp, entryPoint, quantity(sent.Block-1)))
+		out["simulate"] = s.ask(ctx, call4337("opermit_simulateUserOperation", inOrder(sent.UserOp), entryPoint, quantity(sent.Block-1)))
 	}
 	return out, nil
 }

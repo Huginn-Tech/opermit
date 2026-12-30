@@ -83,7 +83,7 @@ func TestGasScale(t *testing.T) {
 	if lane := string(s.Lane(7000, 7000, 7000)); strings.Contains(lane, "range") {
 		t.Errorf("one value has no range: %s", lane)
 	}
-	if head := string(s.Head()); !strings.Contains(head, `<text class="shared" x="`+s.at(sharedLimit)+`%" y="12" data-tip="ERC-7562`) || !strings.Contains(head, "Public endpoint\n"+validationLimit+`">`+gasName(bundle.MaxValidationGas)+"</text>") {
+	if head := string(s.Head()); !strings.Contains(head, `<text class="shared" x="`+s.at(sharedLimit)+`%" y="12" data-tip="ERC-7562`) || !strings.Contains(head, endpointTip+`">`+gasName(bundle.MaxValidationGas)+"</text>") {
 		t.Errorf("no limit in %s", head)
 	}
 	for v, want := range map[int64]string{900: "900", 500_000: "500k", 12_000_000: "12M", 12_500_000: "12.5M", 1e9: "1B"} {
@@ -154,7 +154,7 @@ func TestFlow(t *testing.T) {
 		14: {
 			`href="/operations?day=2026-12-18"`, `class="lead"`, ">13 Dec<", `>20<span class="brief"> Dec</span>`, ">Today<", "26 Dec, 6h 13m of 24h, UTC",
 			"18 Dec\n80 operations\n51 post-quantum, 8 ECDSA\n1 failed, 20 reverted\"", "25 Dec\n3 operations\n3 post-quantum\"",
-			// 8 of 97 successful ones in all, 1 of 8 in the last seven days
+			// 67, 8 and 22 of 97 operations in all, 7, 0 and 1 of 8 in the last seven days
 			`Post-quantum</span><b class="long">67</b><b class="brief">7</b>`, `<b class="long">8</b><b class="brief">0</b>`, `<b class="long">22</b><b class="brief">1</b>`,
 		},
 		0: {">26 Dec<", ">06:00<", "26 Dec, 06:00 to 07:00 UTC\n5 operations\n4 post-quantum\n1 reverted\"", "25 Dec, 06:00 to 07:00 UTC\n1 operation\n", `<b class="long">5</b>`},

@@ -24,10 +24,8 @@ function readTheme() {
 function switchTheme() {
   const theme = root.dataset.theme ? "" : "light";
   try { localStorage.theme = theme; } catch {}
-  root.classList.add("switching");
   if (theme) root.dataset.theme = theme;
   else delete root.dataset.theme;
-  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove("switching")));
 }
 
 readTheme();
@@ -92,6 +90,7 @@ function showTip(el, text, x) {
     return div;
   }));
   tip.hidden = false;
+  tip.style.left = "0"; // as wide as its text, not as the room beside its last place
   tipOf = el;
   const box = el.getBoundingClientRect(), chart = el.closest("[data-tips]");
   const above = (chart || el).getBoundingClientRect().top - tip.offsetHeight - 8, below = box.bottom + 6;
@@ -166,9 +165,21 @@ document.addEventListener("scroll", (e) => {
 
 // Copy
 
+// guide is the text of the guide, for the account and in the language on the page.
+async function guide(from) {
+  const asks = new URLSearchParams(location.search);
+  asks.set("language", get("[name=language]:checked").value);
+  const reply = await fetch(from + "?" + asks);
+  if (!reply.ok) throw new Error(reply.status);
+  return new Blob([await reply.text()], { type: "text/plain" });
+}
+
 async function copy(button) {
   let done = true;
-  try { await navigator.clipboard.writeText(button.dataset.copy); } catch { done = false; }
+  const { copy: text, from } = button.dataset;
+  try { // the text that is loaded goes in as a promise: Safari allows no copy a moment after the press
+    await (from ? navigator.clipboard.write([new ClipboardItem({ "text/plain": guide(from) })]) : navigator.clipboard.writeText(text));
+  } catch { done = false; }
   const sign = button.querySelector("use"), word = done ? "Copied" : "Not copied";
   hideTip();
   showTip(button, word);
@@ -307,7 +318,10 @@ function startSearch() {
   // Another width moves the place of the field. A keyboard on the screen changes only the height.
   let width = innerWidth;
   addEventListener("resize", () => {
-    if (innerWidth != width) document.body.classList.remove("seek");
+    if (innerWidth != width) {
+      document.body.classList.remove("seek");
+      get("main").style.minHeight = ""; // see "Of the operation data"
+    }
     width = innerWidth;
   });
   scrolled();
@@ -529,7 +543,8 @@ function swap(el, next) {
   if (left) next.querySelector(".tw").scrollLeft = left;
   if (active) {
     const links = all("a[href]", next), href = active.getAttribute("href");
-    const same = href ? links.find((a) => a.getAttribute("href") == href) : all("[data-tip]", next).find((e) => e.textContent == active.textContent);
+    const same = href ? links.find((a) => a.getAttribute("href") == href)
+      : all("[data-tip], [data-copy]", next).find((e) => e.textContent == active.textContent && e.ariaLabel == active.ariaLabel);
     (same || links[0])?.focus({ preventScroll: true });
   }
   if (tipOf && !tipOf.isConnected) hideTip();
@@ -628,6 +643,7 @@ document.addEventListener("click", (e) => {
   const at = (selector) => e.target.closest(selector);
   const more = at("[data-more]"), fresh = at("[data-new]"), row = at("tr[data-go]"), hint = at("[data-tip]");
   const plain = !e.ctrlKey && !e.metaKey && !e.shiftKey;
+  if (at('a[href^="#"]')?.hash == location.hash) openNamed(); // closed since: the address does not change
   if (at("[data-copy]")) copy(at("[data-copy]"));
   else if (at(".theme")) switchTheme();
   else if (at(".look")) openSearch();
@@ -681,6 +697,10 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("formdata", (e) => {
   if (!e.target.matches("[data-auto]")) return;
   for (const [name, value] of [...e.formData]) if (value === "") e.formData.delete(name);
+  const signature = e.formData.get("signature"); // a scheme or a size, as the server reads it
+  if (!signature) return;
+  e.formData.delete("signature");
+  e.formData.set(/^\d+$/.test(signature) ? "size" : "scheme", signature);
 });
 
 document.addEventListener("visibilitychange", () => {
@@ -703,6 +723,7 @@ for (const kind of ["pointermove", "pointerdown", "keydown", "scroll"]) {
 }
 addEventListener("pageshow", (e) => {
   if (!e.persisted) return;
+  hideTip();
   readTheme();
   all("[data-auto]").forEach((form) => form.reset()); // to the choice this page was made for
   tick();
@@ -715,6 +736,20 @@ function openNamed() {
   if (part?.matches("details")) part.open = true;
 }
 addEventListener("hashchange", openNamed);
+
+// Of the operation data one part is open at a time, and the next can be shorter
+// or stand lower. The name that was pressed stays where it is.
+document.addEventListener("click", (e) => {
+  const name = e.target.closest(".data summary"), main = get("main");
+  if (!name) return;
+  const y = name.getBoundingClientRect().top;
+  main.style.minHeight = "";
+  requestAnimationFrame(() => {
+    const by = name.getBoundingClientRect().top - y;
+    if (by > 0) main.style.minHeight = main.offsetHeight + by + "px"; // the page got too short for it
+    scrollBy(0, by);
+  });
+});
 
 document.addEventListener("DOMContentLoaded", () => {
   startSearch();

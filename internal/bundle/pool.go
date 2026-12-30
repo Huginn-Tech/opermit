@@ -102,7 +102,8 @@ func (b *Bundler) Add(ctx context.Context, op aa.Op) (string, error) {
 		return "", err
 	}
 	// A client that lost the answer sends the same again, and in the meantime
-	// its nonce was used, or its sender's last place. After a reorg it may not be.
+	// its nonce was used, or its sender's last place. After a reorg the operation
+	// may no longer be included.
 	included := func() bool {
 		known, _ := b.db.PoolOp(ctx, entry.Hash)
 		return known != nil && known.State == store.Included

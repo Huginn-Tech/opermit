@@ -40,6 +40,7 @@ func InnerCalls(callData []byte, limit int) []InnerCall {
 // Argument is one argument of a function call.
 type Argument struct {
 	Type   string
+	Name   string   // of the parameter, or empty
 	Values []string // more than one only for a list
 	More   int      // values of a long list that were left out
 }
@@ -51,14 +52,15 @@ func Arguments(call []byte) []Argument {
 	if len(call) < 4 {
 		return nil
 	}
-	_, types, _ := strings.Cut(strings.TrimSuffix(Functions[eth.Hex(call[:4])], ")"), "(")
+	_, types, _ := strings.Cut(strings.TrimSuffix(parameters[eth.Hex(call[:4])], ")"), "(")
 	if types == "" {
 		return nil
 	}
 	d := &dec{b: call[4:]}
 	var args []Argument
 	for i, t := range strings.Split(types, ",") {
-		a := Argument{Type: t}
+		t, name, _ := strings.Cut(t, " ")
+		a := Argument{Type: t, Name: name}
 		switch at := 32 * i; {
 		case t == "address":
 			a.Values = []string{d.target(at)}

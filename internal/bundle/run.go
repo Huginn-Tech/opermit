@@ -40,7 +40,7 @@ const (
 	maxSharedSize = 100_000 // bytes of calldata
 
 	// apartTime is how long every operation is sent alone after a shared bundle
-	// reverted: whoever brought that about finds only his own operation in it.
+	// reverted: the next one that reverts holds only the operation at fault.
 	apartTime = time.Hour
 
 	// chainStands is how long the loop waits for a block, which usually takes 10

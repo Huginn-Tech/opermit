@@ -41,7 +41,7 @@ const (
 	sponsorTip = 1
 
 	// maxSponsorFee is the highest price sponsored, in wei. Whoever sends an
-	// approved operation himself gains what it pays for gas it does not use. At
+	// approved operation directly gains what it pays for gas it does not use. At
 	// the usual base fee of 7 wei that is worth nothing.
 	maxSponsorFee = 1_000_000_000
 
@@ -207,9 +207,9 @@ func (b *Bundler) parseToSponsor(raw json.RawMessage, final bool) (aa.Op, error)
 var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for today is used up"}
 
 // grants are the approvals given out, by the nonce they are for, which is good
-// for one operation. Whoever has an approval can send its operation to the
-// EntryPoint himself, so until its end the budget counts it like an operation of
-// the pool. A restart forgets them.
+// for one operation. Whoever has an approval can send its operation
+// directly to the EntryPoint, so until its end the budget counts it like an
+// operation of the pool. A restart forgets them.
 type grants struct {
 	sync.Mutex
 	all map[store.Nonce]grant

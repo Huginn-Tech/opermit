@@ -3,11 +3,11 @@
 <form class="filters" action="/operations" autocomplete="off" data-auto>
   <div class="seg" role="group" aria-label="Status">{{range .Status}}<a href="{{.Href}}"{{if .On}} aria-current="true"{{end}}>{{.Text}}<span class="widest" id="n-{{or .ID "all"}}" data-live="ops" data-widest="{{num .Widest}}">{{num .N}}</span></a>{{end}}</div>
   {{range .Pickers}}<label class="pick {{.Key}}{{if .Value}} on{{end}}"{{if .Value}} data-tip="{{.Name}}: {{.Full}}"{{end}}><span>{{if .Value}}<span class="of">{{.Name}}: </span>{{.Text}}{{else}}{{.Name}}{{end}}</span>{{icon "next"}}
-    <select name="{{.Key}}" aria-label="{{.Name}}"><option value="">{{.Name}}: all</option>{{$value := .Value}}{{range .Options}}<option value="{{.Value}}"{{if eq .Value $value}} selected{{end}}>{{.Text}}</option>{{end}}</select></label>
+    <select name="{{.Key}}" aria-label="{{.Name}}"><option value="">{{.Name}}: all</option>{{$value := .Value}}{{range .Groups}}{{if .Name}}<optgroup label="{{.Name}}">{{end}}{{range .Options}}<option value="{{.Value}}"{{if eq .Value $value}} selected{{end}}>{{.Text}}</option>{{end}}{{if .Name}}</optgroup>{{end}}{{end}}</select></label>
   {{end}}{{range .Hidden}}<input type="hidden" name="{{.Value}}" value="{{.Text}}">
   {{end}}<button class="btn go-btn">Apply</button>
   <a class="clear{{if not .Filtered}} none{{end}}" href="/operations">Clear</a>
-  {{with .Chips}}<div class="chips">{{range .}}<a class="chip" href="{{.Href}}" data-tip="Remove this filter">{{.Name}}: {{.Text}}{{with .N}}<span>{{.}}</span>{{end}}{{icon "x"}}</a>{{end}}</div>{{end}}
+  {{with .Chips}}<div class="chips">{{range .}}<a class="chip" href="{{.Href}}" data-tip="Remove this filter">{{.Name}}: {{.Text}}{{with .N}}<span id="n-chip" data-live="ops">{{.}}</span>{{end}}{{icon "x"}}</a>{{end}}</div>{{end}}
 </form>
 <div class="held"><button type="button" class="new" data-new hidden></button></div>
 <div id="ops" data-live="ops">
