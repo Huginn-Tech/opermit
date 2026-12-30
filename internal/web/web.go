@@ -243,6 +243,8 @@ func headers(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups") // a wallet may open a window
 		if strings.Contains(r.Header.Get("Accept"), "text/html") {
 			w = browser{w, r.Host}
 		}
