@@ -142,7 +142,7 @@ function show() {
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
   // the new one. While a wallet has a request the next step is there.
-  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && how) && !(create.retry && !busy) ? "file"
+  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && ready && replace.hands ? "replace" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && how) && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
   put(at("replace"), asking == "replace" ? "Cancel" : busy == "replace" ? work : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
   showWallet();
@@ -353,13 +353,13 @@ function stop(kind, id, no, then = nothing[kind]) {
 }
 
 // rest is a stop that is no failure: nothing was sent, and the next press goes on from here.
-function rest(kind, id, { says, press, value }) {
+function rest(kind, id, { says, press, value, retry = () => run(kind) }) {
   const card = cards[kind];
   Object.assign(card.steps[id], { state: "wait", value, time: "" });
-  Object.assign(card, { says, press, retry: () => run(kind) });
+  Object.assign(card, { says, press, retry });
   busy = "";
   show();
-  say(says);
+  say(says.textContent ?? says);
 }
 
 // The next key is kept somewhere before it is in use. No browser tells a page
@@ -392,7 +392,7 @@ function hand(next, kept = !inApp) {
     e.preventDefault();
     keep();
   });
-  const says = element("span", !inApp ? `Key ${n} downloads as ` : `Key ${n} is ${copied ? "copied. Paste it into a note or a file" : "saved. Check that the file is there"}, then press Continue. `);
+  const says = element("span", !inApp ? `Key ${n} downloads as ` : `Key ${n} is ${copied ? "copied. It is a private key: paste it into a note or a file" : "saved. Check that the file is there"}, then press Continue. `);
   says.append(again, inApp ? "" : ". If it is in your downloads, press Continue. If not, press its name.");
   let last = Date.now();
   ready("Continue", says, () => {
@@ -410,7 +410,7 @@ function hand(next, kept = !inApp) {
 
 // Halt is a stop that is no failure. Whatever a wallet throws becomes one.
 class Halt {
-  constructor(says, press = "Try again", value = press == "Approve" ? "Ready to approve" : "Not approved") { Object.assign(this, { says, press, value }); }
+  constructor(says, press = "Try again", value = press == "Approve" ? "Ready to approve" : "Not approved", retry) { Object.assign(this, { says, press, value, retry }); }
 }
 
 const plain = (v, most) => typeof v == "string" ? [...v.slice(0, 200).replace(/[\p{C}\p{Zl}\p{Zp}\p{M}]/gu, "").trim()].slice(0, most).join("") : "";
@@ -526,6 +526,7 @@ async function connect(to) {
   }
   busy = "";
   turn("wallet");
+  anew();
   show();
   if (wallet) bring(get(".mine .acts"), "nearest"); // the next step
   say(joined || (wallet ? wallet.name + " connected" : "Cancelled"));
@@ -551,8 +552,9 @@ function disconnect() {
   reselect.add(wallet.provider); // else the same address comes back without a question
   unwatch();
   wallet = null;
+  given.clear();
   for (const card of Object.values(cards)) if (card.press && !card.hands) clear(card); // it waited for that wallet
-  seen.clear(); // the next key is handed over again
+  for (const id of seen) if (id != hash) seen.delete(id); // the next key is handed over again
   if (file && second && !exists && !used.has(hash)) forget();
   idle();
   show();
@@ -582,9 +584,10 @@ async function seek() {
 // answer it; an answer that comes after Cancel is kept for the next press.
 function signature(id, hash, address) {
   if (given.has(id)) return given.get(id);
-  const older = asked.get(id) || [], mine = request("personal_sign", hash, address).then((s) => {
-    if (!given.has(id)) given.set(id, typeof s == "string" ? s : "0x");
-    return given.get(id);
+  const by = wallet, older = asked.get(id) || [], mine = request("personal_sign", hash, address).then((s) => {
+    const text = given.get(id) ?? (typeof s == "string" ? s : "0x");
+    if (wallet == by) given.set(id, text); // not after Disconnect
+    return text;
   });
   const gone = () => asked.set(id, asked.get(id).filter((p) => p != mine));
   asked.set(id, [...older, mine]);
@@ -779,7 +782,19 @@ async function swap() {
   return calls;
 }
 
-// Where the faucet or the pool would refuse, the call carries a message.
+// Where the faucet or the pool would refuse, the call can carry a message. That
+// is for the visitor to choose. With a wallet, its approval is the choice.
+function choose() {
+  turn("next"); // a double click is not meant for the message
+  const again = element("a", "try the swap again", { href: "#", className: "lk" });
+  again.addEventListener("click", (e) => {
+    e.preventDefault();
+    if (!busy) run("call");
+  });
+  const says = element("span", "The swap is not available now. Send a message instead, or ");
+  says.append(again, ".");
+  return new Halt(says, "Send a message", "Not available", () => run("call", true));
+}
 const note = () => [{ to: identity, data: "0x" + [...new TextEncoder().encode(message)].map((b) => b.toString(16)).join("") }];
 
 function reverted(error) {
@@ -797,7 +812,7 @@ function deed(data) {
 
 // An operation
 
-async function run(kind) {
+async function run(kind, plainly = false) {
   const card = cards[kind], by = file ? file.ecdsa : wallet?.address;
   // An operation that waits for its approval stays as it is, so that the hash in
   // the wallet stays the same.
@@ -858,10 +873,12 @@ async function run(kind) {
         if (!by && kind == "replace") await replacement();
         const account = await m.toAccount(chain, file, signers(m)), prepare = (of) => bundler.prepareUserOperation({ account, calls: calls = of });
         if (kind != "call") return prepare(calls);
+        if (plainly) return prepare(note());
         try {
           return await prepare(await swap());
         } catch (error) {
           if (!reverted(error)) throw error;
+          if (!by) throw choose();
           card.other = true; // not what the page announced
           return prepare(note());
         }
@@ -885,7 +902,7 @@ async function run(kind) {
     done(card, id, card.steps.sign.bytes, ms);
     draw(card, op.signature);
   } catch (error) {
-    card.retry = () => run(kind);
+    card.retry = () => run(kind, plainly);
     if (error instanceof Halt) return rest(kind, id, error);
     const no = refusal(error);
     if (no.wrong) given.delete(card.asked);
@@ -1127,7 +1144,7 @@ let sheet = 0, closed = 0; // since when the share sheet is open, and how often 
 async function save(id = hash, n = number) {
   if (sheet && Date.now() - sheet < 2000) return false; // it is about to open
   if (sheet) shares = false; // it would cover the page: whoever can press has none
-  const text = JSON.stringify(held.get(id), null, 2) + "\n", chosen = keyFile(text, fileName(n, id)), copy = copies();
+  const text = JSON.stringify(held.get(id), null, 2) + "\n", chosen = keyFile(text, fileName(n, id)), copy = copies(), before = others;
   try {
     if (copy) await clip(text);
     else if (inApp) {
@@ -1146,14 +1163,14 @@ async function save(id = hash, n = number) {
     say("Key file not saved");
     return false;
   }
-  if (copy) for (const [of, how] of saved) if (how == "copied" && !seen.has(of)) saved.delete(of); // the clipboard holds one text
-  saved.set(id, copy ? "copied" : "saved");
+  if (copy) gone();
+  if (!copy || others == before) saved.set(id, copy ? "copied" : saved.get(id) || "saved"); // else another text is in its place already
   closed = 0;
   anew();
   if (inApp && wrong) [notice, wrong] = ["", false];
   show();
-  say("Key file " + saved.get(id));
-  return true;
+  if (saved.has(id)) say("Key file " + saved.get(id));
+  return saved.has(id);
 }
 
 // anew asks again for a next key that is not kept, or no longer: the button may say something else now.
@@ -1162,18 +1179,24 @@ function anew() {
   if (inApp && hands && !saved.has(hands) && !busy) hand(hands);
 }
 
-// The copy of an address takes the place of a copied next key.
-addEventListener("click", (e) => {
-  const { hands } = cards.replace;
-  if (saved.get(hands) != "copied" || seen.has(hands) || !e.target.closest("[data-copy]")) return;
-  saved.delete(hands);
+// The clipboard holds one text: a key that is only there is gone with the next
+// copy, of an address as well. After Continue it is somewhere else too.
+function gone() { for (const [id, how] of saved) if (how == "copied" && !seen.has(id)) saved.delete(id); }
+let others = 0; // copies of other texts
+for (const type of ["click", "copy", "cut"]) addEventListener(type, (e) => {
+  if (type == "click" && !e.target.closest("[data-copy]")) return;
+  others++;
+  if (![...saved.values()].includes("copied")) return;
+  gone();
   anew();
+  show();
 });
 
 // clip copies a text, the old way where an app allows no other.
 async function clip(text) {
   try { return await navigator.clipboard.writeText(text); } catch {}
   const area = element("textarea", "", { value: text, readOnly: true, className: "vh" });
+  area.addEventListener("copy", (e) => e.stopPropagation());
   document.body.append(area);
   area.select();
   const done = document.execCommand("copy");

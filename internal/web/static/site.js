@@ -159,9 +159,9 @@ function reach(from) {
   }
 }
 addEventListener("resize", () => reach(document));
-document.addEventListener("scroll", () => {
+document.addEventListener("scroll", (e) => {
   if (tipOf?.getAttribute("aria-describedby") == "tip") showTip(tipOf, tipOf.dataset.tip); // scrolled by the focus itself
-  else hideTip();
+  else if (e.target != tipOf) hideTip(); // a field that is emptied scrolls back
 }, { capture: true, passive: true });
 
 // Copy
@@ -183,6 +183,27 @@ async function copy(button) {
     if (tipOf == button) hideTip();
   }, 1200);
 }
+
+// A private key stays in the browser: no field keeps a key file, whichever way it came.
+
+const secret = /mldsaSeed|(private_?key|mnemonic)\W{0,3}[:=]/i;
+for (const type of ["paste", "drop", "input"]) addEventListener(type, (e) => {
+  const field = e.target;
+  if (!field.matches?.("input:not([type=file]), textarea")) return;
+  const text = type == "input" ? field.value : (e.clipboardData || e.dataTransfer)?.getData("text");
+  if (!secret.test(text)) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  if (type == "input") {
+    field.value = "";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.blur(); // what is still being typed goes nowhere
+  }
+  const why = "This text holds a private key. Nothing was sent.";
+  hideTip();
+  showTip(field, why);
+  say(why);
+}, true);
 
 // Menu of a narrow window
 
@@ -223,7 +244,7 @@ async function suggest() {
   const { signal } = asked, q = field.value.trim();
   let matches = [];
   try {
-    if (q) {
+    if (q && !secret.test(q)) {
       const { body } = await load("/search?part=matches&q=" + encodeURIComponent(q), signal);
       if (!started(q) || body.querySelector("[role=option]")) matches = [...body.childNodes];
     }
