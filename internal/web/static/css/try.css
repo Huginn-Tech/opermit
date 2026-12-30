@@ -20,6 +20,7 @@
 .try .mine .held-key .bad { color: var(--bad); }
 .try .mine .held-key .copy { margin-left: 4px; }
 .try .mine #public { height: 49px; margin-bottom: 12px; }
+.try .mine #below { display: none; }
 
 /* the second key: a row under the bytes of the first, with a column for every
    part, so that nothing moves whatever stands in it */
@@ -47,7 +48,7 @@
 .try .wallets .cut { white-space: nowrap; }
 .try .wallets .m { margin-left: auto; padding-left: 12px; font-size: 12px; }
 
-/* a median, until the visitor has a figure of his own */
+/* a median, until the visitor has a figure of their own */
 .try .costs { margin-top: var(--gap); }
 .try .costs h2 { white-space: nowrap; }
 .try .costs h2 + i { position: absolute; top: 10px; right: var(--pad); font: 400 12px/16px var(--sans); color: var(--ink3); }
@@ -180,6 +181,13 @@
   .try .mine .held-key:not(.second) .note { line-height: 18px; text-align: right; text-wrap: balance; white-space: normal; }
 }
 
+/* A low window of a laptop: the steps before the drawing too, so that the last
+   one can be seen. What the wallet is asked stands over the steps to come. */
+@media (min-width: 768px) and (max-height: 821px) {
+  .try .both .steps { display: flex; flex-direction: column; }
+  .try .both .steps .drawn { order: 1; padding-top: 12px; border-top: 1px solid var(--line); }
+  .try .both .asks:not([hidden]) { inset: -126px 0 auto; height: 126px; background: var(--sheet); }
+}
 /* A phone: the operation at work stands under the key, with all its steps before
    the drawing, so that they and the buttons are in one window. The wallet is a
    card under it. */
@@ -209,6 +217,9 @@
   .try .mine .held-key .tag { height: 22px; line-height: 20px; }
   .try .mine .held-key .note { flex: 0 0 100%; height: 36px; margin: 4px 0 8px; line-height: 18px; white-space: normal; text-wrap: balance; }
   .try .mine #public { height: 56px; }
+  /* to the card of the wallet, in a free place of the first line */
+  .try .mine #below:not([hidden]) { position: relative; display: block; margin-left: auto; font-size: 13px; font-weight: 500; }
+  .try .mine #below::after { position: absolute; inset: -8px -10px -6px; content: ""; }
 
   .try .mine .second { grid-template-columns: auto minmax(0, 1fr) 108px; grid-template-rows: 22px 26px 36px; gap: 0 10px; height: 102px; padding-block: 8px; }
   .try .mine .second > :not(.note) { height: 22px; line-height: 22px; }
@@ -234,13 +245,22 @@
 @media (max-width: 380px) {
   .try .costs > div:nth-child(3) i { display: none; } /* no room beside "Replacement gas" */
   .try .second .own .cut:has(+ .mono) { display: none; }
+  .try .mine #key.dim { display: none; } /* the first step says it too */
   .try .both .asks .hash { font-size: 11px; }
 }
 @media (max-width: 350px) {
   .try .mine .acts { grid-template-columns: 1fr 1fr; }
   .try .mine #next { grid-column: 1 / -1; grid-row: 1; }
+  .try .mine .own-key .held-key { column-gap: 6px; } /* the hash and its button stay on the line */
+  .try .mine .own-key .copy { margin-left: 0; }
   .try .costs h2 + i { display: none; }
   .try #tokens { right: 6px; font-size: 11px; }
   .try .tabs button { gap: 4px; padding: 0 0 0 5px; }
   .try .both .says a[href^="/op/"] { display: none; } /* the step Accepted has the link too */
+}
+@media (min-width: 1101px) and (max-width: 1277px) {
+  .try .costs > div:nth-child(3) i { display: none; } /* no room beside "Replacement gas" */
+}
+@media (min-width: 1101px) and (max-width: 1159px) {
+  .try .costs > div:nth-child(2) i { display: none; }
 }

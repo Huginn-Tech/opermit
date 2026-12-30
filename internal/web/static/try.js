@@ -3,7 +3,7 @@
 // /rpc sponsors and sends, the REST API says where an operation stands.
 // The private key stays in this page and in the file the visitor saves. A wallet
 // can hold the second key of a new account; then each operation needs both.
-// all, get, num, say, load, state and drawSignature are those of site.js.
+// all, get, num, say, load, poll, root, state, drawSignature are from site.js.
 
 const at = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -86,7 +86,8 @@ function element(tag, text, properties) {
 const quiet = (text) => element("span", text, { className: "dim" });
 const link = (href, text, name = "lk") => element("a", text, { href, className: name, target: "_blank" });
 const short = (s) => s.slice(0, 6) + "…" + s.slice(-4);
-const whole = (s) => s.replaceAll("…", "\u2060…\u2060"); // in a sentence it does not break there
+// In a sentence a short hash does not break, nor a figure and its unit.
+const whole = (s) => s.replaceAll("…", "\u2060…\u2060").replace(/(\d|\bkeys?|\bA) (?=kUS|m?s\b|\d|paymaster)/gi, "$1\u00a0");
 
 function hashText(value) {
   const span = element("span", short(value), { className: "mono" });
@@ -126,9 +127,14 @@ function show() {
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
   const ready = exists && !!file, how = saved.get(hash), kept = ready && how;
-  once(at("where"), notice || [ready, kept, second, copies()].join(), () => whole(notice) || (!ready ? copies() ? "This browser cannot save files. Open this page in Chrome or Safari to keep a key file."
+  // The clipboard has room for one key file. While the next key takes over, that is its
+  // file: the one before does not go over it. While an approval waits, or without a
+  // reply, the one before can be copied but is not the next step.
+  const { press, hands, lost: unsure, steps: { accept } } = cards.replace, runs = copies() && busy == "replace";
+  const handing = runs || copies() && (!!hands || press == "Approve" || unsure && accept.state == "bad");
+  once(at("where"), notice || [ready, kept, second, copies(), handing].join(), () => whole(notice) || (!ready ? copies() ? "This browser cannot save files. Open this page in Chrome or Safari to keep a key file."
       : "The private key is only in this page and in the key file you save."
-    : !kept ? `The private key is only in this page. ${copies() ? "Copy" : "Save"} the key file to come back to this account.`
+    : !kept ? handing ? "" : `The private key is only in this page. ${copies() ? "Copy" : "Save"} the key file to come back to this account.`
     : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
     : [how == "copied" ? "To come back to this account, save the copied text as a .json file. " : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
@@ -142,15 +148,16 @@ function show() {
   // One button is filled, the next step: to save the key or open its file, to
   // call, to replace the first key once it has signed a call, and to call with
   // the new one. While a wallet has a request the next step is there.
-  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && ready && replace.hands ? "replace" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && how) && !(create.retry && !busy) ? "file"
+  const main = waiting ? "" : lost() && !busy ? "wallet" : !busy && ready && replace.hands ? "replace" : !busy && mine.press ? "next" : !busy && ready && replace.press ? "replace" : address && !(file && how) && !handing && !(create.retry && !busy) ? "file"
     : busy ? (busy == "replace" ? busy : "next") : ready && (replace.retry || number == 1 && call.op && !call.retry) ? "replace" : "next";
   put(at("replace"), asking == "replace" ? "Cancel" : busy == "replace" ? work : !busy && ready && (replace.press || second && replace.retry && "Try again") || "Replace key");
   showWallet();
+  at("below").hidden = !!(address || wallet || busy) || !offers().length;
   for (const id of ["file", "next", "replace", "wallet"]) at(id).classList.toggle("main", id == main);
   at("next").setAttribute("aria-disabled", asking != "next" && (!!busy || lost()));
   at("replace").setAttribute("aria-disabled", asking != "replace" && (!!busy || !ready || lost()));
-  at("file").setAttribute("aria-disabled", !file && !!busy);
-  create.text = (file || create.op ? second : wallet && !wallet.silent) ? "Stores both keys, creates the account and makes its first call. The wallet approves once." : create.first;
+  at("file").setAttribute("aria-disabled", !file && !!busy || runs);
+  create.text = (file || create.op ? second : wallet && !wallet.silent) ? "Stores both keys and creates the account. The wallet approves once." : create.first;
   replace.text = hybrid() ? `The address and the wallet stay. A new key file is ${copies() ? "copied" : inApp ? "saved" : "downloaded"}, and the wallet approves twice.` : replace.first;
   if (!create.began && !create.op) label("create", 1);
   if (!call.began && !call.op) label("call");
@@ -307,7 +314,8 @@ function refusal(error) {
   if (/deposit too low/.test(text)) return no("Not available", "Sponsorship is not available right now.");
   if (/busy|pool is full|operations in the pool$/.test(text)) return no("Busy", "The bundler is busy.", true);
   if (/does not respond|temporarily unavailable/.test(text)) return no("No response", "The bundler does not respond.", true);
-  if (/no blocks/.test(text)) return no("No new blocks", "QMS Testnet is not producing blocks right now.");
+  if (/maxFeePerGas must|must have maxPriorityFeePerGas/.test(text)) return no("Fees rose", "Network fees rose in the meantime.");
+  if (/no blocks/.test(text)) return no("No new blocks", "No new blocks right now.");
   if (/paused/.test(text)) return no("Paused", "The bundler is paused.");
   if (/used up/.test(text)) return no("Used up", "Today's sponsorship budget is used up. More is available within 24 hours.");
   if (/new accounts a day/.test(text)) return no(`Limit of ${most}`, `Limit of ${most} new accounts a day per IP address reached. More are possible within 24 hours.`);
@@ -394,9 +402,10 @@ function hand(next, kept = !inApp) {
   });
   const says = element("span", !inApp ? `Key ${n} downloads as ` : `Key ${n} is ${copied ? "copied. It is a private key: paste it into a note or a file" : "saved. Check that the file is there"}, then press Continue. `);
   says.append(again, inApp ? "" : ". If it is in your downloads, press Continue. If not, press its name.");
-  let last = Date.now();
+  const shown = Date.now();
+  let last = 0;
   ready("Continue", says, () => {
-    const soon = Date.now() - last < 1000; // a double click or a held key is still the press before
+    const soon = Date.now() - shown < 1000 || Date.now() - last < 600; // a double click or a held key is still the press before
     last = Date.now();
     if (soon) return;
     if (!saved.has(next)) return hand(next); // another key was copied since
@@ -520,7 +529,7 @@ async function connect(to) {
   } catch (error) {
     const code = codeOf(error);
     joined = error instanceof Halt ? (error.says == "Cancelled." ? "" : error.says) : code == 4001 ? `Not approved in ${named()}.`
-      : code == -32002 || code == -32001 ? `A request is already open in ${named()}. Answer it there.` : `No response from ${named()}.`;
+      : code == -32002 || code == -32001 ? `A request is already open in ${named()}. Answer it there.` : `${named(true)} did not connect.`;
     wallet = null;
     idle();
   }
@@ -624,7 +633,7 @@ async function approve({ message: { raw: hash }, ...of }, address) {
     say(text);
   };
   const wants = () => tell("Approve in " + inStep(), of.operation ? `The message in ${named()} is the operation hash, ${short(hash)}. The operation is sent after you approve.`
-    : `The message in ${named()} is the hash of the new key, ${short(hash)}. The operation follows with a second approval.`);
+    : `The message in ${named()} is the hash for the new key, ${short(hash)}. The operation follows with a second approval.`);
   try {
     let unlock = false;
     const list = await accounts(address, () => {
@@ -793,7 +802,7 @@ function choose() {
   });
   const says = element("span", "The swap is not available now. Send a message instead, or ");
   says.append(again, ".");
-  return new Halt(says, "Send a message", "Not available", () => run("call", true));
+  return new Halt(says, "Send a message", "Swap not available", () => run("call", true));
 }
 const note = () => [{ to: identity, data: "0x" + [...new TextEncoder().encode(message)].map((b) => b.toString(16)).join("") }];
 
@@ -806,8 +815,8 @@ function reverted(error) {
 function deed(data) {
   const [, sum, from] = data.match(/38ed1739(\w{64})\w{344}(\w{40})/) || [];
   if (!sum) return data.includes(note()[0].data.slice(2)) ? `Sends the message “${message}”.` : "A call from this account.";
-  const swaps = `${amount("0x" + sum)} ${"0x" + from == kUSDC ? "kUSDC for kUSDT" : "kUSDT for kUSDC"}.`;
-  return (data.includes(faucet.slice(2)) ? "Claims 25 kUSDC and swaps " : "Swaps ") + swaps;
+  if (data.includes(faucet.slice(2))) return `Claims 25 kUSDC and swaps ${amount("0x" + sum)} for kUSDT, in one operation.`;
+  return `Swaps ${amount("0x" + sum)} ${"0x" + from == kUSDC ? "kUSDC for kUSDT" : "kUSDT for kUSDC"}.`;
 }
 
 // An operation
@@ -816,7 +825,7 @@ async function run(kind, plainly = false) {
   const card = cards[kind], by = file ? file.ecdsa : wallet?.address;
   // An operation that waits for its approval stays as it is, so that the hash in
   // the wallet stays the same.
-  const kept = card.kept?.of == hash && card.kept.number == number ? card.kept : null;
+  const kept = card.kept?.of == hash && card.kept.number == number && (kind != "replace" || saved.has(card.kept.next)) ? card.kept : null;
   let request = kept && Date.now() - kept.at < fresh ? kept.request : null;
   if (kept) Object.assign(card, { says: "", failed: false, retry: null, press: "", hands: "" });
   else clear(card);
@@ -858,7 +867,7 @@ async function run(kind, plainly = false) {
         held.set(next, card.next);
       };
       if (by) {
-        card.kept = { of: hash, number };
+        card.kept = { of: hash, number, next };
         if (kind == "replace") { // the wallet approves the new key before anything is sponsored
           card.asking = { next };
           await ask(card, id, replacement);
@@ -927,7 +936,7 @@ async function went(kind) {
 // now: replaced in another tab, it is not in this page.
 async function resume(nonce) {
   if (!file) tell(`The key was replaced. Open the file of key ${number}.`);
-  await recall(nonce);
+  await recall(nonce).catch(() => { for (const card of Object.values(cards)) if (!card.op) clear(card); });
   busy = "";
   show();
 }
@@ -936,12 +945,15 @@ async function send(kind, again = false) {
   const card = cards[kind];
   [busy, card.retry, card.says, card.failed] = [kind, null, "", false];
   if (!again) card.lost = false;
+  if (kind == "call" && cards.replace.hands) clear(cards.replace);
   try {
     if (again && await ask(card, "accept", () => went(kind))) return await resume(card.sent.nonce);
     card.hash = await ask(card, "accept", () => bundler.sendUserOperation(card.sent));
   } catch (error) {
-    const no = refusal(error);
-    card.retry = no.again ? () => send(kind, true) : () => run(kind);
+    const no = refusal(error), next = kind == "replace" && [...held].find(([, of]) => of == card.next)[0];
+    // If another key was copied since, this one is handed over again first. An
+    // operation that can have arrived is only sent again.
+    card.retry = () => no.again && (!next || saved.has(next) || card.lost) ? send(kind, true) : run(kind);
     return stop(kind, "accept", no, card.lost ? "The operation can still be included." : undefined);
   }
   card.badge = "pending";
@@ -1013,9 +1025,9 @@ const holdings = async (op) => op.call?.to?.includes(router) ? funds().catch(() 
 // ended says what an operation has done, once it is in a block and once it is final.
 function ended(kind, word, ms, [usdc, usdt]) {
   return `${word} ${second ? time(ms) + " after the approval" : "after " + time(ms)}. ` + {
-    create: "The account exists. A paymaster paid the fee.",
-    call: usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT.` : cards.call.steps.key.name + " signed.",
-    replace: second ? `Key ${number - 1} no longer signs. Key ${number} is in ${saved.get(hash) == "copied" ? "the text you copied" : fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.`,
+    create: `Account ${short(address)} exists. A paymaster paid the fee.`,
+    call: usdc >= 0n ? `The account holds ${amount(usdc)} kUSDC and ${amount(usdt)} kUSDT.` : `The ${cards.call.text.startsWith("Sends") ? "message" : "call"} is on chain, signed by ${cards.call.steps.key.name.toLowerCase()}.`,
+    replace: second && saved.has(hash) ? `Key ${number - 1} no longer signs. Key ${number} is in ${saved.get(hash) == "copied" ? "the text you copied" : fileName(number, hash)}.` : `Key ${number - 1} no longer signs for this account.`,
   }[kind];
 }
 
@@ -1051,7 +1063,7 @@ function refused(kind, op) {
   card.badge = op.outcome == "failed" ? "failed" : "reverted";
   card.retry = () => run(kind);
   const took = Date.now() - card.steps.include.since;
-  stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Bundle reverted"}${op.reason ? ": " + op.reason : ""}.` });
+  stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Bundle reverted"}${op.reason ? ": " + op.reason : ""}.` }, kind == "call" ? "The call had no effect." : undefined);
   Object.assign(card.steps.include, { value: inBlock(op), time: time(took) });
   show();
 }
@@ -1163,7 +1175,7 @@ async function save(id = hash, n = number) {
     say("Key file not saved");
     return false;
   }
-  if (copy) gone();
+  if (copy) gone(id);
   if (!copy || others == before) saved.set(id, copy ? "copied" : saved.get(id) || "saved"); // else another text is in its place already
   closed = 0;
   anew();
@@ -1180,8 +1192,14 @@ function anew() {
 }
 
 // The clipboard holds one text: a key that is only there is gone with the next
-// copy, of an address as well. After Continue it is somewhere else too.
-function gone() { for (const [id, how] of saved) if (how == "copied" && !seen.has(id)) saved.delete(id); }
+// copy, of an address as well. After Continue it is somewhere else too, but the file
+// of another key (by) would be taken for it: then it is handed over again.
+function gone(by) {
+  for (const [id, how] of saved) if (how == "copied" && (by ? id != by : !seen.has(id))) {
+    saved.delete(id);
+    seen.delete(id);
+  }
+}
 let others = 0; // copies of other texts
 for (const type of ["click", "copy", "cut"]) addEventListener(type, (e) => {
   if (type == "click" && !e.target.closest("[data-copy]")) return;
@@ -1241,14 +1259,14 @@ async function read(chosen) {
         return tell(other ? `The key file names ${of.ecdsa ? "wallet " + short(of.ecdsa) : "no wallet"}, the chain names ${second ? short(second) : "none"}.`
           : "Accounts with a wallet and a recovery key cannot be opened here.", true);
       }
-    } else if (hash != id && !file) return of.epoch == number ? tell(`Key ${number + 1} is not in use yet. Open its file again after the replacement.`)
+    } else if (hash != id && !file) return of.epoch == number ? tell(`Key ${number + 1} is not in use yet. Open the file of key ${number}, or this one after the replacement.`)
       : tell(`This file holds another key. Open the file of key ${number}.`, true);
     tell("");
     say(`Account ${short(address)}, key ${number} opened`);
     seek();
   } catch (error) {
     file = null; // so that it can be opened again
-    tell(/ECDSA/.test(error.message) ? "This account has an ECDSA key as well. Use opermit-account." : why, true);
+    tell(/ECDSA/.test(error.message) ? "This file holds an ECDSA key as well. Use opermit-account." : why, true);
   } finally {
     busy = "";
     show();
@@ -1280,8 +1298,14 @@ at("replace").addEventListener("click", () => {
   run("replace");
 });
 at("file").addEventListener("click", () => {
+  if (at("file").ariaDisabled == "true") return;
   if (file) save();
-  else if (!busy) at("pick").click();
+  else at("pick").click();
+});
+at("below").addEventListener("click", (e) => { // on a phone the wallet has its card under the steps
+  e.preventDefault();
+  bring(at("wallet"), "center");
+  at("wallet").focus({ preventScroll: true });
 });
 // The wallets of this browser, in a list under the button if there are several.
 const list = at("wallets");
@@ -1307,8 +1331,8 @@ at("wallet").addEventListener("click", () => {
     const button = element("button", "", { type: "button", tabIndex: -1, role: "menuitem" });
     button.append(face(w), element("span", w.name, { className: "cut" }));
     if (all.some((v) => v != w && v.name == w.name)) button.append(element("span", w.rdns, { className: "m cut" }));
-    button.addEventListener("click", () => {
-      shut(true);
+    button.addEventListener("click", (e) => {
+      shut(!e.detail); // by keyboard the focus goes back to the button
       connect(w);
     });
     return button;
@@ -1347,8 +1371,8 @@ setInterval(() => {
 if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) {
   busy = "read";
   name(location.hash.slice(1)).then(visit)
-    .then(() => tell(exists ? `The private key is no longer in this page. Open the file of key ${number}.` : "This account does not exist yet. Open its key file to create it."))
-    .catch(() => tell("No response from the network.", true))
+    .then(() => tell(exists ? `The private key is not in this page. Open the file of key ${number}.` : "This account does not exist yet. Open its key file to create it."))
+    .catch(() => tell("No response from the network. Reload the page.", true))
     .finally(() => {
       busy = "";
       show();

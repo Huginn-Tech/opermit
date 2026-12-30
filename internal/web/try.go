@@ -102,8 +102,8 @@ func newTryPage(created, called, replaced []store.Op, blocks latestBlock) tryPag
 			figure("replace", "Replacement gas", "per key", "Gas used by a key replacement: new key contract, two signature checks, call and overhead", replaced),
 		},
 		Cards: []tryCard{
-			{"create", "Creation", "Stores the public key, creates the account and makes its first call.", trySteps("Key 1", "key 1")},
-			{"call", "Call", "Claims 25 kUSDC and swaps 10 kUSDC for kUSDT.", trySteps("Key 1", "key 1")},
+			{"create", "Creation", "Stores the public key and creates the account.", trySteps("Key 1", "key 1")},
+			{"call", "Call", "Claims 25 kUSDC and swaps 10 for kUSDT, in one operation.", trySteps("Key 1", "key 1")},
 			{"replace", "Key replacement", "The address stays. Both keys sign, then the new one takes over.", trySteps("Key 2", "keys 1 and 2")},
 		},
 		Latest: blocks,

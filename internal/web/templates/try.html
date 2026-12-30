@@ -1,7 +1,7 @@
 {{define "main"}}{{with .Data}}<div class="try">
 <section class="sheet need">
   <header class="sec"><h2>Browser not supported</h2></header>
-  <p>Needs JavaScript and Chrome or Edge 123, Firefox 120, Safari 17.5 or newer.</p>
+  <p>Needs JavaScript and Chrome or Edge 123, Firefox 128, Safari 17.5 or newer.</p>
 </section>
 <section class="sheet mine" aria-label="Account" data-kit="{{asset "mldsa44.js"}}">
   <div class="own-key">
@@ -16,7 +16,7 @@
       <input id="pick" type="file" accept=".json,application/json" aria-label="Key file" hidden>
     </div>
   </header>
-  <div class="held-key"><b id="number">Key 1</b><a class="tag" href="/address/0xdc1ccdcebaff06356563a85489f329dda01be18c" target="_blank" data-tip="Checked by MLDSA44Verifier">ML-DSA-44</a><span class="dim" id="key">1,312 bytes</span><p class="note" id="where">The private key is only in this page and in the key file you save.</p></div>
+  <div class="held-key"><b id="number">Key 1</b><a class="tag" href="/address/0xdc1ccdcebaff06356563a85489f329dda01be18c" target="_blank" data-tip="Checked by MLDSA44Verifier">ML-DSA-44</a><span class="dim" id="key">1,312 bytes</span><a class="lk" id="below" href="#wallet" hidden>Connect wallet</a><p class="note" id="where">The private key is only in this page and in the key file you save.</p></div>
   <canvas class="sign" id="public" data-bytes="1312" role="img" aria-label="Public key, 1,312 bytes"></canvas>
   </div>
   <div class="held-key second"><b>Wallet</b><span class="tag" data-tip="secp256k1, signed with personal_sign">ECDSA</span><span class="own" id="own"><span class="dim">Optional</span></span><p class="note" id="joined">Your own wallet as a second key. It signs the hash of each operation and pays no gas.</p><div class="ask"><button class="btn" id="wallet" type="button">Connect wallet</button><div class="sug wallets" id="wallets" role="menu" aria-label="Wallets" hidden></div></div></div>
@@ -36,7 +36,7 @@
 </div>
 <section class="figs costs" aria-label="Gas and balance">
   {{range .Figures}}<div><h2 data-tip="{{.Tip}}">{{.Name}}</h2><i>{{.When}}</i><p class="fig all" data-fig="{{.Key}}">{{if .Of}}<span data-tip="Median of {{plural .Of "operation"}}">{{num .Median}}</span><small>median</small>{{else}}{{dash}}{{end}}</p><svg viewBox="0 0 8000000 1" preserveAspectRatio="none" aria-hidden="true"><rect width="{{.Median}}" height="1"/></svg></div>
-  {{end}}<div><h2 data-tip="Balance of the account. SponsorPaymaster pays its fees">Balance</h2><p class="fig" data-fig="balance">0<small>QMS</small></p><p id="tokens"></p></div>
+  {{end}}<div><h2 data-tip="Balance of the account&#10;SponsorPaymaster pays its fees">Balance</h2><p class="fig" data-fig="balance">0<small>QMS</small></p><p id="tokens"></p></div>
   {{.Latest.Draw}}
 </section>
 </div>
