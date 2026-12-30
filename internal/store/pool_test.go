@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,6 +167,10 @@ func TestSponsored(t *testing.T) {
 	)
 	if spent, err := db.SponsorSpent(ctx, "canonical", "p"); err != nil || spent != 123 {
 		t.Errorf("spent %d, %v", spent, err)
+	}
+	nonces, err := db.SponsoredNonces(ctx, "canonical", "p")
+	if a, b := (Nonce{"a", "0"}), (Nonce{"b", "0"}); err != nil || len(nonces) != 3 || !slices.Contains(nonces, a) || !slices.Contains(nonces, b) {
+		t.Errorf("nonces %v, %v", nonces, err)
 	}
 	for sender, want := range map[string]int{"a": 2, "b": 1, "c": 0} {
 		if got, err := db.SponsoredOps(ctx, "canonical", "p", sender); err != nil || got != want {

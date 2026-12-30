@@ -220,6 +220,23 @@ func (db *DB) SponsoredOps(ctx context.Context, entryPoint, paymaster, sender st
 	return ops, err
 }
 
+// Nonce is that of an operation, with its account.
+type Nonce struct{ Sender, Nonce string }
+
+// SponsoredNonces returns those of the operations a paymaster paid for in the
+// last hour, which is longer than an approval holds.
+func (db *DB) SponsoredNonces(ctx context.Context, entryPoint, paymaster string) ([]Nonce, error) {
+	rows, err := db.pool.Query(ctx, `
+		select o.sender, o.nonce::text
+		from ops o join bundles b using (tx_hash)
+		where o.paymaster = $2 and b.entry_point = $1 and `+included+`
+			and b.block_time > now() - interval '1 hour'`, entryPoint, paymaster)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Nonce])
+}
+
 // KnownGas returns the gas validateUserOp is known to use in operations like
 // this one, or 0. It looks for included operations with, in this order, the
 // same sender and signature size, the same factory and size, the same size

@@ -221,7 +221,7 @@ func TestAddSponsored(t *testing.T) {
 	refused(t, b, sponsored(t, b, alice, 0), -32504)
 	add(t, b, testOp(t, alice, 0, 2e8)) // there is room for the others
 
-	// Approvals reserve nothing, so the budget is counted when they are used.
+	// The budget is counted again when an approval is used: a restart forgets them.
 	b, _, db = newSponsor(t)
 	db.spent = SponsorBudget - 2*MaxSponsorGas*15
 	add(t, b, sponsored(t, b, alice, 0))
@@ -387,6 +387,64 @@ func TestApprovedIsTaken(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	refused(t, b, sponsored(t, b, alice, 0), aa.Throttled)
+}
+
+// The budget counts an approval until it ends, since its operation need not come to us.
+func TestApprovalsCount(t *testing.T) {
+	b, _, db := newSponsor(t)
+	approve := func(sender string, nonce int64) error {
+		t.Helper()
+		op := testOp(t, sender, nonce, 15)
+		op.MaxPriorityFeePerGas = big.NewInt(1)
+		raw, _ := json.Marshal(op.Fields("0.7"))
+		_, err := b.sponsorData(context.Background(), raw, true)
+		return err
+	}
+	cost := func(n int) string { return fmt.Sprint(SponsorBudget - n*MaxSponsorGas*15) }
+	for i := range int64(SponsorOps + 1) { // approvals in its name use up none of an account's operations
+		for range 2 { // a nonce is good for one operation, however often it is approved
+			if err := approve(alice, i); err != nil {
+				t.Fatalf("approval %d: %v", i, err)
+			}
+		}
+	}
+	add(t, b, sponsored(t, b, alice, 0)) // one of those approved
+	if got, want := left(t, b), cost(SponsorOps+1); got != want {
+		t.Errorf("left %s, want %s", got, want)
+	}
+
+	// What is in a block is counted by the index alone.
+	db.ops, db.nonces = nil, []store.Nonce{{Sender: alice, Nonce: "0"}, {Sender: alice, Nonce: "1"}}
+	if got, want := left(t, b), cost(SponsorOps-1); got != want {
+		t.Errorf("left %s, want %s", got, want)
+	}
+
+	b, _, db = newSponsor(t)
+	db.spent = SponsorBudget - 2*MaxSponsorGas*15
+	for nonce, want := range []error{nil, nil, budgetSpent} {
+		if err := approve(alice, int64(nonce)); err != want {
+			t.Errorf("approval %d of a budget for two: %v", nonce, err)
+		}
+	}
+	if left := left(t, b); left != "0" {
+		t.Errorf("left %s", left)
+	}
+	add(t, b, sponsored(t, b, alice, 1))
+	for u, g := range b.granted.all {
+		b.granted.all[u] = grant{g.cost, time.Now().Add(-time.Second)}
+	}
+	if err := approve(alice, 2); err != nil {
+		t.Errorf("after the others ended: %v", err)
+	}
+}
+
+func left(t *testing.T, b *Bundler) string {
+	t.Helper()
+	s, err := b.status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Sponsorship.Left
 }
 
 // An account that collects approvals gets no more than one that does not.

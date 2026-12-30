@@ -52,6 +52,7 @@ type poolStorage interface {
 	KnownGas(ctx context.Context, entryPoint, sender, factory string, signatureBytes int) (gas uint64, own bool, err error)
 	SponsorSpent(ctx context.Context, entryPoint, paymaster string) (uint64, error)
 	SponsoredOps(ctx context.Context, entryPoint, paymaster, sender string) (int, error)
+	SponsoredNonces(ctx context.Context, entryPoint, paymaster string) ([]store.Nonce, error)
 	OpsByHash(ctx context.Context, hash string) ([]store.Op, error)
 	Meta(ctx context.Context, key string) (string, error)
 }
@@ -63,7 +64,8 @@ type Bundler struct {
 	wallet  *Wallet     // used by the loop alone, except its address and chain
 	sponsor *Sponsor    // nil without one
 	outcome *Outcome    // returned by the wallet and not yet recorded
-	mu      sync.Mutex  // held while an operation enters the pool or is marked sent
+	granted grants      // approvals of the sponsor
+	mu      sync.Mutex  // held while an operation enters the pool, is approved or is marked sent
 	broke   atomic.Bool // the wallet could not pay for a bundle when the loop last looked
 	added   atomic.Bool // an operation entered the pool since the last round
 	head    eth.Uint    // the block of that round, 0 to run another in it
@@ -87,7 +89,7 @@ type Bundler struct {
 
 func New(node *eth.Client, db poolStorage, wallet *Wallet, sponsor *Sponsor) *Bundler {
 	return &Bundler{
-		node: node, db: db, wallet: wallet, sponsor: sponsor,
+		node: node, db: db, wallet: wallet, sponsor: sponsor, granted: grants{all: map[store.Nonce]grant{}},
 		most: MaxBundle, alone: map[string]bool{}, dear: map[string]uint64{}, minStake: aa.DefaultStake,
 	}
 }
@@ -361,9 +363,8 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 	}
 	if b.sponsor.pays(op.Paymaster) {
 		perPaymaster = MaxOwn
-		live = slices.DeleteFunc(live, func(o store.PoolOp) bool { return o.Hash == replaces })
-		// Counted here again: an approval reserves nothing.
-		left, err := b.sponsorToday(ctx, op.Sender, live)
+		// Counted here again: an approval holds a part of the budget only, until a restart.
+		left, err := b.sponsorToday(ctx, store.Nonce{Sender: op.Sender, Nonce: op.Nonce}, live)
 		if err == nil && left < sponsorCost(op.Fees) {
 			err = budgetSpent
 		}

@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Huginn-Tech/opermit/account"
@@ -116,8 +118,8 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 		return nil, err
 	}
 	// First of all, since no other field helps an account that is not sponsored.
-	left, err := b.checkSponsored(ctx, op.Sender, op.Factory())
-	if err != nil {
+	of := store.Nonce{Sender: op.Sender, Nonce: op.Nonce.String()}
+	if err := b.checkSponsored(ctx, of, op.Factory()); err != nil {
 		return nil, err
 	}
 	quote, err := b.node.Quote(ctx)
@@ -154,10 +156,11 @@ func (b *Bundler) sponsorData(ctx context.Context, raw json.RawMessage, final bo
 		if most := padded.MinPreVerificationGas(0, 0) * 3 / 2; op.PreVerificationGas.Cmp(new(big.Int).SetUint64(most)) > 0 {
 			return nil, refuse("preVerificationGas of a sponsored operation must be at most %d", most)
 		}
-		if sponsorCost(fees) > left { // what the pool asks for
-			return nil, budgetSpent
+		end := time.Now().Add(SponsorLife)
+		if err := b.grant(ctx, of, sponsorCost(fees), end); err != nil {
+			return nil, err
 		}
-		until = uint64(time.Now().Add(SponsorLife).Unix())
+		until = uint64(end.Unix())
 	}
 	b.sponsor.approve(&op, b.wallet.chain, until, final)
 	all, fields := op.Fields("0.7"), map[string]any{}
@@ -203,67 +206,134 @@ func (b *Bundler) parseToSponsor(raw json.RawMessage, final bool) (aa.Op, error)
 
 var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for today is used up"}
 
-// checkSponsored returns why an account is not sponsored now, or else what is
-// left of the day's budget. factory is the one that creates the account, or
-// empty when it exists.
-func (b *Bundler) checkSponsored(ctx context.Context, sender, factory string) (left uint64, err error) {
-	banned, err := b.db.Banned(ctx, EntryPoint, sender, "", "")
+// grants are the approvals given out, by the nonce they are for, which is good
+// for one operation. Whoever has an approval can send its operation to the
+// EntryPoint himself, so until its end the budget counts it like an operation of
+// the pool. A restart forgets them.
+type grants struct {
+	sync.Mutex
+	all map[store.Nonce]grant
+}
+
+type grant struct {
+	cost uint64 // the most, in wei
+	end  time.Time
+}
+
+// grant records an approval, or refuses it like the pool would.
+func (b *Bundler) grant(ctx context.Context, of store.Nonce, cost uint64, end time.Time) error {
+	b.mu.Lock() // no other approval and no operation of the pool comes in between
+	defer b.mu.Unlock()
+	live, err := b.db.LivePool(ctx)
 	if err != nil {
-		return 0, err
+		return err
+	}
+	left, err := b.sponsorToday(ctx, of, live)
+	if err != nil {
+		return err
+	}
+	if cost > left {
+		return budgetSpent
+	}
+	b.granted.Lock()
+	defer b.granted.Unlock()
+	b.granted.all[of] = grant{max(cost, b.granted.all[of].cost), end} // an earlier one may still be used
+	return nil
+}
+
+// checkSponsored returns why an operation is not sponsored now. factory is the
+// one that creates its account, or empty when that exists.
+func (b *Bundler) checkSponsored(ctx context.Context, of store.Nonce, factory string) error {
+	banned, err := b.db.Banned(ctx, EntryPoint, of.Sender, "", "")
+	if err != nil {
+		return err
 	}
 	if banned != "" {
-		return 0, throttled("sender", sender, afterReverts)
+		return throttled("sender", of.Sender, afterReverts)
 	}
 	if factory == "" {
 		var code string
-		if err := b.node.Call(ctx, &code, "eth_getCode", sender, "latest"); err != nil {
-			return 0, err
+		if err := b.node.Call(ctx, &code, "eth_getCode", of.Sender, "latest"); err != nil {
+			return err
 		}
 		if code == "0x" {
-			return 0, refuse("there is no account at %s yet: its first operation needs factory and factoryData", sender)
+			return refuse("there is no account at %s yet: its first operation needs factory and factoryData", of.Sender)
 		}
 	}
 	live, err := b.db.LivePool(ctx)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	return b.sponsorToday(ctx, sender, live)
+	_, err = b.sponsorToday(ctx, of, live)
+	return err
 }
 
-// sponsorToday returns what is left of the day's budget, and refuses when that is
-// nothing or the account has used its operations for today, those that wait
-// included.
-func (b *Bundler) sponsorToday(ctx context.Context, sender string, live []store.PoolOp) (left uint64, err error) {
-	ops, err := b.db.SponsoredOps(ctx, EntryPoint, b.sponsor.Paymaster, sender)
+// sponsorToday returns what is left of the day's budget for an operation, and
+// refuses when that is nothing or its account has used its operations for today,
+// those that wait included. Approvals take from the budget alone: anyone can ask
+// for one in the name of an account.
+func (b *Bundler) sponsorToday(ctx context.Context, of store.Nonce, live []store.PoolOp) (left uint64, err error) {
+	ops, err := b.db.SponsoredOps(ctx, EntryPoint, b.sponsor.Paymaster, of.Sender)
 	if err != nil {
 		return 0, err
 	}
 	for _, o := range live {
-		if o.Sender == sender && b.sponsor.pays(o.Paymaster) {
+		if o.Sender == of.Sender && o.Nonce != of.Nonce && b.sponsor.pays(o.Paymaster) {
 			ops++
 		}
 	}
 	if ops >= SponsorOps {
-		return 0, throttled("sender", sender, fmt.Sprintf("has used its %d sponsored operations for today", SponsorOps))
+		return 0, throttled("sender", of.Sender, fmt.Sprintf("has used its %d sponsored operations for today", SponsorOps))
 	}
-	if left, err = b.sponsorLeft(ctx, live); err == nil && left == 0 {
+	open, err := b.unspent(ctx, of, live)
+	if err != nil {
+		return 0, err
+	}
+	if left, err = b.sponsorLeft(ctx, open); err == nil && left == 0 {
 		err = budgetSpent
 	}
 	return left, err
 }
 
+// unspent returns the most that each sponsored operation can cost that is in no
+// block yet: those of the pool and those approved, but for the one that is asked
+// about.
+func (b *Bundler) unspent(ctx context.Context, of store.Nonce, live []store.PoolOp) (map[store.Nonce]uint64, error) {
+	open, now := map[store.Nonce]uint64{}, time.Now()
+	b.granted.Lock()
+	maps.DeleteFunc(b.granted.all, func(_ store.Nonce, g grant) bool { return now.After(g.end) })
+	for u, g := range b.granted.all {
+		open[u] = g.cost
+	}
+	b.granted.Unlock()
+	if len(open) > 0 {
+		used, err := b.db.SponsoredNonces(ctx, EntryPoint, b.sponsor.Paymaster)
+		if err != nil {
+			return nil, err
+		}
+		for _, u := range used {
+			delete(open, u)
+		}
+	}
+	for _, o := range live {
+		if b.sponsor.pays(o.Paymaster) {
+			u := store.Nonce{Sender: o.Sender, Nonce: o.Nonce}
+			open[u] = max(open[u], sponsorCost(o.Fees))
+		}
+	}
+	delete(open, of)
+	return open, nil
+}
+
 // sponsorLeft returns what is left of the day's budget, in wei: what was
-// charged is taken off, and the most the waiting operations can cost. An
-// approval that is not used costs nothing.
-func (b *Bundler) sponsorLeft(ctx context.Context, live []store.PoolOp) (uint64, error) {
+// charged is taken off, and the most that can still come.
+func (b *Bundler) sponsorLeft(ctx context.Context, open map[store.Nonce]uint64) (uint64, error) {
 	spent, err := b.db.SponsorSpent(ctx, EntryPoint, b.sponsor.Paymaster)
 	if err != nil {
 		return 0, err
 	}
-	for _, o := range live {
-		if b.sponsor.pays(o.Paymaster) {
-			spent = min(spent, SponsorBudget) + sponsorCost(o.Fees)
-		}
+	for _, cost := range open {
+		spent = min(spent, SponsorBudget) + cost
 	}
 	return SponsorBudget - min(spent, SponsorBudget), nil
 }
@@ -350,7 +420,11 @@ func (b *Bundler) status(ctx context.Context) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	left, err := b.sponsorLeft(ctx, live)
+	open, err := b.unspent(ctx, store.Nonce{}, live)
+	if err != nil {
+		return nil, err
+	}
+	left, err := b.sponsorLeft(ctx, open)
 	if err != nil {
 		return nil, err
 	}
@@ -365,7 +439,7 @@ func (b *Bundler) decide(ctx context.Context, sender, factory string) (*SponsorD
 	if b.sponsor == nil {
 		return &SponsorDecision{Sender: sender, Reason: noSponsor.Message}, nil
 	}
-	_, err := b.checkSponsored(ctx, sender, factory)
+	err := b.checkSponsored(ctx, store.Nonce{Sender: sender}, factory)
 	var refused *aa.Rejection
 	if errors.As(err, &refused) {
 		return &SponsorDecision{Sender: sender, Reason: refused.Message}, nil

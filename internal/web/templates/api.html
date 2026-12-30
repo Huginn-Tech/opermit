@@ -37,7 +37,7 @@
   </details>
   <details class="method" id="pm_getPaymasterData">
     <summary><h3>pm_getPaymasterData</h3><p>The paymaster's signature, in the fields of <code>pm_getPaymasterStubData</code>.</p>{{icon "next"}}</summary>
-    <div class="about"><div><p>Valid for {{index $l "approval"}} minutes. Covers every field except the signature of the account.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
+    <div class="about"><div><p>Valid for {{index $l "approval"}} minutes and counts toward the daily budget until then. Covers every field except the signature of the account.</p><dl><div><dt><code>userOperation</code></dt><dd>With gas and the <code>sponsorship.fees</code> of <a class="lk" href="#limits">/bundler</a>, without a signature</dd></div>{{template "entry point"}}{{template "chain and context"}}</dl></div>
     {{template "example" index $x "approval"}}</div>
   </details>
   <div class="part" id="rpc"><h3>Read</h3><p>Batches of up to {{index $l "batch"}}</p></div>

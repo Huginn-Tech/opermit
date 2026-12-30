@@ -38,6 +38,7 @@ type memoryPool struct {
 
 	spent     uint64 // by the sponsor's paymaster
 	sponsored int    // operations of every account that asks
+	nonces    []store.Nonce
 
 	genesis string
 }
@@ -143,6 +144,10 @@ func (p *memoryPool) SponsorSpent(context.Context, string, string) (uint64, erro
 
 func (p *memoryPool) SponsoredOps(context.Context, string, string, string) (int, error) {
 	return p.sponsored, nil
+}
+
+func (p *memoryPool) SponsoredNonces(context.Context, string, string) ([]store.Nonce, error) {
+	return p.nonces, nil
 }
 
 func (p *memoryPool) Meta(_ context.Context, key string) (string, error) {
