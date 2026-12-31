@@ -133,12 +133,12 @@ function show() {
   // reply, the one before can be copied but is not the next step.
   const { press, hands, lost: unsure, steps: { accept } } = cards.replace, runs = copy && busy == "replace";
   const handing = runs || copy && (!!hands || press == "Approve" || unsure && accept.state == "bad");
-  once(at("where"), notice || [ready, how, second, copy, handing, !file, own].join(), () => whole(notice) || (copy && !file ? `This browser cannot save files. ${own ? "The key file is copied as text instead." : "Open this page in Chrome or Safari to keep a key file."}`
+  once(at("where"), notice || [hash, number, ready, how, second, copy, handing, !file, own].join(), () => whole(notice) || (copy && !file ? `This browser cannot save files. ${own ? "The key file is copied as text instead." : "Open this page in Chrome or Safari to keep a key file."}`
     : !copy && !ready ? "The private key is only in this page and in the key file you save."
     : !how ? handing ? "" : `The private key is only in this page. ${copy ? "Copy" : "Save"} the key file to come back to this account.`
     : second && how == "copied" ? "Save the copied text as a .json file. If it or the wallet is lost, so is the account."
     : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
-    : [how == "copied" ? "To come back to this account, save the copied text as a .json file. " : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
+    : [how == "copied" ? "To come back to this account, save the copied text as a .json file. " : made.has(hash) ? `To come back, open ${fileName(number, hash)} here. ` : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
   once(at("file"), !file ? "" : how || "save" + copy,
     () => !file ? "Open key file" : how ? [sign("saved"), "Key file " + how] : copy ? "Copy key file" : "Save key file");
