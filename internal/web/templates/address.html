@@ -1,4 +1,4 @@
-{{define "main"}}{{with .Data}}{{if not .Ops}}<div id="page" data-live="ops">
+{{define "main"}}{{with .Data}}{{if not .Ops}}<div id="none" data-live="ops">
 <section class="sheet">{{template "address head" $}}{{if eq .Role "verifier"}}{{empty "No signatures checked"}}{{else}}{{empty "No user operations from or to this address"}}{{end}}</section>
 </div>{{else}}<div id="page">
 <section class="sheet">
@@ -56,7 +56,8 @@
   {{- else if not .Account}}{{template "address accounts" .}}{{end}}
 </section>
 
-{{with .Keys}}<section class="sheet">
+<div data-hold>
+<div id="keys" data-live="ops">{{with .Keys}}<section class="sheet">
   <header class="sec"><h2>Key changes</h2>{{if gt $.Data.KeyTotal (len .)}}{{if $.Data.KeyList}}<a class="lk" href="{{$.Data.KeyList}}">All {{num $.Data.KeyTotal}}</a>{{else}}<p class="nest">{{len .}} of {{num $.Data.KeyTotal}}</p>{{end}}{{end}}</header>
   <div class="tw"><table class="ops keys" aria-label="Key changes">
     <thead><tr><th class="o-op">Operation</th><th class="o-call">Event</th><th class="o-status">Sent by</th><th class="o-payer"><span data-tip="Checks the signatures of the new key">Verifier</span></th><th class="o-age e">Age</th></tr></thead>
@@ -64,21 +65,21 @@
       <tr data-go><td class="o-op">{{operation .Op}}</td><td class="o-call">{{$.Data.KeyEvent .}}</td><td class="o-status">{{if eq .Op.Sender $.Data.Address}}This account{{else}}{{address .Op.Sender "account"}}{{end}}</td><td class="o-payer">{{address .Verifier "contract"}}</td><td class="o-age e">{{age .Op.Time}}</td></tr>{{end}}
     </tbody>
   </table></div>
-</section>
-
-{{end}}<section class="sheet" data-hold>
+</section>{{end}}</div>
+<section class="sheet">
   <header class="sec"><h2>User operations</h2><button class="new" type="button" data-new hidden></button>
     <div class="acts" id="all" data-live="ops">
     {{if gt .Total (len .Ops)}}{{if .List}}<a class="lk" href="{{.List}}">All {{num .Total}}</a>{{else}}<span class="dim">Latest {{len .Ops}} of {{num .Total}}</span>{{end}}{{end}}</div></header>
   <div id="list" data-live="ops">{{.Table.Draw}}</div>
 </section>
+</div>
 </div>{{end}}{{end}}{{end}}
 
 {{define "address head"}}{{with .Data}}<header class="sec id">{{glyph .Address 26}}
   {{- if .Name}}<h2>{{.Name}}</h2><span class="addr">{{.Address}}</span>{{else}}<h2 class="addr">{{.Address}}</h2>{{end}}{{copy .Address "address"}}
   {{- with .State}}{{with .Delegate}}<span class="tag pair">Delegated code{{address . "contract"}}</span>{{end}}{{end}}
-  <span id="also" data-live="ops"><a class="lk note" href="{{.Explorer}}/address/{{.Address}}">QMSScan</a>{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{else}}{{if .Validates}}{{with .Total}}<a class="lk note" href="{{$.Data.List}}">Validation call of {{plural . "operation"}}</a>{{end}}{{end}}{{end}}</span>
-  <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
+  <span id="also"{{if .Ops}} data-live="ops"{{end}}><a class="lk note" href="{{.Explorer}}/address/{{.Address}}">QMSScan</a>{{with .Called}}<a class="lk note" href="/operations?target={{$.Data.Address}}">Call target of {{plural . "operation"}}</a>{{else}}{{if .Validates}}{{with .Total}}<a class="lk note" href="{{$.Data.List}}">Validation call of {{plural . "operation"}}</a>{{end}}{{end}}{{end}}</span>
+  <div class="acts">{{if .Account}}<a class="btn" href="/developers?account={{.Address}}#account" data-tip="Account check">Check</a>{{end}}<button class="btn" type="button" data-copy="{{$.Base}}/address/{{.Address}}">{{icon "link"}}Copy link</button>
     {{- if .Role}}<a class="btn" href="/api/v1{{.List}}&amp;limit=100">JSON</a>{{end}}</div></header>{{end}}{{end}}
 
 {{define "address count"}}{{$p := .}}<a href="{{.List}}">{{num .Total}}</a>
