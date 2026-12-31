@@ -173,7 +173,7 @@ const hybrid = () => !!second || !!wallet && !file && !exists;
 // The row of the wallet. A name that a wallet gave itself is text and nothing else.
 function showWallet() {
   const one = (file || exists) && !second, reading = busy == "read" && !file && !exists, by = second || wallet?.address;
-  const [is, note] = reading ? ["", ""] : one ? ["None", ""]
+  const [is, note] = reading ? ["", ""] : one ? ["None", "This account has one key. A wallet can be added only to a new account."]
     : busy == "connect" ? ["name", `Approve the connection in ${named()}.`]
     : wallet ? ["name " + by, second ? "Second key of this account. Hybrid signature: each operation needs both keys." : "Second key of the new account, visible on chain. Keep both, the wallet and the key file."]
     : [second && "of " + by || "Optional", joined || (second ? "Second key of this account. Connect it to sign." : "Your own wallet as a second key. It signs the hash of each operation and pays no gas.")];
@@ -181,8 +181,8 @@ function showWallet() {
     ...(/^name/.test(is) ? [face(wallet), element("span", wallet.name, { className: "cut" })] : []),
     ...(/0x/.test(is) ? [hashText(by), copyOf("address", by)] : /^name/.test(is) ? [] : [quiet(is)]),
   ]);
-  once(at("joined"), one ? "one" : note, () => one
-    ? ["This account has one key. A wallet can be added only to a ", element("a", "new account", { href: "/try", className: "lk" }), "."] : whole(note));
+  once(at("joined"), note, () => note.endsWith(" new account.")
+    ? [whole(note.slice(0, -12)), element("a", "new account", { href: "/try", className: "lk" }), "."] : whole(note));
   put(at("wallet"), busy == "connect" ? "Cancel" : wallet && !one ? "Disconnect" : "Connect wallet");
   at("wallet").setAttribute("aria-disabled", busy != "connect" && (!!busy || one));
 }
@@ -509,8 +509,8 @@ async function accounts(need, locked = () => {}, choose = () => {}) {
   return addresses(await wait(request("eth_requestAccounts")));
 }
 
-// connect takes the wallet for the key file in this page, or else for the account
-// on it if the wallet has its second key, or else for a new account.
+// connect takes the wallet that has the second key of the account on the page. For a
+// new account it takes any.
 async function connect(to) {
   [busy, wallet, joined] = ["connect", { ...to, address: "" }, ""];
   root.dataset.busy = ""; // site.js does not reload a page with a wallet
@@ -518,13 +518,12 @@ async function connect(to) {
   say(`Approve the connection in ${named()}.`);
   watch(to);
   try {
-    const { getAddress } = await wait(kit), need = file && second, list = await accounts(need), mine = second && holds(list, second) ? second : !need && list[0];
+    const { getAddress } = await wait(kit.catch(() => { throw new Halt("The page did not load completely. Reload it."); })), need = second, list = await accounts(need), mine = need ? holds(list, need) && need : list[0];
     if (!mine) {
       reselect.add(to.provider);
-      throw new Halt(need ? `${short(need)} is not connected in ${named()}. Select it there.` : `${named(true)} shared no address.`);
+      throw new Halt(need ? `${short(need)} is not connected in ${named()}. Select it ${!file ? "or start a new account" : offers().length > 1 ? "or choose another wallet" : "there"}.` : `${named(true)} shared no address.`);
     }
     reselect.delete(to.provider);
-    if (second && mine != second) forget();
     wallet = { ...to, address: getAddress(mine) };
   } catch (error) {
     const code = codeOf(error);
@@ -635,17 +634,14 @@ async function approve({ message: { raw: hash }, ...of }, address) {
   const wants = () => tell("Approve in " + inStep(), of.operation ? `The message in ${named()} is the operation hash, ${short(hash)}. The operation is sent after you approve.`
     : `The message in ${named()} is the hash for the new key, ${short(hash)}. The operation follows with a second approval.`);
   try {
-    let unlock = false;
-    const list = await accounts(address, () => {
-      unlock = true;
-      tell("Unlock " + inStep(), named(true) + " is locked. Unlock it, then approve the message.");
-    }, () => tell("Approve in " + inStep(), `Select ${short(address)} in ${named()}. The message to approve comes next.`));
+    const list = await accounts(address, () => tell("Open " + inStep(), named(true) + " is locked or not connected. Open it, then approve the message."),
+      () => tell("Approve in " + inStep(), `Select ${short(address)} in ${named()}. The message to approve comes next.`));
     if (!holds(list, address)) {
       reselect.add(wallet.provider);
       throw new Halt(`${short(address)} is not connected in ${named()}. Select it there, then try again.`);
     }
     reselect.delete(wallet.provider);
-    if (!unlock) wants();
+    wants();
     const s = await wait(signature(id, hash, address));
     pressed = card.began = Date.now();
     [card.steps[part].value, card.says] = ["", ""];

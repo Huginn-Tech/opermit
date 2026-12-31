@@ -242,6 +242,9 @@
   .try .both .asks dd { grid-column: 2; }
   .try .both .asks .hash { line-height: 22px; }
 }
+@media (min-width: 381px) and (max-width: 429px) {
+  .try .second .own .cut ~ .copy { display: none; } /* its room is the name's */
+}
 @media (max-width: 380px) {
   .try .costs > div:nth-child(3) i { display: none; } /* no room beside "Replacement gas" */
   .try .second .own .cut:has(+ .mono) { display: none; }
