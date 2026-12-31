@@ -322,7 +322,7 @@ export async function replaceKey(client, file, key) {
 /** The price Opermit's paymaster pays, for `userOperation.estimateFeesPerGas` of a bundler client. */
 export async function sponsoredFees({ bundlerClient }) {
   const { baseFeePerGas } = await getBlock(bundlerClient.client);
-  return { maxFeePerGas: baseFeePerGas * 3n / 2n + 1n, maxPriorityFeePerGas: 1n };
+  return { maxFeePerGas: baseFeePerGas * 2n + 1n, maxPriorityFeePerGas: 1n };
 }
 
 // The creation code of MLDSA44Account, from account/account.hex. An account's address follows from it.

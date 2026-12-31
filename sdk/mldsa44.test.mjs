@@ -113,7 +113,7 @@ test('the first operation creates the account and is sponsored', async () => {
   assert.equal(node.sent('eth_estimateUserOperationGas').signature, sdk.placeholder);
   assert.equal(sdk.placeholder.length, op.signature.length);
   assert.deepEqual([op.sender, op.factory, op.paymasterData], [file.account, file.factory, '0x02']);
-  assert.deepEqual([op.maxFeePerGas, op.maxPriorityFeePerGas], ['0xb', '0x1']);
+  assert.deepEqual([op.maxFeePerGas, op.maxPriorityFeePerGas], ['0xf', '0x1']);
   assert.equal(decode(op.factoryData).args[0], sdk.expandKey(key(0).publicKey));
   assert.equal(decode(op.callData).functionName, 'execute');
 });

@@ -13,5 +13,5 @@ export const qms = defineChain({
 /** The price Opermit's paymaster pays, for `userOperation.estimateFeesPerGas` of a bundler client. */
 export async function sponsoredFees({ bundlerClient }) {
   const { baseFeePerGas } = await getBlock(bundlerClient.client);
-  return { maxFeePerGas: baseFeePerGas * 3n / 2n + 1n, maxPriorityFeePerGas: 1n };
+  return { maxFeePerGas: baseFeePerGas * 2n + 1n, maxPriorityFeePerGas: 1n };
 }

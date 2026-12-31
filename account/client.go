@@ -244,7 +244,7 @@ func (c *Client) Prepare(ctx context.Context, a *Account, calls ...Call) (*Opera
 
 	// A paymaster approves the clearing price only, so that nobody gains from
 	// the operations it pays for.
-	sponsored, refused := c.sponsor(ctx, a.Chain, withFees(op, eth.Fees{Max: base + base/2 + 1, Tip: 1}))
+	sponsored, refused := c.sponsor(ctx, a.Chain, withFees(op, eth.Fees{Max: 2*base + 1, Tip: 1}))
 	if refused == nil {
 		return a.sign(sponsored, true)
 	}
