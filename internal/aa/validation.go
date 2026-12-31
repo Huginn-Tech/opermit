@@ -41,7 +41,7 @@ func ReadValidation(op Op, trace *eth.Call, now uint64) (*Validation, error) {
 		// The EntryPoint could read this output, so the tracer has cut it.
 		return nil, &Rejection{
 			Code:    rejectedByPaymaster,
-			Message: "the paymaster returns a context of more than 4,000 bytes",
+			Message: "the paymaster returns a context of more than 2048 bytes",
 			Data:    map[string]string{"paymaster": op.Paymaster()},
 		}
 	}

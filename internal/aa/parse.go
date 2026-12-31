@@ -54,9 +54,13 @@ func parseOp(raw json.RawMessage, f *fields) (Op, error) {
 		return Op{}, &Rejection{Code: InvalidFields, Message: "expected a user operation object"}
 	}
 	// Dropping one of these would change what the account signed.
-	for _, name := range []string{"initCode", "paymasterAndData", "eip7702Auth"} {
-		if f.has(name) {
-			f.fail("field %s is not supported", name)
+	for _, old := range []struct{ name, instead string }{
+		{"initCode", ": use factory and factoryData"},
+		{"paymasterAndData", ": use paymaster, its gas limits and paymasterData"},
+		{"eip7702Auth", ""},
+	} {
+		if f.has(old.name) {
+			f.fail("field %s is not supported"+old.instead, old.name)
 		}
 	}
 	op := Op{

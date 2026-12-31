@@ -361,7 +361,7 @@ func (t *tool) show(ctx context.Context, names []string) error {
 	return nil
 }
 
-func when(unix int64) string { return time.Unix(unix, 0).UTC().Format("2 January 15:04 UTC") }
+func when(unix int64) string { return time.Unix(unix, 0).UTC().Format("2 January 15:04:05 UTC") }
 
 // doctor goes through a send up to the point where it would leave.
 func (t *tool) doctor(ctx context.Context, names []string) error {

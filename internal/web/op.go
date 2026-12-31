@@ -871,7 +871,11 @@ func (p waitPage) Refusal() *aa.Reason {
 	}
 	switch reason := p.Accepted.Reason; {
 	case strings.HasPrefix(reason, "not included within "):
-		return &aa.Reason{Label: "N" + reason[1:], Meaning: "The operation can be sent again."}
+		r := &aa.Reason{Label: "N" + reason[1:], Meaning: "The operation can be sent again."}
+		if until := p.Accepted.ValidUntil; until != 0 && time.Until(time.Unix(int64(until), 0)) < time.Minute {
+			r.Meaning = "It needs a new signature to be sent again."
+		}
+		return r
 	case strings.HasPrefix(reason, "replaced by "):
 		return &aa.Reason{Label: "Replaced by a later operation", Meaning: "The account sent another operation with the same nonce and a higher fee."}
 	case reason == "expires too soon":

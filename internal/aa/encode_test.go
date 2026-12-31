@@ -128,7 +128,8 @@ func TestParseOpRefuses(t *testing.T) {
 		{"paymaster", "0x", "field paymasterVerificationGasLimit without paymaster"},
 		{"paymasterPostOpGasLimit", "0x", "invalid field paymasterPostOpGasLimit: expected a number in hex, as a string"},
 		{"callGasLimit", nil, "missing field callGasLimit"},
-		{"paymasterAndData", address, "field paymasterAndData is not supported"},
+		{"paymasterAndData", address, "field paymasterAndData is not supported: use paymaster, its gas limits and paymasterData"},
+		{"initCode", "0x", "field initCode is not supported: use factory and factoryData"},
 		{"eip7702Auth", map[string]any{}, "field eip7702Auth is not supported"},
 	}
 	op, _ := decodeOne(t, load(t, "simulations/valid-factory-paymaster"))

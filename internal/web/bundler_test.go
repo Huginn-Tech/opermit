@@ -685,9 +685,11 @@ func TestAPIBundler(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"verificationGas":12000000`) || !strings.Contains(body, `"pendingPerSender":4`) || !strings.Contains(body, `"maxFeePerGas":"9"`) || !strings.Contains(body, `"medianSecondsToBlock":21`) || strings.Contains(body, "sponsorship") {
 		t.Errorf("%d %s", code, body)
 	}
-	for _, query := range []string{"?sender=", "?sender=0x1", "?factory=" + entryPoint, "?sender=" + entryPoint + "&factory=/../status"} {
-		if code, _ := get(query); code != 400 {
-			t.Errorf("%s: %d", query, code)
+	for query, parameter := range map[string]string{
+		"?sender=": "sender", "?sender=0x1": "sender", "?factory=" + entryPoint: "sender", "?sender=" + entryPoint + "&factory=/../status": "factory",
+	} {
+		if code, body := get(query); code != 400 || body != `{"error":"invalid parameter","parameter":"`+parameter+"\"}\n" {
+			t.Errorf("%s: %d %s", query, code, body)
 		}
 	}
 	code, body = get("?sender=" + entryPoint + "&factory=" + entryPoint)
@@ -770,6 +772,20 @@ func TestPending(t *testing.T) {
 			if strings.Contains(body, field) {
 				t.Errorf("%s: the page shows %s", c.state, field)
 			}
+		}
+	}
+	db.pool[0].State, db.pool[0].Reason = store.Dropped, "not included within 30 minutes"
+	for left, want := range map[time.Duration]string{
+		0:               "The operation can be sent again.",
+		time.Hour:       "The operation can be sent again.",
+		time.Minute / 2: "It needs a new signature to be sent again.",
+		-10 * time.Hour: "It needs a new signature to be sent again.",
+	} {
+		if db.pool[0].ValidUntil = 0; left != 0 {
+			db.pool[0].ValidUntil = uint64(time.Now().Add(left).Unix())
+		}
+		if body := get("/op/0x").Body.String(); !strings.Contains(body, want) {
+			t.Errorf("valid for %s: not %q", left, want)
 		}
 	}
 	rec := httptest.NewRecorder()

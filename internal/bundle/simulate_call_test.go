@@ -402,10 +402,10 @@ func TestSimulateCallErrors(t *testing.T) {
 	}
 	fields["nonce"] = "12"
 	for want, err := range map[string]error{
-		"invalid field nonce: expected a number in hex, as a string":   call(fields, EntryPoint),
-		"expected a user operation, an EntryPoint and at most a block": call(fields),
-		"the only supported EntryPoint is " + EntryPoint:               call(fields, bob),
-		`the block must be a hex number or "latest"`:                   call(fields, EntryPoint, "pending"),
+		"invalid field nonce: expected a number in hex, as a string":      call(fields, EntryPoint),
+		"expected a user operation, an EntryPoint and optionally a block": call(fields),
+		"the only supported EntryPoint is " + EntryPoint:                  call(fields, bob),
+		`the block must be a hex number or "latest"`:                      call(fields, EntryPoint, "pending"),
 	} {
 		var r *aa.Rejection
 		if !errors.As(err, &r) || r.Message != want || r.Code != aa.InvalidFields {

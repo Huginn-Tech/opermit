@@ -43,7 +43,7 @@ To sponsor operations, deploy `contracts/src/SponsorPaymaster.sol`. Its construc
 
 ```
 cast send 0x0000000071727De22E5E9d8BAf0edAc6f37da032 'depositTo(address)' 0xPAYMASTER --value 0.1ether \
-  --rpc-url https://rpc.testnet.qms.finance --private-key $KEY
+  --rpc-url https://rpc.testnet.qms.finance --interactive
 ```
 
 Add to `.env` and start the bundler again with the command above:

@@ -63,7 +63,7 @@ type Execution struct {
 func (b *Bundler) simulateCall(ctx context.Context, raw json.RawMessage) (*Simulation, error) {
 	var params []json.RawMessage
 	if json.Unmarshal(raw, &params) != nil || len(params) != 2 && len(params) != 3 {
-		return nil, refuse("expected a user operation, an EntryPoint and at most a block")
+		return nil, refuse("expected a user operation, an EntryPoint and optionally a block")
 	}
 	var entryPoint string
 	if json.Unmarshal(params[1], &entryPoint) != nil || !strings.EqualFold(entryPoint, EntryPoint) {

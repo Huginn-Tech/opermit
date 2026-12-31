@@ -877,7 +877,7 @@ func (s *server) apiKey(w http.ResponseWriter, r *http.Request) {
 		PublicKey string `json:"publicKey"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxKeyBody)).Decode(&body); err != nil {
-		s.apiError(w, http.StatusBadRequest, "expected {\"publicKey\": \"0x…\"}")
+		s.apiError(w, http.StatusBadRequest, "expected a JSON object with publicKey")
 		return
 	}
 	key, wrong := readKey(body.PublicKey)

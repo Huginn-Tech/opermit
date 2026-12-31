@@ -722,6 +722,13 @@ func TestSendAgain(t *testing.T) {
 	if len(f.ops) != 2 || sends != 2 {
 		t.Errorf("%d operations, %d sends", len(f.ops), sends)
 	}
+}
+
+// What send and doctor say when an operation is refused, fails, is dropped or
+// cannot be estimated.
+func TestSendFails(t *testing.T) {
+	f := newFake(t)
+	must(t, "", "new", "key.json")
 	f.answer = func(method string) (any, bool) {
 		return &eth.Error{Code: -32500, Message: "AA25 invalid account nonce"}, method == "eth_sendUserOperation"
 	}

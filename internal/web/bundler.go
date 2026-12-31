@@ -408,13 +408,13 @@ func (s *server) apiBundler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if q := r.URL.Query(); q.Has("sender") || q.Has("factory") {
-		if q.Get("sender") == "" {
-			s.apiError(w, http.StatusBadRequest, "sender is missing")
+		sender, factory := strings.ToLower(q.Get("sender")), strings.ToLower(q.Get("factory"))
+		if !isAddress.MatchString(sender) {
+			s.invalid(w, "sender")
 			return
 		}
-		sender, factory := strings.ToLower(q.Get("sender")), strings.ToLower(q.Get("factory"))
-		if !isAddress.MatchString(sender) || factory != "" && !isAddress.MatchString(factory) {
-			s.apiError(w, http.StatusBadRequest, "sender and factory must be addresses")
+		if factory != "" && !isAddress.MatchString(factory) {
+			s.invalid(w, "factory")
 			return
 		}
 		client := clientOf(r)
@@ -452,7 +452,8 @@ func (s *server) pending(ctx context.Context, hash string) (*store.PoolOp, error
 		return nil, nil
 	}
 	return &store.PoolOp{
-		Hash: o.Hash, Sender: o.Sender, Paymaster: o.Paymaster, State: o.State, Reason: o.Reason, Received: o.Received, Updated: o.Updated,
+		Hash: o.Hash, Sender: o.Sender, Paymaster: o.Paymaster, ValidUntil: o.ValidUntil,
+		State: o.State, Reason: o.Reason, Received: o.Received, Updated: o.Updated,
 	}, nil
 }
 
