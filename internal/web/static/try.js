@@ -41,13 +41,13 @@ const fine = matchMedia("(pointer: fine)");
 // A browser inside another app, such as X, downloads nothing: a link to a file does
 // nothing there, or opens the file in place of this page. The key file goes to the
 // share sheet instead, which can save it, or to the clipboard where there is none.
-// Most of them name no browser version. Telegram calls itself Safari on iOS, where the
+// Most of them name no browser version, or write their own name behind that of Safari. Telegram calls itself Safari on iOS, where the
 // message handlers give it away, and Chrome on Android, where the engine of an app has
-// no Web Share: it adds a share function itself.
+// no Web Share: it adds share functions itself, which save nothing.
 const agent = navigator.userAgent;
 let shares = false;
-try { shares = navigator.canShare({ files: [keyFile("{}", "key.json")] }); } catch {}
-const inApp = /; wv\)|Gecko\) Mobile|AppleWebKit\/(?!.*Safari\/)/.test(agent) || shares && !!window.webkit?.messageHandlers || /Android/.test(agent) && !("share" in Navigator.prototype);
+try { shares = "canShare" in Navigator.prototype && navigator.canShare({ files: [keyFile("{}", "key.json")] }); } catch {}
+const inApp = /; wv\)|Gecko\) Mobile|AppleWebKit\/(?!.*Safari\/)|iP(hone|ad|od).*Safari\/[\d.]+[^\d.]/.test(agent) || shares && !!window.webkit?.messageHandlers || /Android/.test(agent) && !("share" in Navigator.prototype);
 const copies = () => inApp && !shares;
 const seen = new Set();  // hashes of the next keys whose file the visitor has found
 
@@ -126,20 +126,21 @@ function show() {
   put(at("number"), "Key " + number);
   once(at("key"), hash, () => hash ? [hashText(hash), copyOf("key", hash)] : "1,312 bytes");
   at("key").classList.toggle("dim", !hash);
-  const ready = exists && !!file, how = saved.get(hash), kept = ready && how;
+  const ready = exists && !!file, how = saved.get(hash), copy = copies(), own = offers().length > 0;
   // The clipboard has room for one key file. While the next key takes over, that is its
   // file: the one before does not go over it. While an approval waits, or without a
   // reply, the one before can be copied but is not the next step.
-  const { press, hands, lost: unsure, steps: { accept } } = cards.replace, runs = copies() && busy == "replace";
-  const handing = runs || copies() && (!!hands || press == "Approve" || unsure && accept.state == "bad");
-  once(at("where"), notice || [ready, kept, second, copies(), handing].join(), () => whole(notice) || (!ready ? copies() ? "This browser cannot save files. Open this page in Chrome or Safari to keep a key file."
-      : "The private key is only in this page and in the key file you save."
-    : !kept ? handing ? "" : `The private key is only in this page. ${copies() ? "Copy" : "Save"} the key file to come back to this account.`
+  const { press, hands, lost: unsure, steps: { accept } } = cards.replace, runs = copy && busy == "replace";
+  const handing = runs || copy && (!!hands || press == "Approve" || unsure && accept.state == "bad");
+  once(at("where"), notice || [ready, how, second, copy, handing, !file, own].join(), () => whole(notice) || (copy && !file ? `This browser cannot save files. ${own ? "The key file is copied as text instead." : "Open this page in Chrome or Safari to keep a key file."}`
+    : !copy && !ready ? "The private key is only in this page and in the key file you save."
+    : !how ? handing ? "" : `The private key is only in this page. ${copy ? "Copy" : "Save"} the key file to come back to this account.`
+    : second && how == "copied" ? "Save the copied text as a .json file. If it or the wallet is lost, so is the account."
     : second ? ["If the key file or the wallet is lost, nobody can restore the account. ", link("https://github.com/Huginn-Tech/opermit#javascript", "Use in code")]
     : [how == "copied" ? "To come back to this account, save the copied text as a .json file. " : "To come back to this account, open its key file here. ", link("/developers#start", "Use in code")]));
   at("where").classList.toggle("bad", wrong);
-  once(at("file"), !file ? "" : how || "save" + copies(),
-    () => !file ? "Open key file" : how ? [sign("saved"), "Key file " + how] : copies() ? "Copy key file" : "Save key file");
+  once(at("file"), !file ? "" : how || "save" + copy,
+    () => !file ? "Open key file" : how ? [sign("saved"), "Key file " + how] : copy ? "Copy key file" : "Save key file");
   const { create, call, replace } = cards, mine = ready ? call : create;
   const asking = waiting && cards[busy] && (busy == "replace" ? busy : "next"); // the button of the operation a wallet is asked for
   const work = !asking && works[busy];
@@ -158,7 +159,7 @@ function show() {
   at("replace").setAttribute("aria-disabled", asking != "replace" && (!!busy || !ready || lost()));
   at("file").setAttribute("aria-disabled", !file && !!busy || runs);
   create.text = (file || create.op ? second : wallet && !wallet.silent) ? "Stores both keys and creates the account. The wallet approves once." : create.first;
-  replace.text = hybrid() ? `The address and the wallet stay. A new key file is ${copies() ? "copied" : inApp ? "saved" : "downloaded"}, and the wallet approves twice.` : replace.first;
+  replace.text = hybrid() ? `The address and the wallet stay. A new key file is ${copy ? "copied" : inApp ? "saved" : "downloaded"}, and the wallet approves twice.` : replace.first;
   if (!create.began && !create.op) label("create", 1);
   if (!call.began && !call.op) label("call");
   if (!replace.began && !replace.op) label("replace");
