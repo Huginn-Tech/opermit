@@ -1235,7 +1235,8 @@ function tell(text, bad = false) {
 }
 
 async function read(chosen) {
-  let why = "The page did not load completely. Reload it.";
+  let why = "The page did not load completely. Reload it.", id;
+  const before = new Set(held.keys());
   joined = "";
   busy = "read"; // a call made now would be lost under the earlier ones
   if (wrong) [notice, wrong] = ["", false];
@@ -1246,7 +1247,7 @@ async function read(chosen) {
     const of = m.readKeyFile(chosen.size > 8192 ? "" : await chosen.text());
     if (of.chainId != m.qms.id || of.ecdsa && m.getAddress(of.factory) != m.accountFactory) throw new Error();
     why = "This file holds no private key. Use mldsa44.mjs with its signer.";
-    const id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
+    id = hold(m, m.fromSeed(toBytes(of.mldsaSeed)), of);
     why = "No response from the network. Open the file again.";
     saved.set(id, "saved");
     if (address != of.account) {
@@ -1278,6 +1279,8 @@ async function read(chosen) {
     file = null; // so that it can be opened again
     tell(/ECDSA/.test(error.message) ? "This file holds an ECDSA key as well. Use opermit-account." : why, true);
   } finally {
+    if (!file && !before.has(id)) held.delete(id); // a page that keeps no key follows the chain
+    idle();
     busy = "";
     show();
   }
