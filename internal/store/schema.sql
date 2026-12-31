@@ -29,6 +29,15 @@ create table if not exists bundles (
   reason       text,
   receipt      jsonb not null
 );
+-- Place of the transaction in its block, 0 when the receipt was too large to
+-- store. The cast reads hex since PostgreSQL 16. "add column if not exists" would
+-- lock the table against readers at every start.
+do $$ begin
+  if not exists (select from pg_attribute where attrelid = 'bundles'::regclass and attname = 'tx_index') then
+    alter table bundles add column
+      tx_index int generated always as (coalesce((receipt->>'transactionIndex')::int, 0)) stored;
+  end if;
+end $$;
 create index if not exists bundles_block on bundles (block_number desc);
 
 create table if not exists ops (

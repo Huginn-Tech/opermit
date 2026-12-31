@@ -3,8 +3,11 @@ package store
 import (
 	"cmp"
 	"context"
+	"reflect"
+	"slices"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // places writes the transactions of a list, without "0x".
@@ -14,6 +17,131 @@ func places(ops []Op) string {
 		s += o.TxHash[2:]
 	}
 	return s
+}
+
+// Several bundles in one block stand in the order of the chain, not of their
+// hashes, in every list and from page to page.
+func TestBlockOrder(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	a := testOp{entryPoint: "e", sender: "a", outcome: "success", size: 65}
+	db.insert(t, a, a, a, a, a, a, a, a)
+	// Block 5 has five bundles: 4, whose place is not known, 6 at 0, 3 with three
+	// operations at 9, and 2 and 5 at the same place.
+	for _, q := range []string{
+		`update bundles set block_number = 5 where tx_hash in ('0x2', '0x3', '0x4', '0x5', '0x6')`,
+		`update bundles set receipt = '{"transactionIndex": "0x0"}' where tx_hash = '0x6'`,
+		`update bundles set receipt = '{"transactionIndex": "0x9"}' where tx_hash = '0x3'`,
+		`update bundles set receipt = '{"transactionIndex": "0x1f"}' where tx_hash in ('0x2', '0x5')`,
+		`insert into ops (tx_hash, op_index, sender, nonce, outcome, signature_bytes, userop, standard)
+			select '0x3', i, 'a', i, 'reverted', 65, '{}', true from generate_series(1, 2) i`,
+		`update ops set hash = '0xdd' where tx_hash in ('0x2', '0x5', '0x6')`,
+		`insert into meta values ('next', '9')`,
+	} {
+		if _, err := db.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const want = "7523336410"
+	list := func(f Filter, limit int) []Op {
+		t.Helper()
+		ops, err := db.List(ctx, f, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ops
+	}
+	all := list(Filter{Sender: "a"}, 100)
+	if places(all) != want {
+		t.Fatalf("got %s, want %s", places(all), want)
+	}
+	for _, f := range []Filter{{}, {Sender: "a"}, {EntryPoint: "e"}, {Size: "65"}} {
+		for page := 1; page <= len(all); page++ {
+			var got []Op
+			for f.Before = ""; ; f.Before = got[len(got)-1].Cursor() {
+				ops := list(f, page)
+				if n, err := db.Count(ctx, f); err != nil || n.Of("") != len(all)-len(got) {
+					t.Errorf("%+v: %d are left, %v", f, n.Of(""), err)
+				}
+				if len(ops) == 0 {
+					break
+				}
+				got = append(got, ops...)
+			}
+			if !reflect.DeepEqual(got, all) {
+				t.Errorf("pages of %d: %s", page, places(got))
+			}
+		}
+	}
+	for i, o := range all {
+		r, err := db.Related(ctx, o)
+		if err != nil || r.Position != len(all)-i || (r.Newer == nil) != (i == 0) || (r.Older == nil) != (i == len(all)-1) ||
+			r.Newer != nil && !reflect.DeepEqual(*r.Newer, all[i-1]) || r.Older != nil && !reflect.DeepEqual(*r.Older, all[i+1]) {
+			t.Errorf("%s.%d: %+v, %v", o.TxHash, o.Index, r, err)
+		}
+	}
+	// Bundles that were in block 5 until a reorg. One of them is in block 7 now.
+	for _, before := range []string{"5.0x55.0", "5.0x7.0"} {
+		if ops := list(Filter{Before: before}, 100); places(ops) != want[1:] {
+			t.Errorf("after %s, which is gone: %s", before, places(ops))
+		}
+	}
+	if ops, err := db.Marks(ctx, Filter{}, db.now().AddDate(0, 0, -1), 100); err != nil || places(ops) != want {
+		t.Errorf("marks: %s, %v", places(ops), err)
+	}
+	if o, err := db.First(ctx, Filter{Block: "5"}); err != nil || o.TxHash != "0x4" {
+		t.Errorf("first: %+v, %v", o, err)
+	}
+	if ops, err := db.Near(ctx, 1); err != nil || places(ops) != "333640" {
+		t.Errorf("near: %s, %v", places(ops), err)
+	}
+	if rows, _, err := db.BlockRows(ctx, 0, 2); err != nil || len(rows) != 2 || rows[1].TxHash != "0x5" {
+		t.Errorf("block rows: %+v, %v", rows, err)
+	}
+	if ops, err := db.OpsByHash(ctx, "0xdd"); err != nil || places(ops) != "625" {
+		t.Errorf("by hash: %s, %v", places(ops), err)
+	}
+	if s, err := db.Status(ctx); err != nil || s.LastOp != "0x7.0" {
+		t.Errorf("status: %+v, %v", s, err)
+	}
+}
+
+// The schema can be applied to a database of the version before, with data in
+// it, and again while somebody reads.
+func TestSchemaAgain(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	db.insert(t, testOp{}, testOp{}, testOp{}, testOp{})
+	for _, q := range []string{
+		`alter table bundles drop column tx_index`,
+		`drop table approvals`,
+		`update bundles set receipt = '{"transactionIndex": "0x1f"}' where tx_hash = '0x1'`,
+		`update bundles set receipt = '{"transactionIndex": null}' where tx_hash = '0x2'`,
+		`update bundles set receipt = '{}' where tx_hash = '0x3'`,
+		schema,
+	} {
+		if _, err := db.pool.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reader, err := db.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Rollback(ctx)
+	if _, err := reader.Exec(ctx, `select from bundles`); err != nil {
+		t.Fatal(err)
+	}
+	soon, stop := context.WithTimeout(ctx, 5*time.Second)
+	defer stop()
+	if _, err := db.pool.Exec(soon, schema); err != nil {
+		t.Fatal(err)
+	}
+	var got []int
+	if err := db.pool.QueryRow(ctx, `select array_agg(tx_index order by tx_hash) from bundles`).Scan(&got); err != nil || !slices.Equal(got, []int{0, 31, 0, 0}) {
+		t.Errorf("places %v, %v", got, err)
+	}
+	if err := db.AddApproval(ctx, Nonce{"a", "0"}, 1, db.now()); err != nil {
+		t.Error(err)
+	}
 }
 
 // The median is of one verifier: another may cost five times as much.

@@ -100,7 +100,9 @@ func (s *server) op(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(ops) > 1 && ops[0].EntryPoint == p.EntryPoint {
 		p.Attempts = ops
-		slices.SortStableFunc(p.Attempts, func(a, b store.Op) int { return cmp.Compare(a.Block, b.Block) })
+		slices.SortStableFunc(p.Attempts, func(a, b store.Op) int {
+			return cmp.Or(cmp.Compare(a.Block, b.Block), cmp.Compare(a.TxIndex, b.TxIndex))
+		})
 	}
 	p.Related, err = kept(r.Context(), s.cache.visitors(), status, "related "+p.TxHash+num(p.Index), func(ctx context.Context) (store.Related, error) { return s.db.Related(ctx, p.Op) })
 	if err != nil {

@@ -160,7 +160,7 @@ union all (select block_number, block_hash, block_time from bundles where block_
 // first: three on each side, or more where the other has fewer.
 func (db *DB) Near(ctx context.Context, number int64) ([]Op, error) {
 	const six = 6
-	above, err := db.ops(ctx, noFields, `where b.block_number > $1 order by b.block_number, o.tx_hash, o.op_index limit $2`, number, six)
+	above, err := db.ops(ctx, noFields, `where b.block_number > $1`+oldest+` limit $2`, number, six)
 	if err != nil {
 		return nil, err
 	}
@@ -198,8 +198,7 @@ select x.block_number, n.*, c.*
 from (select distinct block_number from bundles where block_number < $1 order by 1 desc limit $2) x
 cross join lateral (
 	select b.block_time, o.tx_hash, o.op_index, coalesce(o.hash, ''), b.bundler
-	from ops o join bundles b using (tx_hash) where b.block_number = x.block_number
-	order by o.tx_hash desc, o.op_index desc limit 1) n
+	from ops o join bundles b using (tx_hash) where b.block_number = x.block_number`+newest+` limit 1) n
 cross join lateral (
 	select `+countOutcomes+`, count(distinct o.tx_hash)::int, count(distinct b.bundler)::int,
 	       coalesce(sum(`+validationGas+`), 0)::bigint, coalesce(sum(`+gasUsed+`), 0)::bigint

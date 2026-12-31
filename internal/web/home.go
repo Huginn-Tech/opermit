@@ -219,7 +219,7 @@ func (s *server) latestSignatures(ctx context.Context, ops []store.Op, sizes []s
 		if o.SignatureBytes <= shortSignature {
 			i = 1
 		}
-		if o.Included() && o.SignatureBytes > 0 && o.SignatureBytes < drawnBytes && cmp.Or(cmp.Compare(o.Block, newest[i].Block), strings.Compare(o.TxHash, newest[i].TxHash), cmp.Compare(o.Index, newest[i].Index)) > 0 {
+		if o.Included() && o.SignatureBytes > 0 && o.SignatureBytes < drawnBytes && cmp.Or(cmp.Compare(o.Block, newest[i].Block), cmp.Compare(o.TxIndex, newest[i].TxIndex), strings.Compare(o.TxHash, newest[i].TxHash), cmp.Compare(o.Index, newest[i].Index)) > 0 {
 			newest[i] = o
 		}
 	}

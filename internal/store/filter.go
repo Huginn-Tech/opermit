@@ -129,7 +129,10 @@ func (f Filter) where() (string, []any) {
 		if err1 == nil && err2 == nil {
 			// The first condition lets the scan begin at the cursor's block.
 			n := len(args) + 1
-			where += fmt.Sprintf(" and b.block_number <= $%d and (b.block_number, o.tx_hash, o.op_index) < ($%d, $%d, $%d)", n, n, n+1, n+2)
+			// A bundle that is gone from the block since, after a reorg, is taken
+			// as the last of it, so that nothing of the block is left out.
+			where += fmt.Sprintf(` and b.block_number <= $%d and (b.block_number, b.tx_index, o.tx_hash, o.op_index)
+				< ($%d, coalesce((select tx_index from bundles where tx_hash = $%d and block_number = $%d), 2147483647), $%d, $%d)`, n, n, n+1, n, n+1, n+2)
 			args = append(args, block, c[1], int32(index))
 		}
 	}
@@ -141,8 +144,12 @@ func (o Op) Cursor() string {
 	return fmt.Sprintf("%d.%s.%d", o.Block, o.TxHash, o.Index)
 }
 
-// The order of every list, newest first.
-const newest = ` order by b.block_number desc, o.tx_hash desc, o.op_index desc`
+// The order of every list, newest first, and the other way round. It is that of
+// the chain; the hash is for bundles whose place is not known.
+const (
+	newest = ` order by b.block_number desc, b.tx_index desc, o.tx_hash desc, o.op_index desc`
+	oldest = ` order by b.block_number, b.tx_index, o.tx_hash, o.op_index`
+)
 
 // List returns operations, newest first, without their fields.
 func (db *DB) List(ctx context.Context, f Filter, limit int) ([]Op, error) {
@@ -172,7 +179,7 @@ from ops o join bundles b using (tx_hash) %s and b.block_time >= $%d`+newest+` l
 // First returns the oldest operation a filter matches, or nil.
 func (db *DB) First(ctx context.Context, f Filter) (*Op, error) {
 	where, args := f.where()
-	return first(opsFrom(ctx, db.of(f), noFields, where+` order by b.block_number, o.tx_hash, o.op_index limit 1`, args...))
+	return first(opsFrom(ctx, db.of(f), noFields, where+oldest+` limit 1`, args...))
 }
 
 func first(ops []Op, err error) (*Op, error) {

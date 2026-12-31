@@ -445,7 +445,7 @@ group by 1`+having+` order by ops desc, latest desc, 1 limit 1000`)
 	}
 	latest, err := opsFrom(ctx, db.site, noFields, `where (o.tx_hash, o.op_index) in (
 	select distinct on (o.sender) o.tx_hash, o.op_index from ops o join bundles b using (tx_hash) `+where+` and `+included+` and o.sender = any($1)
-	order by o.sender, b.block_number desc, o.tx_hash desc, o.op_index desc)`, addresses)
+	order by o.sender, b.block_number desc, b.tx_index desc, o.tx_hash desc, o.op_index desc)`, addresses)
 	for _, o := range latest {
 		if i, ok := at[o.Sender]; ok {
 			list[i].Latest = o

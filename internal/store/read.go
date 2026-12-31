@@ -40,6 +40,7 @@ type Op struct {
 
 	Block        int64     `db:"block_number"`
 	BlockHash    string    `db:"block_hash"`
+	TxIndex      int       `db:"tx_index"` // place of the bundle in the block
 	Time         time.Time `db:"block_time"`
 	EntryPoint   string    `db:"entry_point"`
 	Version      string    `db:"version"`
@@ -63,7 +64,7 @@ select o.tx_hash, o.op_index, coalesce(o.hash, '') hash, o.standard, o.sender, o
        o.validation_calls, o.signature_bytes, o.call,
        coalesce(o.verifier, '') verifier, coalesce(o.scheme, '') scheme,
        coalesce(o.log_start, 0) log_start, coalesce(o.log_end, 0) log_end,
-       b.block_number, b.block_hash, b.block_time, b.entry_point, b.version, b.bundler, b.beneficiary,
+       b.block_number, b.block_hash, b.tx_index, b.block_time, b.entry_point, b.version, b.bundler, b.beneficiary,
        b.success bundle_ok, b.gas_used bundle_gas, b.gas_price::text gas_price,
        coalesce(b.failed_op, -1) failed_op, coalesce(b.reason, '') bundle_reason,
        (select max(x.op_index) + 1 from ops x where x.tx_hash = o.tx_hash) bundle_ops, `
@@ -94,7 +95,7 @@ func (db *DB) OpsByHash(ctx context.Context, hash string) ([]Op, error) {
 	// Anybody can emit one hash a hundred thousand times.
 	ops, err := opsFrom(ctx, db.site, fields, `where (o.tx_hash, o.op_index) in (select tx_hash, op_index from ops where hash = $1
 			order by standard desc, outcome = 'reverted' limit 100)
-		order by o.standard desc, o.outcome = 'reverted', b.block_number, o.tx_hash, o.op_index limit 10`, hash)
+		order by o.standard desc, o.outcome = 'reverted', b.block_number, b.tx_index, o.tx_hash, o.op_index limit 10`, hash)
 	return slices.DeleteFunc(ops, func(o Op) bool { return o.EntryPoint != ops[0].EntryPoint }), err
 }
 
@@ -215,8 +216,7 @@ func (db *DB) Status(ctx context.Context) (Status, error) {
 		(select count(distinct sender) from ops o where `+included+`),
 		(select count(distinct entry_point) from bundles where success),
 		coalesce((select max(time) from blocks), 'epoch'),
-		coalesce((select o.tx_hash || '.' || o.op_index from ops o join bundles b using (tx_hash)
-			order by b.block_number desc, o.tx_hash desc, o.op_index desc limit 1), '')`).
+		coalesce((select o.tx_hash || '.' || o.op_index from ops o join bundles b using (tx_hash)`+newest+` limit 1), '')`).
 		Scan(&s.Ops, &s.Accounts, &s.EntryPoints, &s.Time, &s.LastOp)
 	return s, err
 }
