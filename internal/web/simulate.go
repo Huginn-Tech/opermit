@@ -431,6 +431,12 @@ func (a simulated) Meaning() string {
 		return "Validation passes, but it depends on something that can change before the bundle is included."
 	case a.Step != bundle.StepValidation:
 		return ""
+	case a.code() == "AA10":
+		return "The operation asks to create an account that already exists. Leave out factory and factoryData."
+	case a.Reason == "AA22 expires too soon":
+		return "The signature expires in less than a minute."
+	case a.Reason == "AA32 paymaster expires too soon":
+		return "The paymaster's data expires in less than a minute."
 	case a.code() == "AA24" && a.Stopped != nil && a.Stopped.Error == aa.OutOfGas:
 		return "The verifier ran out of gas and the account treated that as a wrong signature."
 	case a.code() == "AA26" && a.Stopped != nil && aa.IsVerifier(a.Stopped.To):
@@ -550,7 +556,6 @@ type simulatedGas struct {
 	gasRow
 	Low bool
 	Bad string
-	Tip string
 }
 
 // GasRows are the phases that ran, each with its limit.

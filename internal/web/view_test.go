@@ -21,7 +21,7 @@ func TestValues(t *testing.T) {
 		{"coinText, small", coinText("56322144") + ", " + coinText("99999999999999") + ", " + coinText("100000000000000"), "56,322,144 wei, 0.0001 QMS, 0.0001 QMS"},
 		{"coin, small", string(coin("13533462")), `<span class="coin wei"><span>13,533,462</span> <span class="unit">wei</span></span>`},
 		{"coinText, none", coinText("0") + ", " + coinText(""), "0 QMS, 0 QMS"},
-		{"coin", string(coin("1200000000000000")), `<span class="coin"><span><span class="zeros">0.00</span>12</span> <span class="unit">QMS</span></span>`},
+		{"coin", string(coin("1200000000000000")), `<span class="coin" data-tip="1,200,000,000,000,000 wei"><span><span class="zeros">0.00</span>12</span> <span class="unit">QMS</span></span>`},
 		{"coinCell", string(coinCell("2696462875108", "")), `<span class="coin"><span><span class="zeros">0.00000</span>3</span></span>`},
 		{"coinCell, small", string(coinCell("10843272", "a")), `<span class="coin" data-tip="a"><span><span class="zeros">&lt;0.000001</span></span></span>`},
 		{"gwei", gwei("1500000000") + ", " + gwei("25000000000") + ", " + gwei("1000000"), "1.5 gwei, 25 gwei, 0.001 gwei"},

@@ -217,7 +217,7 @@ func (b *Bundler) propose(ctx context.Context, s *Simulation, op aa.Op, quote *e
 	case s.Field != "":
 	case len(s.Changes) > 0:
 		s.Field = s.Changes[0].Field
-	case strings.HasPrefix(s.Reason, "AA20"):
+	case strings.HasPrefix(s.Reason, "AA10"), strings.HasPrefix(s.Reason, "AA20"):
 		s.Field = "factory"
 	case strings.HasPrefix(s.Reason, "AA24"):
 		s.Field = "signature"

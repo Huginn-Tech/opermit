@@ -147,10 +147,15 @@ func whole(f float64) string {
 	return s
 }
 
-// coin is an amount with its unit, coinText one without markup.
+// coin is an amount with its unit, in QMS with the exact one as a tooltip.
+// coinText is one without markup.
 func coin(wei string) template.HTML {
 	number, unit := amount(wei)
-	return drawCoin(number, unit, "")
+	tip := ""
+	if unit == "QMS" && number != "0" {
+		tip = num(wei) + " wei"
+	}
+	return drawCoin(number, unit, tip)
 }
 func coinText(wei string) string {
 	number, unit := amount(wei)

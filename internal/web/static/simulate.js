@@ -26,7 +26,7 @@ function operationIn(pasted) {
   };
   const isAddress = /^(sender|factory|paymaster)$/;
   const read = (name, value) => {
-    value = value.replace(/\/\/.*/, "").trim().replace(/^BigNumber \{ _hex: ("\w+"|'\w+'), .*/, "$1"); // a comment, and ethers 5
+    value = value.replace(/^BigNumber \{ _hex: ("\w+"|'\w+'), .*/, "$1"); // ethers 5
     const [, , hex, whole, part = "", gwei] = value.match(/^(["'`]?)(?:(0x[\da-f]*)|(\d{1,78})(?:n|(?:\.(\d{1,9}))?( gwei))?)\1,?$/i) ?? [];
     if (hex && (isAddress.test(name) ? hex.length != 42 : /Data$|signature/.test(name) && hex.length % 2)) return;
     return hex ?? (whole && "0x" + BigInt(whole + (gwei ? part.padEnd(9, "0") : "")).toString(16));
@@ -43,7 +43,9 @@ function operationIn(pasted) {
   const names = {}; // of the latest line with each margin
   let op, margin, wrong, before;
   for (const line of [...pasted.split(/\r?\n/), ""]) {
-    const [, space, name, value] = line.match(/^(\s*)["']?(\w+)["']?:\s*(.*)/) ?? [], end = line.search(/\S/);
+    const [, space, name, said] = line.match(/^(\s*)["']?(\w+)["']?:\s*(.*)/) ?? [], end = line.search(/\S/);
+    if (line.startsWith("//", end)) continue;
+    const value = said?.replace(/\/\/.*/, "").trim(); // without a comment
     // A line right above the first field belongs to the operation too.
     if (!op && fields.includes(name)) [op, margin, wrong] = [{}, space, before == end && names[space] && names[space] + foreign];
     if (!op) {
@@ -56,7 +58,7 @@ function operationIn(pasted) {
     } else if (space != margin) {
       wrong ||= names[margin] + cut;
     } else if (!/^(undefined|null),?$/.test(value)) {
-      if (fields.includes(name)) op[name] = read(name, value.trim());
+      if (fields.includes(name)) op[name] = read(name, value);
       else wrong ||= name + foreign;
       if (name in op && !op[name]) wrong ||= name + (!value.includes("0x") ? " cannot be read in the pasted text" : isAddress.test(name) ? " is not an address in the pasted text" : cut);
     }

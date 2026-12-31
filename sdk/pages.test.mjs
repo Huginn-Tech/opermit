@@ -87,6 +87,7 @@ Version: viem@2.58.15`;
     assert.deepEqual(find(text), op);
   assert.deepEqual(find(log.replace('0n,', "BigNumber { _hex: '0x00', _isBigNumber: true },")), { ...op, nonce: '0x00' });
   assert.deepEqual(find(JSON.stringify(op, null, 2).replace('"0x0",', '"0x0", // first')), op);
+  assert.deepEqual(find(JSON.stringify(op, null, 2).replace('  "nonce"', '  // one line\n  "paymaster": null, // none\n  "nonce"')), op);
   assert.deepEqual(find(JSON.stringify(request)), request);
   assert.deepEqual(find(`RPC Request failed.\n\nURL: x\nRequest body: ${JSON.stringify(request)}\n\nDetails: no`), request);
   const packed = { sender: a, nonce, initCode: '0x', callData, accountGasLimits: '0x', signature };

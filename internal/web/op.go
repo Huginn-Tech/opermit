@@ -596,6 +596,7 @@ type gasRow struct {
 	Class string
 	// Median of the operations with this signature size and verifier, or 0.
 	Median int64
+	Tip    string
 	Call   *aa.CallStat
 	page   *opPage
 }
@@ -735,7 +736,12 @@ func (p opPage) GasRows() []gasRow {
 		if p.Factory != "" {
 			name = "Creation, call and overhead"
 		}
-		add(gasRow{Name: name, Used: rest})
+		// After it ran out of gas a call has none left.
+		tip := ""
+		if p.EntryPoint == bundle.EntryPoint && p.usedUp() == 0 {
+			tip = "Includes 10% of the unused call gas, charged by the EntryPoint"
+		}
+		add(gasRow{Name: name, Used: rest, Tip: tip})
 		add(gasRow{Name: "Pre-verification", Used: p.limit("preVerificationGas")})
 	}
 	add(gasRow{Name: "Gas used", Used: p.GasUsed, Class: "sum"})
@@ -1000,7 +1006,8 @@ func (s *server) tx(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, r, http.StatusOK, "tx", page{
 		Title: "Bundle " + short(hash) + " · Opermit", Heading: "Bundle transaction", Menu: "User operations",
-		Data: p, Status: status,
+		Description: "Bundle transaction on QMS Testnet, " + plural(p.Total, "user operation") + ".",
+		Data:        p, Status: status,
 	})
 }
 
@@ -1053,8 +1060,12 @@ func (s *server) block(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	about := ""
+	if p.Total > 0 {
+		about = "Block " + num(number) + " on QMS Testnet, " + plural(p.Total, "user operation") + "."
+	}
 	s.render(w, r, http.StatusOK, "block", page{
-		Title: "Block " + num(number) + " · Opermit", Heading: "Block " + num(number), Menu: "User operations", Data: p, Status: status,
+		Title: "Block " + num(number) + " · Opermit", Heading: "Block " + num(number), Menu: "User operations", Description: about, Data: p, Status: status,
 	})
 }
 

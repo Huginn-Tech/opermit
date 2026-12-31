@@ -333,7 +333,11 @@ func drawFlow(hours []store.Hour, now time.Time, days int) activityChart {
 		name, date := day(at), at.Format("15:04")
 		switch {
 		case days == 0:
-			name += at.Format(", 15:04 to ") + at.Add(step).Format("15:04 UTC")
+			from := at
+			if i == 0 { // of the hour that began 24 hours ago, only what is inside them counts
+				from = now.UTC().Add(-24 * time.Hour)
+			}
+			name += from.Format(", 15:04 to ") + at.Add(step).Format("15:04 UTC")
 			if at.Hour() == 0 {
 				date = day(at)
 			} else if at.Hour()%3 != 0 {

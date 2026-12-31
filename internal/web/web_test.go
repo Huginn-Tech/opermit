@@ -68,15 +68,44 @@ func TestNewestBlock(t *testing.T) {
 	s, ctx := &server{}, context.Background()
 	cached(ctx, &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 10}, nil })
 	cached(ctx, &s.cache, "newest", func(context.Context) (store.Status, error) { return store.Status{Head: 11}, nil })
-	kept(ctx, s.cache.visitors(), store.Status{}, "block 11", func(context.Context) (blockPage, error) { return blockPage{Number: 11}, nil })
+	kept(ctx, s.cache.visitors(), store.Status{}, "block 11", func(context.Context) (blockPage, error) {
+		return blockPage{Number: 11, group: group{Total: 2}}, nil
+	})
 	h := s.handler()
 	for path, want := range map[string]int{"/block/11": http.StatusOK, "/block/12": http.StatusNotFound} {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("%s: %d", path, got)
 		}
 	}
+	if got := get(h, "/block/11").Body.String(); !strings.Contains(got, `<meta name="description" content="Block 11 on QMS Testnet, 2 user operations.">`) {
+		t.Error("a block has no description of its own")
+	}
 	if got := get(h, "/block/12").Body.String(); !strings.Contains(got, `id="missing" data-live="head"`) {
 		t.Error("a block that is not there yet does not come to its page")
+	}
+	if got := get(h, "/block/abc").Body.String(); strings.Contains(got, "data-live") {
+		t.Error("what is no block number is asked for with every block")
+	}
+}
+
+// Search engines are told the address of a page without its query, unless that
+// is another page.
+func TestCanonical(t *testing.T) {
+	s := &server{}
+	cached(context.Background(), &s.cache, "status", func(context.Context) (store.Status, error) { return store.Status{Head: 9}, nil })
+	h := s.handler()
+	for path, want := range map[string]string{
+		"/": "/", "/operations": "/operations", "/operations?utm_source=x": "/operations", "/accounts?sort=gas": "/accounts", "/op/0xAB": "/op/0xab",
+		"/operations?outcome=failed": "", "/operations?before=1.0x12.3": "", "/blocks?before=9": "", "/accounts?after=0x12": "", "/search?q=9": "",
+	} {
+		w := httptest.NewRecorder()
+		s.render(w, httptest.NewRequest(http.MethodGet, path, nil), http.StatusOK, "search", page{Data: []match{}, Status: store.Status{Head: 9}})
+		if _, got, _ := strings.Cut(w.Body.String(), `<link rel="canonical" href="https://example.com`); !strings.HasPrefix(got, want+`"`) && got+want != "" {
+			t.Errorf("%s: %.40s", path, got)
+		}
+	}
+	if got := get(h, "/nowhere"); got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), "canonical") {
+		t.Error("a page that does not exist has an address")
 	}
 }
 

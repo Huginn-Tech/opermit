@@ -157,7 +157,7 @@ func TestFlow(t *testing.T) {
 			// 67, 8 and 22 of 97 operations in all, 7, 0 and 1 of 8 in the last seven days
 			`Post-quantum</span><b class="long">67</b><b class="brief">7</b>`, `<b class="long">8</b><b class="brief">0</b>`, `<b class="long">22</b><b class="brief">1</b>`,
 		},
-		0: {">26 Dec<", ">06:00<", "26 Dec, 06:00 to 07:00 UTC\n5 operations\n4 post-quantum\n1 reverted\"", "25 Dec, 06:00 to 07:00 UTC\n1 operation\n", `<b class="long">5</b>`},
+		0: {">26 Dec<", ">06:00<", "26 Dec, 06:00 to 07:00 UTC\n5 operations\n4 post-quantum\n1 reverted\"", "25 Dec, 06:13 to 07:00 UTC\n1 operation\n", `<b class="long">5</b>`},
 	} {
 		c := drawFlow(hours, now, days)
 		wellFormed(t, c.HTML)

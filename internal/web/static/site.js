@@ -518,7 +518,7 @@ function release(asked) {
       keepRows(el, next);
       const old = ids(el), now = ids(next), had = new Set(old);
       fresh += now.filter((id) => !had.has(id)).length;
-      moves ||= now.join() != old.join();
+      moves ||= now.join() != old.join() || all("tr", next).length != all("tr", el).length; // rows of key changes have no id
     }
     const wait = moves && place != asked && held(place);
     if (!wait) pairs.forEach(([el, next]) => swap(el, next));
@@ -651,8 +651,8 @@ document.addEventListener("click", (e) => {
     e.preventDefault();
     showMore(more);
   } else if (fresh) {
-    const list = fresh.closest("[data-hold]"), keyboard = fresh.matches(":focus-visible");
-    release(list);
+    const list = fresh.closest("section"), keyboard = fresh.matches(":focus-visible");
+    release(fresh.closest("[data-hold]"));
     if (list.getBoundingClientRect().top < 0) list.scrollIntoView();
     if (keyboard) list.querySelector(".fresh a")?.focus({ preventScroll: true });
   } else if (row && !at("a, button") && getSelection().isCollapsed) {

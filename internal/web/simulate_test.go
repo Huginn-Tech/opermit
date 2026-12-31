@@ -113,6 +113,14 @@ func TestSimulatePage(t *testing.T) {
 		has(t, visit(h, "/simulate?h="+sampled), "<p>The operation would be included")
 	}
 
+	for reason, meaning := range map[string]string{
+		"AA10 sender already constructed": "already exists. Leave out factory and factoryData.", "AA22 expires too soon": "<p>The signature expires in less than a minute.",
+		"AA22 expired or not due": "The signature has expired or is not valid yet.", "AA32 paymaster expires too soon": "<p>The paymaster&#39;s data expires in less than a minute.",
+	} {
+		h, _ = simulateServer(t, `"result":{"outcome":"rejected","step":"validation","reason":"`+reason+`"}`)
+		has(t, visit(h, "/simulate?h="+sampled), meaning)
+	}
+
 	// Without a signature no value is proposed for these fields.
 	for _, field := range []string{"verificationGasLimit", "preVerificationGas"} {
 		h, _ = simulateServer(t, `"result":{"outcome":"rejected","step":"fields","reason":"missing field `+field+`","field":"`+field+`"}`)

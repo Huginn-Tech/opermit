@@ -71,6 +71,10 @@ func TestGasRows(t *testing.T) {
 		{"0.6 has one limit for several phases", func(o *store.Op) { o.Version = "0.6" }, "Account validation 40, 30, 3, Paymaster validation 5, Call and overhead 35, Pre-verification 20, Gas used 100"},
 		{"new account", func(o *store.Op) { o.Factory = "0x03" }, "Account validation 40, 30, 3, Paymaster validation 5, Creation, call and overhead 35, Pre-verification 20, Gas used 100"},
 		{"reverted", func(o *store.Op) { o.Outcome, o.GasUsed = aa.Reverted, 0 }, "Account validation 40/100, 30, 3, Paymaster validation 5"},
+		{"on the canonical EntryPoint", func(o *store.Op) { o.EntryPoint = bundle.EntryPoint }, "Account validation 40/100, 30, 3, Paymaster validation 5, Call and overhead 35 with 10%, Pre-verification 20, Gas used 100"},
+		{"out of gas there", func(o *store.Op) {
+			o.EntryPoint, o.Outcome, o.Reason = bundle.EntryPoint, aa.Failed, aa.OutOfGas
+		}, "Account validation 40/100, 30, 3, Paymaster validation 5, Call and overhead 35, Pre-verification 20, Gas used 100"},
 		{"less than its parts", func(o *store.Op) { o.GasUsed = 50 }, "Account validation 40/100, 30, 3, Paymaster validation 5, Gas used 50"},
 		{"not measured", func(o *store.Op) { o.ValidationGas, o.PaymasterValidationGas = 0, 0 }, "Gas used 100"},
 	} {
@@ -81,6 +85,9 @@ func TestGasRows(t *testing.T) {
 			row := strings.TrimSpace(g.Name + " " + num(g.Used))
 			if g.Limit > 0 {
 				row += "/" + num(g.Limit)
+			}
+			if strings.Contains(g.Tip, "10% of the unused call gas") {
+				row += " with 10%"
 			}
 			got = append(got, row)
 		}

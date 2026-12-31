@@ -180,11 +180,11 @@ func totals(v store.Overview) []total {
 	return []total{
 		{"operations", "User operations", "A signed call from a smart account, sent by a bundler\nAn operation sent in two bundles counts twice", "/operations", v.Ops, num(v.OpsToday) + " in 24h",
 			draw(v.Ops, "operation", func(d store.DayFigures) int { return d.Ops })},
-		{"accounts", "Accounts", "Smart accounts that have sent a user operation\nIn 24h: those that sent one in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " in 24h",
+		{"accounts", "Accounts", "Smart accounts that have sent a user operation\nIn 24h: those that sent one in the last 24 hours", "/accounts", v.Accounts, num(v.AccountsToday) + " active in 24h",
 			draw(v.Accounts, "account", func(d store.DayFigures) int { return d.Accounts })},
 		{"sponsored", "Sponsored operations", "Fee paid by a paymaster", "/operations?payer=" + store.PaidByPaymaster, v.ByPaymaster, share(v.ByPaymaster),
 			draw(v.ByPaymaster, "sponsored operation", func(d store.DayFigures) int { return d.Sponsored })},
-		{"post-quantum", "Post-quantum operations", "With an accepted " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
+		{"post-quantum", "Post-quantum operations", "With a valid " + aa.MLDSA44 + ", " + aa.LMS + ", " + aa.WOTS + " or " + aa.SPHINCS + " signature", "/operations?scheme=any", v.PostQuantum, share(v.PostQuantum),
 			draw(v.PostQuantum, "post-quantum operation", func(d store.DayFigures) int { return d.PostQuantum })},
 	}
 }

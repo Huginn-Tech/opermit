@@ -147,6 +147,16 @@ func TestSimulateOp(t *testing.T) {
 			want: Simulation{Outcome: Rejected, Step: StepValidation, Code: -32500, Reason: "AA20 account not deployed", Field: "factory"},
 		},
 		{
+			name: "account there already",
+			change: func(op *aa.Op, n *walletNode) {
+				n.trace = edit(t, n.trace, func(top *eth.Call) {
+					refuseWith(top, "AA10 sender already constructed")
+					top.Calls = nil
+				})
+			},
+			want: Simulation{Outcome: Rejected, Step: StepValidation, Code: -32500, Reason: "AA10 sender already constructed", Field: "factory"},
+		},
+		{
 			name: "expired approval",
 			change: func(_ *aa.Op, n *walletNode) {
 				n.trace = edit(t, n.trace, func(top *eth.Call) { refuseWith(top, "AA32 paymaster expired or not due") })

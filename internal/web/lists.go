@@ -555,7 +555,7 @@ type rankColumn struct {
 var rankColumns = []rankColumn{
 	{Key: "name"},
 	{Key: "version", Head: "Version"},
-	{"ops", "Operations", "", "e", "operations", func(p store.Party) float64 { return float64(p.Ops) }},
+	{"ops", "Operations", "Included operations and those in reverted bundles", "e", "operations", func(p store.Party) float64 { return float64(p.Ops) }},
 	{Key: "days", Head: "Last 14 days", Class: "g"},
 	{"accounts", "Accounts", "", "e", "accounts", func(p store.Party) float64 { return float64(p.Accounts) }},
 	{"bundlers", "Bundlers", "", "e", "bundlers", func(p store.Party) float64 { return float64(p.Bundlers) }},

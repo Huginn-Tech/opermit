@@ -17,6 +17,7 @@ import (
 	"net/url"
 	pathpkg "path"
 	"regexp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -296,6 +297,7 @@ type page struct {
 	Status store.Status
 
 	Base    string // scheme and host
+	Path    string // for search engines: the page without its query, or empty
 	Query   string
 	Live    live
 	Bundler bool // the RPC accepts operations
@@ -321,10 +323,16 @@ func (s *server) render(w http.ResponseWriter, r *http.Request, code int, name s
 		}
 	}
 	s.latest.Store(&p.Status)
-	p.Base, p.Query = "https://"+r.Host, r.URL.Query().Get("q")
+	q := r.URL.Query()
+	p.Base, p.Query = "https://"+r.Host, q.Get("q")
+	// A filter or a later page has rows, and a title, that the page without its query has not.
+	given := func(k filterKind) bool { return q.Has(k.Key) }
+	if code == http.StatusOK && !q.Has("q") && !q.Has("after") && !slices.ContainsFunc(filterKinds, given) {
+		p.Path = strings.ToLower(r.URL.Path)
+	}
 	p.Live, p.Bundler = liveNow(p.Status), s.bundler != nil
 	block := "layout"
-	if part := r.URL.Query().Get("part"); part != "" {
+	if part := q.Get("part"); part != "" {
 		if block = "part-" + part; s.pages[name].Lookup(block) == nil {
 			http.NotFound(w, r)
 			return
@@ -376,7 +384,7 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request, what, value, te
 		value = ""
 	}
 	live := ""
-	if what == "Block" { // it can be the next one
+	if what == "Block" && isNumber(value, 15) { // it can be the next one
 		live = "head"
 	}
 	s.render(w, r, http.StatusNotFound, "missing", page{

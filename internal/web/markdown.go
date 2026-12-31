@@ -149,7 +149,7 @@ func (m *marker) element(x xml.StartElement) string {
 		line = tip // the whole address
 	} else if tip != "" && is("dim") {
 		line += "; " + tip
-	} else if tip != "" {
+	} else if tip != "" && !is("coin") {
 		line += " (" + tip + ")"
 	}
 	if is("dim") && line != "–" {
