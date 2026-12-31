@@ -591,10 +591,10 @@ func TestUnfunded(t *testing.T) {
 	must(t, "send --wait key.json "+beef+" 0.5", "doctor", "key.json", beef, "0.5")
 	f.account(a.Address).wei = 0
 	f.answer = func(method string) (any, bool) {
-		return &eth.Error{Code: -32504, Message: "sponsorship for today is used up"}, method == "pm_getPaymasterStubData"
+		return &eth.Error{Code: -32504, Message: "sponsorship for today is used up, more within 24 hours"}, method == "pm_getPaymasterStubData"
 	}
-	refused(t, "sponsorship for today is used up", "send", "key.json", beef, "0")
-	must(t, "not sponsored: sponsorship for today is used up", "doctor", "key.json")
+	refused(t, "sponsorship for today is used up, more within 24 hours", "send", "key.json", beef, "0")
+	must(t, "not sponsored: sponsorship for today is used up, more within 24 hours", "doctor", "key.json")
 	if len(f.ops) != 0 {
 		t.Error("an operation was sent that nobody pays for")
 	}

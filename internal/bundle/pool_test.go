@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +41,16 @@ type memoryPool struct {
 	sponsored int    // operations of every account that asks
 	nonces    []store.Nonce
 
+	approving sync.Mutex
+	approvals map[store.Nonce]approval
+	unwritten error // answer to an approval
+
 	genesis string
+}
+
+type approval struct {
+	cost uint64
+	ends time.Time
 }
 
 func (p *memoryPool) LivePool(context.Context) ([]store.PoolOp, error) {
@@ -92,6 +102,34 @@ func (p *memoryPool) MovePoolOp(_ context.Context, hash, from, to, reason string
 }
 
 func (p *memoryPool) PrunePool(context.Context) error { return nil }
+
+func (p *memoryPool) AddApproval(_ context.Context, of store.Nonce, cost uint64, ends time.Time) error {
+	p.approving.Lock()
+	defer p.approving.Unlock()
+	if p.unwritten != nil {
+		return p.unwritten
+	}
+	if a := p.approvals[of]; a.ends.After(time.Now()) {
+		cost = max(cost, a.cost)
+	}
+	if p.approvals == nil {
+		p.approvals = map[store.Nonce]approval{}
+	}
+	p.approvals[of] = approval{cost, ends}
+	return nil
+}
+
+func (p *memoryPool) Approvals(context.Context) (map[store.Nonce]uint64, error) {
+	p.approving.Lock()
+	defer p.approving.Unlock()
+	open := map[store.Nonce]uint64{}
+	for of, a := range p.approvals {
+		if a.ends.After(time.Now()) {
+			open[of] = a.cost
+		}
+	}
+	return open, nil
+}
 
 func (p *memoryPool) AddLoss(_ context.Context, tx string, wei uint64, blamed string) error {
 	if p.losses[tx] {

@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math/big"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/Huginn-Tech/opermit/account"
@@ -204,23 +202,11 @@ func (b *Bundler) parseToSponsor(raw json.RawMessage, final bool) (aa.Op, error)
 	return aa.ParseOpToEstimate(raw)
 }
 
-var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for today is used up"}
+var budgetSpent = &aa.Rejection{Code: aa.Throttled, Message: "sponsorship for today is used up, more within 24 hours"}
 
-// grants are the approvals given out, by the nonce they are for, which is good
-// for one operation. Whoever has an approval can send its operation
-// directly to the EntryPoint, so until its end the budget counts it like an
-// operation of the pool. A restart forgets them.
-type grants struct {
-	sync.Mutex
-	all map[store.Nonce]grant
-}
-
-type grant struct {
-	cost uint64 // the most, in wei
-	end  time.Time
-}
-
-// grant records an approval, or refuses it like the pool would.
+// grant writes down an approval, or refuses it like the pool would. Whoever has
+// one can send its operation directly to the EntryPoint, so until its end the
+// budget counts it like an operation of the pool.
 func (b *Bundler) grant(ctx context.Context, of store.Nonce, cost uint64, end time.Time) error {
 	b.mu.Lock() // no other approval and no operation of the pool comes in between
 	defer b.mu.Unlock()
@@ -235,10 +221,7 @@ func (b *Bundler) grant(ctx context.Context, of store.Nonce, cost uint64, end ti
 	if cost > left {
 		return budgetSpent
 	}
-	b.granted.Lock()
-	defer b.granted.Unlock()
-	b.granted.all[of] = grant{max(cost, b.granted.all[of].cost), end} // an earlier one may still be used
-	return nil
+	return b.db.AddApproval(ctx, of, cost, end)
 }
 
 // checkSponsored returns why an operation is not sponsored now. factory is the
@@ -283,7 +266,7 @@ func (b *Bundler) sponsorToday(ctx context.Context, of store.Nonce, live []store
 		}
 	}
 	if ops >= SponsorOps {
-		return 0, throttled("sender", of.Sender, fmt.Sprintf("has used its %d sponsored operations for today", SponsorOps))
+		return 0, throttled("sender", of.Sender, fmt.Sprintf("has used its %d sponsored operations for today, more within 24 hours", SponsorOps))
 	}
 	open, err := b.unspent(ctx, of, live)
 	if err != nil {
@@ -299,13 +282,10 @@ func (b *Bundler) sponsorToday(ctx context.Context, of store.Nonce, live []store
 // block yet: those of the pool and those approved, but for the one that is asked
 // about.
 func (b *Bundler) unspent(ctx context.Context, of store.Nonce, live []store.PoolOp) (map[store.Nonce]uint64, error) {
-	open, now := map[store.Nonce]uint64{}, time.Now()
-	b.granted.Lock()
-	maps.DeleteFunc(b.granted.all, func(_ store.Nonce, g grant) bool { return now.After(g.end) })
-	for u, g := range b.granted.all {
-		open[u] = g.cost
+	open, err := b.db.Approvals(ctx)
+	if err != nil {
+		return nil, err
 	}
-	b.granted.Unlock()
 	if len(open) > 0 {
 		used, err := b.db.SponsoredNonces(ctx, EntryPoint, b.sponsor.Paymaster)
 		if err != nil {

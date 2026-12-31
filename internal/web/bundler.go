@@ -269,9 +269,9 @@ func (b *bundler) count(client netip.Prefix, account string) (giveBack func(), e
 	}
 	switch {
 	case a.count >= clientApprovals:
-		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one IP address", clientApprovals)}
+		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored operations a day from one IP address, more within 24 hours", clientApprovals)}
 	case account != "" && a.newAccounts[account] == 0 && len(a.newAccounts) >= clientNewAccounts:
-		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one IP address", clientNewAccounts)}
+		return nil, &aa.Rejection{Code: aa.Throttled, Message: fmt.Sprintf("at most %d sponsored new accounts a day from one IP address, more within 24 hours", clientNewAccounts)}
 	}
 	a.count++
 	if account != "" {

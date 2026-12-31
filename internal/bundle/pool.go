@@ -44,6 +44,8 @@ type poolStorage interface {
 	AddPoolOp(ctx context.Context, op store.PoolOp, replaces string) error
 	MovePoolOp(ctx context.Context, hash, from, to, reason string) (bool, error)
 	PrunePool(ctx context.Context) error
+	AddApproval(ctx context.Context, of store.Nonce, cost uint64, ends time.Time) error
+	Approvals(ctx context.Context) (map[store.Nonce]uint64, error)
 	AddLoss(ctx context.Context, tx string, wei uint64, blamed string) error
 	Lost(ctx context.Context) (uint64, error)
 	Banned(ctx context.Context, entryPoint, sender, factory, paymaster string) (string, error)
@@ -64,7 +66,6 @@ type Bundler struct {
 	wallet  *Wallet     // used by the loop alone, except its address and chain
 	sponsor *Sponsor    // nil without one
 	outcome *Outcome    // returned by the wallet and not yet recorded
-	granted grants      // approvals of the sponsor
 	mu      sync.Mutex  // held while an operation enters the pool, is approved or is marked sent
 	broke   atomic.Bool // the wallet could not pay for a bundle when the loop last looked
 	added   atomic.Bool // an operation entered the pool since the last round
@@ -89,7 +90,7 @@ type Bundler struct {
 
 func New(node *eth.Client, db poolStorage, wallet *Wallet, sponsor *Sponsor) *Bundler {
 	return &Bundler{
-		node: node, db: db, wallet: wallet, sponsor: sponsor, granted: grants{all: map[store.Nonce]grant{}},
+		node: node, db: db, wallet: wallet, sponsor: sponsor,
 		most: MaxBundle, alone: map[string]bool{}, dear: map[string]uint64{}, minStake: aa.DefaultStake,
 	}
 }
@@ -364,7 +365,8 @@ func (b *Bundler) fits(ctx context.Context, op store.PoolOp, live []store.PoolOp
 	}
 	if b.sponsor.pays(op.Paymaster) {
 		perPaymaster = MaxOwn
-		// Counted here again: an approval holds a part of the budget only, until a restart.
+		// Counted here again: an approval takes from the budget, but not from its
+		// account's operations.
 		left, err := b.sponsorToday(ctx, store.Nonce{Sender: op.Sender, Nonce: op.Nonce}, live)
 		if err == nil && left < sponsorCost(op.Fees) {
 			err = budgetSpent

@@ -123,21 +123,24 @@ func (db *DB) Service(ctx context.Context, entryPoint string) (s Service, err er
 	return s, err
 }
 
-// PrunePool deletes operations that were finished three days ago, and losses
-// of that age.
+// PrunePool deletes operations that were finished three days ago, losses of that
+// age and approvals that ended.
 func (db *DB) PrunePool(ctx context.Context) error {
 	_, err := db.pool.Exec(ctx, `
 		delete from pool where state not in ('pending', 'sent') and updated < now() - interval '3 days'`)
 	if err != nil {
 		return err
 	}
-	_, err = db.pool.Exec(ctx, `delete from losses where time < now() - interval '3 days'`)
+	if _, err = db.pool.Exec(ctx, `delete from losses where time < now() - interval '3 days'`); err != nil {
+		return err
+	}
+	_, err = db.pool.Exec(ctx, `delete from approvals where ends < now()`)
 	return err
 }
 
-// ClearPool forgets every operation, loss and ban.
+// ClearPool forgets every operation, approval, loss and ban.
 func (db *DB) ClearPool(ctx context.Context) error {
-	_, err := db.pool.Exec(ctx, `truncate pool, losses`)
+	_, err := db.pool.Exec(ctx, `truncate pool, losses, approvals`)
 	return err
 }
 
@@ -235,6 +238,34 @@ func (db *DB) SponsoredNonces(ctx context.Context, entryPoint, paymaster string)
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Nonce])
+}
+
+// AddApproval notes an approval of the sponsor before it is given out. A nonce
+// is good for one operation, and an earlier approval of it that has not ended may
+// be the one that is used, so the higher cost stays.
+func (db *DB) AddApproval(ctx context.Context, of Nonce, cost uint64, ends time.Time) error {
+	_, err := db.pool.Exec(ctx, `
+		insert into approvals values ($1, ($2::text)::numeric, $3, $4)
+		on conflict (sender, nonce) do update set ends = greatest(approvals.ends, excluded.ends),
+			cost = greatest(excluded.cost, case when approvals.ends > now() then approvals.cost end)`,
+		of.Sender, of.Nonce, int64(cost), ends)
+	return err
+}
+
+// Approvals returns what each approval that has not ended can cost, in wei.
+func (db *DB) Approvals(ctx context.Context) (map[Nonce]uint64, error) {
+	rows, err := db.pool.Query(ctx, `select sender, nonce::text, cost from approvals where ends > now()`)
+	if err != nil {
+		return nil, err
+	}
+	open := map[Nonce]uint64{}
+	var of Nonce
+	var cost uint64
+	_, err = pgx.ForEachRow(rows, []any{&of.Sender, &of.Nonce, &cost}, func() error {
+		open[of] = cost
+		return nil
+	})
+	return open, err
 }
 
 // KnownGas returns the gas validateUserOp is known to use in operations like

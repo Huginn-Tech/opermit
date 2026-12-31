@@ -121,8 +121,17 @@ create table if not exists pool (
 );
 create unique index if not exists pool_live on pool (sender, nonce) where state in ('pending', 'sent');
 
+-- Operations the sponsor approved, by the nonce each approval is for.
+create table if not exists approvals (
+  sender text not null,
+  nonce  numeric not null,
+  cost   bigint not null,      -- most the paymaster can be charged, in wei
+  ends   timestamptz not null, -- when the approval does
+  primary key (sender, nonce)
+);
+
 -- The login of the public web process. It can only read, and not the wallet's
--- transactions.
+-- transactions, the losses or the approvals.
 do $$ begin
   if not exists (select from pg_roles where rolname = 'opermit_web') then
     create role opermit_web login password 'opermit_web';

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"reflect"
@@ -176,6 +177,46 @@ func TestSponsored(t *testing.T) {
 		if got, err := db.SponsoredOps(ctx, "canonical", "p", sender); err != nil || got != want {
 			t.Errorf("%s: got %d, %v", sender, got, err)
 		}
+	}
+}
+
+// An approval counts until it ends, a nonce once and with the most it can cost.
+func TestApprovals(t *testing.T) {
+	db, ctx := openTest(t), context.Background()
+	soon, past := time.Now().Add(time.Hour), time.Now().Add(-time.Hour)
+	a, big := Nonce{"a", "7"}, Nonce{"b", strings.Repeat("9", 77)}
+	for _, c := range []struct {
+		of   Nonce
+		cost uint64
+		ends time.Time
+		want map[Nonce]uint64
+	}{
+		{a, 9, past, map[Nonce]uint64{}},
+		{a, 5, soon, map[Nonce]uint64{a: 5}}, // not the cost of the one that ended
+		{a, 8, soon.Add(1), map[Nonce]uint64{a: 8}},
+		{a, 6, soon.Add(2), map[Nonce]uint64{a: 8}},
+		{a, 6, past, map[Nonce]uint64{a: 8}},
+		{big, 10_000_000_000_000_000, soon, map[Nonce]uint64{a: 8, big: 10_000_000_000_000_000}},
+		{Nonce{"c", "0"}, 1, past, map[Nonce]uint64{a: 8, big: 10_000_000_000_000_000}},
+	} {
+		if err := db.AddApproval(ctx, c.of, c.cost, c.ends); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := db.Approvals(ctx); err != nil || !maps.Equal(got, c.want) {
+			t.Errorf("after %+v: %v, %v", c, got, err)
+		}
+	}
+	rows := func() (n int) {
+		if err := db.pool.QueryRow(ctx, "select count(*) from approvals").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := db.PrunePool(ctx); err != nil || rows() != 2 {
+		t.Errorf("%d rows are left, %v", rows(), err)
+	}
+	if err := db.Reset(ctx); err != nil || rows() != 0 {
+		t.Errorf("%d rows after a new genesis, %v", rows(), err)
 	}
 }
 

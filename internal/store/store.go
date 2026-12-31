@@ -127,7 +127,7 @@ const setMeta = `insert into meta values ($1, $2) on conflict (key) do update se
 
 // Reset drops all data, for a chain that restarted from a new genesis.
 func (db *DB) Reset(ctx context.Context) error {
-	_, err := db.pool.Exec(ctx, `truncate blocks, bundles, ops, meta, wallet_txs, pool, losses`)
+	_, err := db.pool.Exec(ctx, `truncate blocks, bundles, ops, meta, wallet_txs, pool, losses, approvals`)
 	return err
 }
 

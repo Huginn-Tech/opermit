@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"math/big"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -221,7 +223,7 @@ func TestAddSponsored(t *testing.T) {
 	refused(t, b, sponsored(t, b, alice, 0), -32504)
 	add(t, b, testOp(t, alice, 0, 2e8)) // there is room for the others
 
-	// The budget is counted again when an approval is used: a restart forgets them.
+	// The budget is counted again when an approval is used.
 	b, _, db = newSponsor(t)
 	db.spent = SponsorBudget - 2*MaxSponsorGas*15
 	add(t, b, sponsored(t, b, alice, 0))
@@ -353,7 +355,7 @@ func TestLoadSponsor(t *testing.T) {
 func TestAccountLimit(t *testing.T) {
 	b, n, db := newSponsor(t)
 	var last aa.Op
-	spent := fmt.Sprintf("sender %s has used its %d sponsored operations for today", alice, SponsorOps)
+	spent := fmt.Sprintf("sender %s has used its %d sponsored operations for today, more within 24 hours", alice, SponsorOps)
 	for i := range SponsorOps {
 		last = sponsored(t, b, alice, int64(i))
 		add(t, b, last)
@@ -394,10 +396,7 @@ func TestApprovalsCount(t *testing.T) {
 	b, _, db := newSponsor(t)
 	approve := func(sender string, nonce int64) error {
 		t.Helper()
-		op := testOp(t, sender, nonce, 15)
-		op.MaxPriorityFeePerGas = big.NewInt(1)
-		raw, _ := json.Marshal(op.Fields("0.7"))
-		_, err := b.sponsorData(context.Background(), raw, true)
+		_, err := approval7677(t, b, sender, nonce)
 		return err
 	}
 	cost := func(n int) string { return fmt.Sprint(SponsorBudget - n*MaxSponsorGas*15) }
@@ -411,6 +410,15 @@ func TestApprovalsCount(t *testing.T) {
 	add(t, b, sponsored(t, b, alice, 0)) // one of those approved
 	if got, want := left(t, b), cost(SponsorOps+1); got != want {
 		t.Errorf("left %s, want %s", got, want)
+	}
+
+	// A restart forgets none, not even one that is given again.
+	b = New(b.node, db, b.wallet, b.sponsor)
+	if err := approve(alice, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := left(t, b), cost(SponsorOps+1); got != want {
+		t.Errorf("left %s after a restart, want %s", got, want)
 	}
 
 	// What is in a block is counted by the index alone.
@@ -430,11 +438,53 @@ func TestApprovalsCount(t *testing.T) {
 		t.Errorf("left %s", left)
 	}
 	add(t, b, sponsored(t, b, alice, 1))
-	for u, g := range b.granted.all {
-		b.granted.all[u] = grant{g.cost, time.Now().Add(-time.Second)}
+	for u, a := range db.approvals {
+		db.approvals[u] = approval{a.cost, time.Now().Add(-time.Second)}
 	}
 	if err := approve(alice, 2); err != nil {
 		t.Errorf("after the others ended: %v", err)
+	}
+}
+
+// approval7677 asks for the paymaster's signature, as a client does.
+func approval7677(t *testing.T, b *Bundler, sender string, nonce int64) (any, error) {
+	t.Helper()
+	op := testOp(t, sender, nonce, 15)
+	op.MaxPriorityFeePerGas = big.NewInt(1)
+	raw, _ := json.Marshal(op.Fields("0.7"))
+	return b.sponsorData(context.Background(), raw, true)
+}
+
+// An approval that cannot be written down is not given.
+func TestApprovalNotWritten(t *testing.T) {
+	b, _, db := newSponsor(t)
+	db.unwritten = errors.New("no answer")
+	if got, err := approval7677(t, b, alice, 0); got != nil || err != db.unwritten {
+		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+// Requests that arrive together get no more than the budget holds.
+func TestApprovalsAtOnce(t *testing.T) {
+	b, _, db := newSponsor(t)
+	db.spent = SponsorBudget - 3*MaxSponsorGas*15
+	var given atomic.Int32
+	var all sync.WaitGroup
+	for i := range 20 {
+		op := testOp(t, alice, int64(i/2), 15) // each twice
+		op.MaxPriorityFeePerGas = big.NewInt(1)
+		raw, _ := json.Marshal(op.Fields("0.7"))
+		all.Go(func() {
+			if _, err := b.sponsorData(context.Background(), raw, true); err == nil {
+				given.Add(1)
+			} else if err != budgetSpent {
+				t.Error(err)
+			}
+		})
+	}
+	all.Wait()
+	if n := len(db.approvals); n != 3 || given.Load() < 3 || given.Load() > 6 {
+		t.Errorf("%d approvals for %d nonces", given.Load(), n)
 	}
 }
 
