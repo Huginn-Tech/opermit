@@ -449,6 +449,8 @@ func TestCheckTyped(t *testing.T) {
 	for typed, want := range map[string]string{
 		"0x12": "0x and 40 characters", "<b>": "0x and 40 characters", "0x" + strings.Repeat("g", 40): "0x and 40 characters",
 		"0x" + strings.Repeat("AB", 32): `href="/op/0x` + strings.Repeat("ab", 32) + `"`, "0x" + strings.Repeat("aB", 20): "The checksum of this address is wrong",
+		"'0x" + strings.Repeat("aB", 20) + "',": "The checksum of this address is wrong", "https://opermit.huginn.tech/address/0x" + strings.Repeat("aB", 20): "The checksum of this address is wrong",
+		"0x" + strings.Repeat("ab", 20) + "c": "0x and 40 characters", "/op/0x" + strings.Repeat("ab", 32): "0x and 40 characters",
 	} {
 		if c, problem := s.checkTyped(context.Background(), clientOf(request("192.0.2.1:1", "")), typed); c != nil || !strings.Contains(string(problem), want) {
 			t.Errorf("%s: %s", typed, problem)

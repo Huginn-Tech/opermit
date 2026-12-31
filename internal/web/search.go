@@ -58,7 +58,9 @@ func (s *server) search(w http.ResponseWriter, r *http.Request) {
 
 var (
 	inText    = regexp.MustCompile(`(?:0x|\b)([0-9a-f]{64}|[0-9a-f]{40})\b`)
+	inAddress = regexp.MustCompile(`(?i)(?:0x|\b)([0-9a-f]{40})\b`)
 	thousands = regexp.MustCompile(`,(\d{3})`)
+	isBlock   = regexp.MustCompile(`^(?:.*/)?block[ /]#?(\d+)$`) // the heading of its page, or its address
 	isBytes   = regexp.MustCompile(`^(\d{1,9})(?:[ -]?bytes?)?$`)
 	// isStart is the beginning of a hash or an address, or its short form as in
 	// our tables. A few letters without 0x can also be a word.
@@ -74,6 +76,7 @@ func (s *server) matches(ctx context.Context, typed string) ([]match, error) {
 		q = "0x" + m[1]
 	}
 	q = thousands.ReplaceAllString(strings.TrimPrefix(q, "#"), "$1")
+	q = isBlock.ReplaceAllString(q, "$1")
 
 	status, err := s.status(ctx)
 	if err != nil {
@@ -130,7 +133,7 @@ func (s *server) starting(ctx context.Context, start, end string) ([]match, erro
 				again++
 			}
 		}
-		if m.Note = word(o.Outcome) + ", " + ago(o.Time) + " ago"; again > 1 {
+		if m.Note = word(o.Outcome) + ", " + ago(o.Time); again > 1 {
 			m.Note, m.Href = plural(again, "attempt"), "/op/"+o.Hash
 		}
 		found = append(found, m)
@@ -238,7 +241,8 @@ func named(q string, terms []store.Term, reasons []store.Failure) []match {
 			}
 			m.Kind, m.Text = "Signature size", num(t.Value)+" bytes"
 		case "reason":
-			if m.Kind, m.Text = "Reason", reasonLabel(t.Value, reasons); !has(t.Value) && !has(m.Text) {
+			said := strings.HasPrefix(typed, flat.Replace(strings.ToLower(t.Value))+":") // the bundler explains it after a colon
+			if m.Kind, m.Text = "Reason", reasonLabel(t.Value, reasons); !said && !has(t.Value) && !has(m.Text) {
 				continue
 			}
 		case "call":

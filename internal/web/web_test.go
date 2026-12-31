@@ -21,7 +21,10 @@ func TestAddresses(t *testing.T) {
 	for from, to := range map[string]string{
 		"/account/" + a: "/address/" + a, "/entrypoint/" + a: "/address/" + a, "/paymaster/" + a: "/address/" + a,
 		"/bundler/" + a: "/address/" + a, "/bundler/%2f%2fexample.org": "/address/%2F%2Fexample.org",
-		"/search?q=191,002": "/block/191002", "/rpc": "/developers", "/api/v1": "/api#rest",
+		"/search?q=191,002": "/block/191002", "/search?q=Block+191,002": "/block/191002", "/search?q=https://opermit.huginn.tech/block/191002": "/block/191002", "/rpc": "/developers", "/api/v1": "/api#rest",
+		"/try/": "/try", "/api/": "/api", "/operations/?outcome=failed": "/operations?outcome=failed", "/address/" + a + "/": "/address/" + a,
+		"/api/v1/operations/": "", "/%2Fexample.org/": "/example.org", "/%2F%2Fexample.org/%2F": "/example.org", "/%5Cexample.org/": "/%5Cexample.org",
+		"/%2F%5Cexample.org/": "/%5Cexample.org", "/%09/example.org/": "/%09/example.org", "/https://example.org/": "/https:/example.org/",
 	} {
 		if got := get(h, from).Header().Get("Location"); got != to {
 			t.Errorf("%s leads to %q", from, got)
@@ -71,6 +74,9 @@ func TestNewestBlock(t *testing.T) {
 		if got := get(h, path).Code; got != want {
 			t.Errorf("%s: %d", path, got)
 		}
+	}
+	if got := get(h, "/block/12").Body.String(); !strings.Contains(got, `id="missing" data-live="head"`) {
+		t.Error("a block that is not there yet does not come to its page")
 	}
 }
 

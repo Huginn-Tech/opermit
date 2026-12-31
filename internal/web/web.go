@@ -96,6 +96,12 @@ func (s *server) handler() http.Handler {
 		})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// A page asked for with a slash at its end is the page without it. One
+		// slash in front keeps the target on this site.
+		if to := "/" + strings.Trim(r.URL.Path, "/"); to != r.URL.Path && !strings.HasPrefix(to, "/api/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			moved(w, r, (&url.URL{Path: to, RawQuery: r.URL.RawQuery}).RequestURI())
+			return
+		}
 		if r.URL.Path != "/rpc" && !strings.HasPrefix(r.URL.Path, "/api/") {
 			s.notFound(w, r)
 			return
@@ -369,9 +375,13 @@ func (s *server) missing(w http.ResponseWriter, r *http.Request, what, value, te
 	if !isHex.MatchString(value) {
 		value = ""
 	}
+	live := ""
+	if what == "Block" { // it can be the next one
+		live = "head"
+	}
 	s.render(w, r, http.StatusNotFound, "missing", page{
 		Title: what + " not found · Opermit", Heading: what + " not found", Data: map[string]string{
-			"Value": value, "Title": strings.TrimSuffix(text, "."), "Text": "", "Href": "/operations", "Back": "All user operations"},
+			"Value": value, "Title": strings.TrimSuffix(text, "."), "Text": "", "Href": "/operations", "Back": "All user operations", "Live": live},
 	})
 }
 

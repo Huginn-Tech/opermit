@@ -481,6 +481,9 @@ func (s *server) checkTyped(ctx context.Context, client netip.Prefix, typed stri
 	if h := strings.ToLower(typed); isHash.MatchString(h) {
 		return nil, template.HTML(`<span class="bad">This is a hash.</span> <a class="lk" href="/op/` + h + `">Open the operation</a>`)
 	}
+	if m := inAddress.FindStringSubmatch(typed); m != nil { // in quotes, or in the address of a page
+		typed = "0x" + m[1]
+	}
 	a, fits := readAddress(typed)
 	switch {
 	case a == "":

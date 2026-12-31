@@ -19,6 +19,9 @@
   /* smaller type makes an iPhone enlarge the page when the field gets the focus */
   .find input, .pick select, .dev .ask input, .simulate .edit textarea { font-size: 16px; }
   .find input::placeholder { font-size: 14px; }
+  .sug .k { width: 98px; }
+  .sug .k + span { max-width: calc(100% - 98px); }
+  .sug .m { padding-left: 10px; }
 
   .sec { flex-wrap: wrap; gap: 4px 10px; height: auto; min-height: 44px; padding-block: 8px; }
   .sec:has(> :is(.lk, .at)) > p:not(.at) { order: 1; flex-basis: 100%; } /* the note goes under the title, not the link */
