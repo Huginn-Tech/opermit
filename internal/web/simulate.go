@@ -143,7 +143,7 @@ func (p simulatePage) State() string {
 	if p.AtTime <= 0 {
 		return "Block " + num(p.At)
 	}
-	return "Block " + num(p.At) + ", " + time.Unix(p.AtTime, 0).UTC().Format("2 Jan 15:04")
+	return "Block " + num(p.At) + ", " + day(time.Unix(p.AtTime, 0))
 }
 
 // Signed reports whether the changes give back the operation of a template,
@@ -422,7 +422,11 @@ func (a simulated) Meaning() string {
 	case a.Op.SignatureBytes == 0 && (a.Reason == "missing field verificationGasLimit" || a.Reason == "missing field preVerificationGas"):
 		return "This value depends on the signature. Add one, or a placeholder signature of the same form."
 	case a.Outcome == bundle.Reverts:
-		return "The operation would be included and charged, but its call would have no effect."
+		const charged = "The operation would be included and charged, but its call would have no effect."
+		if why := aa.ReasonOf(aa.Failed, a.Reason).Meaning; a.Reason != aa.OutOfGas && why != "The call reverted." {
+			return why + " " + charged
+		}
+		return charged
 	case a.Step == bundle.StepRules:
 		return "Validation passes, but it depends on something that can change before the bundle is included."
 	case a.Step != bundle.StepValidation:
@@ -445,7 +449,8 @@ func (a simulated) Within() string {
 	case a.Stopped.To == a.Op.Sender || a.Step == bundle.StepRules:
 		return ""
 	case a.Outcome == bundle.Reverts:
-		return a.Op.AccountFunction()
+		c := asked{Data: a.Op.callData()}
+		return cmp.Or(c.Name(), c.Function())
 	case strings.HasPrefix(code, "AA1"):
 		return "createSender"
 	case strings.HasPrefix(code, "AA3"):
@@ -554,8 +559,12 @@ func (a simulated) GasRows() []simulatedGas {
 	if g.Account == 0 {
 		return nil
 	}
+	pre, field, tip := g.PreVerification, "preVerificationGas", "Smallest accepted value at the minimum fees"
+	if a.Outcome != bundle.Rejected { // charged as it is given, whatever would do
+		pre, field, tip = uint64(a.Op.limit(field)), "", "Charged in full\n"+tip+": "+num(pre)
+	}
 	var rows []simulatedGas
-	total := int64(g.Creation + g.Account + g.Paymaster + g.Call + g.PostOp + g.PreVerification)
+	total := int64(g.Creation + g.Account + g.Paymaster + g.Call + g.PostOp + pre)
 	add := func(name string, used uint64, field string) *simulatedGas {
 		low := slices.ContainsFunc(a.Changes, func(c bundle.Change) bool { return c.Field == field }) || field == "callGasLimit" && a.Field == field
 		rows = append(rows, simulatedGas{gasRow: gasRow{Name: name, Used: int64(used), Of: total, page: &a.Op, Limit: a.Op.limit(field)}, Low: low})
@@ -588,7 +597,7 @@ func (a simulated) GasRows() []simulatedGas {
 	if g.PostOp > 0 {
 		add("PostOp", g.PostOp, "paymasterPostOpGasLimit")
 	}
-	add("Pre-verification", g.PreVerification, "preVerificationGas").Tip = "Smallest accepted value at the minimum fees"
+	add("Pre-verification", pre, field).Tip = tip
 	return rows
 }
 

@@ -107,7 +107,11 @@ func TestSimulatePage(t *testing.T) {
 
 	// The call itself succeeds when the postOp of its paymaster reverts.
 	h, _ = simulateServer(t, `"result":{"outcome":"reverts","step":"execution","reason":"custom error 0xad7954bc"}`)
-	has(t, visit(h, "/simulate?h="+sampled), "</svg>Reverts</span>", "but its call would have no effect.")
+	has(t, visit(h, "/simulate?h="+sampled), "</svg>Reverts</span>", "<p>The paymaster&#39;s postOp reverted. The operation would be included and charged, but its call would have no effect.</p>")
+	for _, reason := range []string{"out of gas", "execution reverted", "Not yours"} {
+		h, _ = simulateServer(t, `"result":{"outcome":"reverts","step":"execution","reason":"`+reason+`"}`)
+		has(t, visit(h, "/simulate?h="+sampled), "<p>The operation would be included")
+	}
 
 	// Without a signature no value is proposed for these fields.
 	for _, field := range []string{"verificationGasLimit", "preVerificationGas"} {
@@ -117,6 +121,13 @@ func TestSimulatePage(t *testing.T) {
 			t.Error("asks for a signature that is there")
 		}
 	}
+
+	// preVerificationGas is charged as it is given. One that is too low stands beside the least.
+	const least = `"changes":[],"gas":{"accountValidation":604200,"preVerification":92842}}`
+	h, _ = simulateServer(t, `"result":{"outcome":"accepted",`+least)
+	has(t, visit(h, "/simulate?h="+sampled), "<span data-tip=\"Charged in full\nSmallest accepted value at the minimum fees: 92,842\">Pre-verification</span>", `<td class="e">131,072</td>`)
+	h, _ = simulateServer(t, `"result":{"outcome":"rejected","step":"validation",`+least)
+	has(t, visit(h, "/simulate?h="+sampled), `<td class="e">92,842</td>`, `<span>131,072</span>`)
 
 	h, _ = simulateServer(t, `"result":{"outcome":"accepted","scheme":"ML-DSA-44","verifier":"0xdc1ccdcebaff06356563a85489f329dda01be18c",
 		"validationCalls":[{"to":"0x0000000000000000000000000000000000000001","name":"ecrecover"}]}`)
@@ -210,7 +221,7 @@ func TestSimulateCurl(t *testing.T) {
 	h, _ := simulateServer(t, `"result":{"outcome":"accepted","changes":[],"block":194959,"blockTime":1797512925,"prefund":"1"}`)
 	past, now := visit(h, "/simulate"), submit(h, url.Values{"op": {`{"sender":"0x12"}`}, "block": {"latest"}, "at": {"194959"}, "time": {"1797512925"}})
 	for _, page := range []string{past, now} {
-		has(t, page, "Simulate curl", "opermit_simulateUserOperation", "17 Dec 2026, 13:08:45 UTC", "Block 194,959, 17 Dec 13:08</option>")
+		has(t, page, "Simulate curl", "opermit_simulateUserOperation", "17 Dec 2026, 13:08:45 UTC", "Block 194,959, 17 Dec</option>")
 	}
 	if strings.Contains(past, "Send curl") || !strings.Contains(now, "Send curl") {
 		t.Error("Send curl belongs to an operation that the latest block accepts")

@@ -85,6 +85,8 @@ Version: viem@2.58.15`;
   const request = { method: 'eth_sendUserOperation', params: [op, a] };
   for (const text of [error, error.replaceAll('\n', '\r\n'), log, `op ${log} 1`, JSON.stringify(op, null, 2), `sent ${JSON.stringify(op, null, 2)}`])
     assert.deepEqual(find(text), op);
+  assert.deepEqual(find(log.replace('0n,', "BigNumber { _hex: '0x00', _isBigNumber: true },")), { ...op, nonce: '0x00' });
+  assert.deepEqual(find(JSON.stringify(op, null, 2).replace('"0x0",', '"0x0", // first')), op);
   assert.deepEqual(find(JSON.stringify(request)), request);
   assert.deepEqual(find(`RPC Request failed.\n\nURL: x\nRequest body: ${JSON.stringify(request)}\n\nDetails: no`), request);
   const packed = { sender: a, nonce, initCode: '0x', callData, accountGasLimits: '0x', signature };
@@ -95,6 +97,7 @@ Version: viem@2.58.15`;
   for (const [text, wrong] of [
     [log.replace("'0x5555'", "'0x5555'... 4838 more characters"), cut('signature')],
     [error.replace('0x1234', '0x12…'), cut('factoryData')],
+    [log.replace('0n', "BigNumber { _hex: '0x00… }"), cut('nonce')],
     [error.replace('0x1234', '0x123'), cut('factoryData')],
     [error.replace('0xb61d', '0xb6\n1d'), cut('callData')],
     [log.replace(`'${a}'`, "'0xabab'"), 'sender is not an address in the pasted text'],

@@ -19,7 +19,6 @@ func TestNamed(t *testing.T) {
 		"65 bytes":   {Kind: "Signature size", Text: "65 bytes", Note: "1 operation", Href: "/operations?size=65"},
 		"aa25":       {Kind: "Reason", Text: "AA25 Invalid nonce", Note: "3 operations", Href: "/operations?reason=AA25+invalid+nonce"},
 		"aa24":       {Kind: "Reason", Text: "AA24 signature error", Note: "1 operation", Href: "/operations?reason=AA24+signature+error"},
-		"aa25 invalid nonce: the next one with this key is 0x1": {Kind: "Reason", Text: "AA25 Invalid nonce", Note: "3 operations", Href: "/operations?reason=AA25+invalid+nonce"},
 		"0xa9059cbb": {Kind: "Function", Text: aa.Function("0xa9059cbb"), Note: "9 operations", Href: "/operations?call=0xa9059cbb", Code: true, Whole: true},
 		"mldsa44":    {Kind: "Scheme", Text: "ML-DSA-44", Href: "/operations?scheme=ML-DSA-44"},
 		"sphincs":    {Kind: "Scheme", Text: "SPHINCS+", Href: "/operations?scheme=SPHINCS%2B"},
@@ -41,6 +40,8 @@ func TestNamed(t *testing.T) {
 		"signature size":  {Kind: "Page", Text: "Validation gas by signature size", Href: "/validation", Whole: true},
 
 		"sponsorpaymaster 843e": {Kind: "Contract", Text: "SponsorPaymaster", Note: "0xfb18…843e", Href: "/address/0xfb18d10d985d634d2a539144eab7348ed030843e", Tail: "843e"},
+
+		"aa25 invalid nonce: the next one with this key is 0x1": {Kind: "Reason", Text: "AA25 Invalid nonce", Note: "3 operations", Href: "/operations?reason=AA25+invalid+nonce"},
 	} {
 		if got := named(typed, terms, reasons); len(got) == 0 || got[0] != want {
 			t.Errorf("%s: got %+v", typed, got)

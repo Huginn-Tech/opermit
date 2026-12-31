@@ -26,6 +26,7 @@ function operationIn(pasted) {
   };
   const isAddress = /^(sender|factory|paymaster)$/;
   const read = (name, value) => {
+    value = value.replace(/\/\/.*/, "").trim().replace(/^BigNumber \{ _hex: ("\w+"|'\w+'), .*/, "$1"); // a comment, and ethers 5
     const [, , hex, whole, part = "", gwei] = value.match(/^(["'`]?)(?:(0x[\da-f]*)|(\d{1,78})(?:n|(?:\.(\d{1,9}))?( gwei))?)\1,?$/i) ?? [];
     if (hex && (isAddress.test(name) ? hex.length != 42 : /Data$|signature/.test(name) && hex.length % 2)) return;
     return hex ?? (whole && "0x" + BigInt(whole + (gwei ? part.padEnd(9, "0") : "")).toString(16));
