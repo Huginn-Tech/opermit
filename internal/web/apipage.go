@@ -197,12 +197,13 @@ func apiGroups(bundler bool) []apiGroup {
 	return groups
 }
 
-// limits are what the bundler takes. The pages have no number of their own.
+// limits are what the bundler takes, and how many reads one client may run at
+// once. How many a second is for the proxy to limit, see docs/self-hosting.md.
 func limits() map[string]int {
 	return map[string]int{
 		"bytes": bundle.MaxOpSize, "validation": bundle.MaxValidationGas, "shared": sharedLimit, "transaction": bundle.MaxTransactionGas,
 		"sender": bundle.MaxPerSender, "entity": bundle.MaxPerEntity, "own": bundle.MaxOwn, "minutes": int(bundle.PoolLife.Minutes()),
-		"sends": clientBudget / sendCost, "estimates": clientBudget / estimateCost, "calls": maxCalls, "atOnce": clientCalls, "batch": maxBatch,
+		"sends": clientBudget / sendCost, "estimates": clientBudget / estimateCost, "calls": maxCalls, "atOnce": clientCalls, "batch": maxBatch, "reads": clientLoads,
 		"sponsored": bundle.SponsorOps, "clientSponsored": clientApprovals, "newAccounts": clientNewAccounts,
 		"approval": int(bundle.SponsorLife.Minutes()), "sponsoredGas": bundle.MaxSponsorGas, "key": account.PublicKeySize,
 	}

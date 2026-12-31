@@ -256,7 +256,7 @@ func TestActivityDraw(t *testing.T) {
 func TestRing(t *testing.T) {
 	got := drawRing(112, 12, "operations", []ringPart{{"Account", 240, "s1", "/operations?payer=account"}, {`<b>`, 107, "s2", ""}, {"Not charged", 30, "hol", ""}, {"Unknown", 0, "unk", ""}})
 	wellFormed(t, got)
-	if s := string(got); !strings.Contains(s, ">377<") || strings.Contains(s, "<b>\n") || strings.Count(s, "<circle") != 4 {
+	if s := string(got); !strings.Contains(s, ">377<") || strings.Contains(s, "<b>\n") || strings.Count(s, "<circle") != 4 || strings.Contains(s, "role=") {
 		t.Errorf("ring %s", s)
 	}
 	wellFormed(t, drawRing(112, 12, "operations", nil))

@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -150,14 +151,15 @@ func TestLanguages(t *testing.T) {
 	// What a run prints stands under it, and only the command is copied.
 	page := drawPage(t, "developers", true, p)
 	for _, command := range []string{"node first.mjs", "go run ."} {
+		hash := prints[command]
 		_, run, _ := strings.Cut(page, `<pre tabindex="0" translate="no">`+command+"</pre>")
 		run, _, _ = strings.Cut(run, "</div>")
-		if !strings.Contains(run, `data-copy="`+command+`"`) || !strings.Contains(run, `<a class="lk" href="/op/`+guided+`">https://example.org/op/`+guided+"</a>\ntrue</pre>") {
+		if !strings.Contains(run, `data-copy="`+command+`"`) || !strings.Contains(run, `<a class="lk" href="/op/`+hash+`">https://example.org/op/`+hash+"</a>\ntrue</pre>") {
 			t.Errorf("%s prints %s", command, run)
 		}
-	}
-	if n := strings.Count(page, guided); n != 4 {
-		t.Errorf("the example is %d times on the page", n)
+		if n := strings.Count(page, hash); n != 2 {
+			t.Errorf("the example of %s is %d times on the page", command, n)
+		}
 	}
 	// A key file signs alone only for an account with one key.
 	for signature, want := range map[string]string{
@@ -397,8 +399,11 @@ func TestGuideText(t *testing.T) {
 			t.Errorf("%s is not alone in its text", l.Name)
 		}
 	}
+	if markdown(page, "https://example.org/developers", "rust") != text {
+		t.Error("an unknown language changes the text")
+	}
 	for _, want := range []string{
-		"\n- Bundler RPC: https://example.org/rpc\n", "\n#### Program\n\n`first.mjs`\n\nSends a call", "\n```go\npackage main", "(https://example.org/try)",
+		"\n- Bundler RPC: https://example.org/rpc\n", "\n- EntryPoint v0.7: 0x0000000071727De22E5E9d8BAf0edAc6f37da032\n", "\n#### Program\n\n`first.mjs`\n\nSends a call", "\n```go\npackage main", "(https://example.org/try)",
 		"\n|---|---|---|---|\n| [LMS](https://example.org/operations?scheme=LMS) | Account code | 2,508 | 1,234,567 (5 to 9) |", "](https://example.org/developers#limits)",
 		"\n- Factory: [MLDSA44AccountFactory (0x",
 	} {
@@ -503,6 +508,41 @@ func TestKeyAPI(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/accounts/"+someone, nil))
 	if rec.Code != http.StatusTooManyRequests {
 		t.Errorf("the account over the budget: %d", rec.Code)
+	}
+}
+
+// What the page says under a comparison that was not made.
+func TestCompareTyped(t *testing.T) {
+	listener := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{"signs":true}`)) }))
+	defer listener.Close()
+	s := &server{bundler: newBundler(listener.URL)}
+	key := strings.Repeat(strings.Repeat("5a", 32)+"\n", 41)
+	ours := &accountCheck{Address: someone, Contract: &bundle.Contract{Key: someone}}
+	compare := func(asked string, c *accountCheck) string {
+		_, word := s.compareTyped(context.Background(), netip.Prefix{}, asked, c, key)
+		return word
+	}
+	for range clientBudget / estimateCost {
+		if word := compare(someone, ours); word != "" {
+			t.Fatal(word)
+		}
+	}
+	for _, c := range []struct {
+		asked string
+		check *accountCheck
+		want  string
+	}{
+		{"", nil, "Account address missing."},
+		{someone, nil, "The account was not checked."},
+		{someone, ours, "Too many requests. Try again in a minute."},
+	} {
+		if word := compare(c.asked, c.check); word != c.want {
+			t.Errorf("%q, %v: %q", c.asked, c.check != nil, word)
+		}
+	}
+	page := drawPage(t, "developers", true, developersPage{Limits: limits(), Asked: someone, KeyWord: "The account was not checked."})
+	if want := `action="/developers?account=` + someone + `#key"`; !strings.Contains(page, want) {
+		t.Errorf("the next comparison is without the account: no %s", want)
 	}
 }
 

@@ -21,7 +21,7 @@ true</pre>{{end}}</div></div>{{end}}
   {{template "needs" .Data.Needs}}
   {{else}}{{with .Data.Problem}}<div class="result" role="status">{{.}}</div>{{end}}
   <details class="asks"><summary>Requirements{{icon "next"}}</summary>{{template "needs" .Data.Needs}}</details>{{end}}
-  {{if and .Bundler (or .Data.KeyWord .Data.HasKey)}}<form class="ask" id="key" method="post" action="/developers{{if .Data.Check}}?account={{.Data.Check.Address}}{{end}}#key"><input name="key" class="mono" aria-label="ML-DSA-44 public key" placeholder="ML-DSA-44 public key, to compare with the key of the account" required pattern="\s*(0x)?[0-9a-fA-F]{2624}\s*" title="A public key is {{num (index $l "key")}} bytes in hex" spellcheck="false" autocomplete="off" maxlength="2700"><button class="btn">Compare</button></form>
+  {{if and .Bundler (or .Data.KeyWord .Data.HasKey)}}<form class="ask" id="key" method="post" action="/developers{{with .Data.Asked}}?account={{.}}{{end}}#key"><input name="key" class="mono" aria-label="ML-DSA-44 public key" placeholder="ML-DSA-44 public key, to compare with the key of the account" required pattern="(\s*0x)?(\s*[0-9a-fA-F]){2624}\s*" title="A public key is {{num (index $l "key")}} bytes in hex" spellcheck="false" autocomplete="off" maxlength="4000"><button class="btn">Compare</button></form>
   {{with .Data.KeyWord}}<div class="result" role="status"><span class="bad">{{.}}</span></div>{{end}}
   {{with .Data.Key}}<div class="result" role="status">{{if .Signs}}{{stat "success" "This key signs for the account"}}{{else}}{{mark ""}}<span>This key does not sign: {{.Reason}}.</span>{{end}}</div>{{end}}{{end}}
 </section>
@@ -64,7 +64,7 @@ true</pre>{{end}}</div></div>{{end}}
   {{with .Sponsorship}}<dl class="facts">
     <div><dt>Paymaster</dt><dd>{{address .Paymaster "paymaster" "copy"}}</dd></div>
     <div><dt>Remaining today</dt><dd><span>{{coin .Left}} <span class="dim">of {{coinText .Budget}}</span></span></dd></div>
-    <div><dt>Paymaster signature</dt><dd>Valid for {{index $l "approval"}} minutes</dd></div>
+    <div><dt>Paymaster signature</dt><dd>ECDSA, valid {{index $l "approval"}} minutes</dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Per account</dt><dd>{{index $l "sponsored"}} operations a day</dd></div>
@@ -85,15 +85,15 @@ true</pre>{{end}}</div></div>{{end}}
     <div><dt class="mono">maxPriorityFeePerGas</dt><dd>From {{$p.AtLeast .Fees.Tip}}{{with $own}} <span class="dim">{{.Fees.Tip}} wei when sponsored</span>{{end}}</dd></div>{{end}}
     <div><dt>Time in mempool</dt><dd>Up to {{index $l "minutes"}} minutes{{with .Data.Service}}{{if .Shows}} <span class="dim" data-tip="Median of {{num .Ops}} operations in the last 24 hours, from acceptance to a block">median: {{plural .Median "second"}}</span>{{end}}{{end}}</dd></div>
     <div><dt>Replacement</dt><dd>Both fees 10% higher{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim">not for sponsored</span>{{end}}{{end}}</dd></div>
-    <div><dt>Validation gas</dt><dd>Up to {{num (index $l "validation")}} <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
+    <div><dt>Validation gas</dt><dd><span data-tip="verificationGasLimit and paymasterVerificationGasLimit together">Up to {{num (index $l "validation")}}</span> <span class="dim" data-tip="Shared mempool&#10;verificationGasLimit and paymasterVerificationGasLimit each below {{num (index $l "shared")}}">ERC-7562: {{num (index $l "shared")}}</span></dd></div>
     <div><dt>Transaction gas</dt><dd>Up to {{num (index $l "transaction")}}</dd></div>
-    <div><dt>Operation size</dt><dd>Up to {{num (index $l "bytes")}} bytes <span class="dim" data-tip="Shared mempool&#10;Packed and ABI-encoded">ERC-7562: 8,192</span></dd></div>
+    <div><dt>Operation size</dt><dd><span data-tip="initCode, callData, paymasterAndData and signature">Up to {{num (index $l "bytes")}} bytes</span> <span class="dim" data-tip="Shared mempool&#10;Packed and ABI-encoded">ERC-7562: 8,192</span></dd></div>
   </dl>
   <dl class="facts">
     <div><dt>Per IP address</dt><dd>{{index $l "sends"}} sends or {{index $l "estimates"}} estimates a minute</dd></div>
     <div><dt>Concurrent calls</dt><dd>{{index $l "atOnce"}} per IP address</dd></div>
     <div><dt>JSON-RPC batch</dt><dd>{{index $l "calls"}} bundler calls, {{index $l "batch"}} reads</dd></div>
-    <div><dt>Reads per IP address</dt><dd>20 a second, 20 concurrent</dd></div>
+    <div><dt>Reads per IP address</dt><dd>20 a second, {{index $l "reads"}} concurrent</dd></div>
     <div><dt>Per account</dt><dd><span data-tip="Each with its own nonce key">{{index $l "sender"}} pending operations</span></dd></div>
     <div><dt>Factory, paymaster</dt><dd>{{index $l "entity"}} pending each{{with .Data.Bundler}}{{if .Sponsorship}} <span class="dim" data-tip="MLDSA44AccountFactory and SponsorPaymaster">Opermit's: {{index $l "own"}}</span>{{end}}{{end}}</dd></div>
     <div><dt>Validation rules</dt><dd><a class="lk" href="https://eips.ethereum.org/EIPS/eip-7562">ERC-7562</a></dd></div>

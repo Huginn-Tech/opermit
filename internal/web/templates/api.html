@@ -156,12 +156,16 @@
     <div><dt><code>call.count</code></dt><dd>Calls in a batch</dd></div>
     <div><dt><code>call.failed</code></dt><dd>Number of the call, from 1, at which a failed batch stopped</dd></div>
     <div><dt><code>call.main</code></dt><dd>Target of a batch's last call that is not a token approval, with its function in <code>call.selector</code></dd></div>
+    <div><dt><code>gasUsed</code></dt><dd>In <code>/bundles/{hash}</code>: gas of the bundle transaction</dd></div>
+    <div><dt><code>actualGasUsed</code></dt><dd>Gas the EntryPoint charged for the operation, pre-verification gas included</dd></div>
     <div><dt><code>factory</code></dt><dd>Contract that created the account in this operation</dd></div>
     <div><dt><code>failedOperation</code></dt><dd>Index of the operation that reverted the bundle</dd></div>
     <div><dt><code>tokenTransfers</code></dt><dd>In <code>/operations/{hash}</code>: ERC-20 and ERC-721, the first 25 of <code>tokenTransferCount</code>. <code>value</code> is in the smallest unit of the token</dd></div>
     <div><dt><code>keyLocation</code></dt><dd>In <code>/validation</code>: where the public key is, <code>call</code> or <code>stored</code></dd></div>
     <div><dt><code>medianVerifierGas</code></dt><dd>Median gas inside the verifier contract, <code>medianAccountGas</code> for the rest of validateUserOp</dd></div>
-    {{if .Bundler}}<div><dt><code>pool.state</code></dt><dd>State at the bundler while <code>operations</code> is empty: <code>pending</code>, <code>sent</code>, <code>included</code>, <code>failed</code> or <code>dropped</code></dd></div>
+    {{if .Bundler}}<div><dt><code>lastDay</code></dt><dd>In <code>/bundler</code>: operations it accepted in the last 24 hours that are in a block. Left out below 10</dd></div>
+    <div><dt><code>paused</code></dt><dd>In <code>/bundler</code>: the reason, only while no operations are taken</dd></div>
+    <div><dt><code>pool.state</code></dt><dd>State at the bundler while <code>operations</code> is empty: <code>pending</code>, <code>sent</code>, <code>included</code>, <code>failed</code> or <code>dropped</code></dd></div>
     <div><dt><code>pool.reason</code></dt><dd>Why it failed or was dropped</dd></div>{{end}}
   </dl></div>
 </section>

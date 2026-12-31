@@ -68,7 +68,8 @@
   }
   .ops tr:last-child { border-bottom: 0; }
   .ops td:nth-child(n) { display: none; width: auto; min-width: 0; height: 26px; padding: 0; border: 0; line-height: 26px; }
-  .ops td:is(.o-op, .o-sig, .o-age, .o-call, .o-status, .o-vgas, .empty):nth-child(n) { display: block; }
+  .ops th:nth-child(n) { display: none; } /* the heads that a screen reader gets are those of the cells */
+  .ops :is(th, td):is(.o-op, .o-sig, .o-age, .o-call, .o-status, .o-vgas, .empty):nth-child(n) { display: block; }
   .ops td .lk { padding-block: 0; }
   .ops .o-op { order: 1; }
   .ops .o-sig { flex: 1 1 0; order: 2; font-size: 13px; }
@@ -86,8 +87,8 @@
   .ops td.empty:nth-child(n) { flex-basis: 100%; height: auto; }
   .ops .o-vgas > .dim { display: none; } /* a dash alone says nothing */
   .ops .sig > :first-child:not(:has(+ .by > .lk))::after { content: " bytes"; color: var(--ink3); }
-  .near .ops td.o-block { display: block; order: 3; }
-  .near .ops td.o-age { display: none; }
+  .near .ops :is(th, td).o-block { display: block; order: 3; }
+  .near .ops :is(th, td).o-age { display: none; }
 
   /* a link of the footer has the width of its column and room for a thumb */
   .foot .wrap { gap: 14px; padding-bottom: 22px; }

@@ -133,7 +133,7 @@ func bundlerClient(fees, operation string) string {
 const bundler = createBundlerClient({
   account, client,
   transport: http('{endpoint}'),
-  paymaster: true,
+  paymaster: true, // without this line and the next, the account pays
   userOperation: { estimateFeesPerGas: ` + fees + ` },
 })
 const hash = await bundler.sendUserOperation({ ` + operation + ` })
@@ -244,18 +244,16 @@ type step struct {
 	Code string
 }
 
-// guided is an operation as the programs send it: a new ML-DSA-44 account calls
-// itself, and the paymaster pays.
-const guided = "0x96dd3e0e1eb4385de99ac3c30e82171bf5b965b84a9967d55d4cc550b827ee3d"
-
-// Prints is the operation in the output of a command, or empty. The programs in
-// TypeScript and in Go print the same: its address, and whether it succeeded.
-func (x step) Prints() string {
-	if x.Code == "node first.mjs" || x.Code == "go run ." {
-		return guided
-	}
-	return ""
+// prints is what a command writes: an operation as that program sends it. A new
+// ML-DSA-44 account calls itself, and the paymaster pays.
+var prints = map[string]string{
+	"node first.mjs": "0x96dd3e0e1eb4385de99ac3c30e82171bf5b965b84a9967d55d4cc550b827ee3d",
+	"go run .":       "0x6974313b5acaa3db862c349bb592aff1bb1d56d63ec84188b287e2386992b67a",
 }
+
+// Prints is the operation in the output of a command, or empty: its address,
+// and whether it succeeded.
+func (x step) Prints() string { return prints[x.Code] }
 
 func (p developersPage) Site() string { return strings.TrimSuffix(p.Endpoint, "/rpc") }
 

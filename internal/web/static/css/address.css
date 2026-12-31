@@ -23,7 +23,7 @@
 /* a phone has no heads: only another sender is named, with what it is */
 @media (max-width: 767px) {
   .keys .o-status:has(a)::before { content: "Sent by "; color: var(--ink3); }
-  .ops.keys td.o-status:not(:has(a)) { display: none; }
+  .ops.keys td.o-status:not(:has(a)) { position: absolute; clip-path: inset(50%); }
 }
 
 /* The row of cards stands on lines of 42 px: a fact, the head of a table, one
@@ -120,7 +120,8 @@ a.give:hover { color: var(--link); }
   .siz.wide :is(thead, tbody) { display: block; }
   .siz.wide tr { display: grid; grid-template-columns: minmax(0, 1fr) 98px 74px; }
   .siz.wide :is(th, td):nth-child(n) { width: auto; }
-  .siz.wide :is(th:nth-child(2), th:nth-child(3), td:nth-child(3)) { display: none; }
+  .siz.wide :is(th, td):nth-child(3) { display: none; }
+  .siz.wide th:nth-child(2) { position: absolute; clip-path: inset(50%); } /* its cell has a line of its own */
   .siz.wide .opt { position: static; clip-path: none; }
   .siz.wide th:nth-child(n) { padding-top: 12px; }
   .siz.wide tbody tr { padding-block: 5px; }

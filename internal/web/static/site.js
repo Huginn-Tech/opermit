@@ -141,7 +141,20 @@ document.addEventListener("pointerover", (e) => {
   tipTimer = setTimeout(() => el.isConnected && showTip(el, said(el), el.closest("[data-tips]") ? undefined : e.clientX), wait);
 });
 root.addEventListener("pointerleave", hideTip);
-document.addEventListener("pointerdown", (e) => { touch = e.pointerType == "touch"; });
+let beside = false; // a finger has no Escape: a press beside the open menu or search only closes them
+document.addEventListener("pointerdown", (e) => {
+  touch = e.pointerType == "touch";
+  beside = touch && !!get(".top.menu, .seek, #sug:not([hidden])") && !e.target.closest(".top, .find");
+});
+document.addEventListener("pointercancel", () => { beside = false; }); // the finger moved the page
+document.addEventListener("click", (e) => {
+  if (!beside) return;
+  beside = false;
+  e.preventDefault();
+  e.stopPropagation();
+  openMenu(false);
+  if (list) closeSearch();
+}, true);
 document.addEventListener("focusin", (e) => {
   const el = e.target.closest("[data-tip]");
   if (!el || !e.target.matches(":focus-visible")) return;
@@ -237,7 +250,7 @@ function showMatches(nodes) {
   field.setAttribute("aria-expanded", !list.hidden);
   const options = all("[role=option]", list);
   options.forEach((a, i) => { a.id = "match-" + i; a.tabIndex = -1; });
-  if (!list.hidden) say(options.length ? options.length + (options.length > 1 ? " matches" : " match") : list.textContent);
+  if (!list.hidden) say(options.length ? options.length + (options.length > 1 ? " matches" : " match") : list.innerText);
   mark(-1);
 }
 

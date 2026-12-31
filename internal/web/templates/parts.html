@@ -94,7 +94,7 @@ Block {{num .Block}}{{end}}"{{with .Tail}} data-tail="{{.}}"{{end}}>{{ago .Time}
 
 {{define "network"}}<dl class="network">
   <div><dt>Bundler RPC</dt><dd><span class="mono">{{slice .Base 8}}/rpc</span>{{copy (print .Base "/rpc") "bundler RPC URL"}}</dd></div>
-  <div><dt>EntryPoint v0.7</dt><dd><span class="mono wide">0x0000000071727De22E5E9d8BAf0edAc6f37da032</span><span class="mono tight" aria-hidden="true">0x0000…a032</span>{{copy "0x0000000071727De22E5E9d8BAf0edAc6f37da032" "EntryPoint address"}}</dd></div>
+  <div><dt>EntryPoint v0.7</dt><dd><span class="mono wide">0x0000000071727De22E5E9d8BAf0edAc6f37da032</span><span class="mono tight">0x0000…a032</span>{{copy "0x0000000071727De22E5E9d8BAf0edAc6f37da032" "EntryPoint address"}}</dd></div>
   <div><dt>Chain ID</dt><dd><span class="mono">19480</span>{{copy "19480" "chain ID"}}</dd></div>
 </dl>{{end}}
 

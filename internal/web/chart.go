@@ -83,10 +83,10 @@ type ringPart struct {
 
 // drawRing draws the parts of a total as arcs, with a legend beside them.
 func drawRing(size, width int, label string, parts []ringPart) template.HTML {
-	counts, names := make([]int, len(parts)), make([]string, len(parts))
+	counts := make([]int, len(parts))
 	total := 0
 	for i, p := range parts {
-		counts[i], names[i] = p.N, p.Name+" "+num(p.N)
+		counts[i] = p.N
 		total += p.N
 	}
 	const gap = 2.5
@@ -94,8 +94,8 @@ func drawRing(size, width int, label string, parts []ringPart) template.HTML {
 	lengths, percent := arcs(counts, 2*math.Pi*radius, gap), shares(counts)
 
 	var b strings.Builder
-	fmt.Fprintf(&b, `<div class="ring"><svg width="%d" height="%[1]d" role="img" aria-label="%s" data-tips><g aria-hidden="true" transform="rotate(-90 %s %[3]s)">`,
-		size, escaped(strings.Join(names, ", ")), px(middle))
+	fmt.Fprintf(&b, `<div class="ring"><svg width="%d" height="%[1]d" data-tips><g aria-hidden="true" transform="rotate(-90 %s %[2]s)">`,
+		size, px(middle))
 	circle := func(class string, width, length, at float64, tip string) {
 		fmt.Fprintf(&b, `<circle class="%s" cx="%s" cy="%[2]s" r="%s" stroke-width="%s" stroke-dasharray="%s 9999" stroke-dashoffset="%s"%s/>`,
 			escaped(class), px(middle), px(radius), px(width), px(length), px(-at), tip)

@@ -95,7 +95,7 @@ func (s *server) developers(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		r.Body = http.MaxBytesReader(w, r.Body, 2*maxKeyBody)
-		p.Key, p.KeyWord = s.compareTyped(ctx, clientOf(r), p.Check, r.PostFormValue("key"))
+		p.Key, p.KeyWord = s.compareTyped(ctx, clientOf(r), p.Asked, p.Check, r.PostFormValue("key"))
 	}
 	s.render(w, r, http.StatusOK, "developers", page{
 		Title: "Developers · Opermit", Heading: "Developers", Menu: "Developers", Tab: "Guide", Bare: true, Status: status, Data: p,
@@ -787,18 +787,23 @@ func (s *server) compareKey(ctx context.Context, client netip.Prefix, a string, 
 	return k, nil
 }
 
-func (s *server) compareTyped(ctx context.Context, client netip.Prefix, c *accountCheck, typed string) (*bundle.KeyCheck, string) {
+func (s *server) compareTyped(ctx context.Context, client netip.Prefix, asked string, c *accountCheck, typed string) (*bundle.KeyCheck, string) {
 	key, wrong := readKey(typed)
 	switch {
 	case wrong != "":
 		return nil, wrong
-	case c == nil:
+	case asked == "":
 		return nil, "Account address missing."
+	case c == nil:
+		return nil, "The account was not checked."
 	case c.Contract == nil || c.Contract.Key == "":
 		return nil, "This account has no ML-DSA-44 key contract."
 	}
 	k, err := s.compareKey(ctx, client, c.Address, key)
-	if err != nil {
+	var busy *aa.Rejection
+	if errors.As(err, &busy) {
+		return nil, "Too many requests. Try again in a minute."
+	} else if err != nil {
 		return nil, "No response. Try again shortly."
 	}
 	return k, ""

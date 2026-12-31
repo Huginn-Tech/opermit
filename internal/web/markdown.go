@@ -14,7 +14,7 @@ import (
 // it says what the page says.
 
 // guideText serves the guide as text, with ?account= for that account and with
-// ?language= in one language only.
+// ?language= in one language only, if the page has it.
 func (s *server) guideText(w http.ResponseWriter, r *http.Request) {
 	page := &recorder{header: http.Header{}, code: http.StatusOK}
 	s.developers(page, r)
@@ -55,6 +55,9 @@ func (s *server) llms(w http.ResponseWriter, r *http.Request) {
 // for a visitor of the page: buttons, forms and drawings.
 func markdown(page, address, language string) string {
 	_, body, _ := strings.Cut(page, `<div class="body">`)
+	if !strings.Contains(body, `<div class="`+escaped(language)+`" role="group"`) {
+		language = ""
+	}
 	m := marker{Decoder: xml.NewDecoder(strings.NewReader(body)), language: language}
 	m.Strict, m.AutoClose, m.Entity = false, xml.HTMLAutoClose, xml.HTMLEntity
 	if m.address, _ = url.Parse(address); m.address == nil { // the Host of the request was no host
@@ -129,7 +132,7 @@ func (m *marker) element(x xml.StartElement) string {
 	}
 	is := func(class string) bool { return slices.Contains(strings.Fields(has["class"]), class) }
 	group := has["role"] == "group"
-	if slices.Contains([]string{"svg", "button", "form", "label"}, tag) || has["aria-hidden"] == "true" || is("tries") || is("t-bar") ||
+	if slices.Contains([]string{"svg", "button", "form", "label"}, tag) || has["aria-hidden"] == "true" || is("tries") || is("tight") || is("t-bar") ||
 		group && m.language != "" && !is(m.language) {
 		m.Skip()
 		return ""

@@ -216,11 +216,12 @@
     border-bottom: 1px solid var(--line);
   }
   .list table:not(.ops) tr:last-child { border-bottom: 0; }
+  .list table:not(.ops) th { display: none; }
   .list table:not(.ops) td { display: none; width: auto; height: auto; min-height: 26px; padding: 0; border: 0; line-height: 26px; }
   .list table:not(.ops) .stat { height: 26px; }
   .list table:not(.ops) td.empty { display: block; grid-column: 1 / -1; padding: 17px 0 21px; }
 
-  .list .ranks td:is(.c-name, .c-ops, .c-last, .c-sig, .c-gas) { display: block; }
+  .list .ranks :is(th, td):is(.c-name, .c-ops, .c-last, .c-sig, .c-gas) { display: block; }
   .ranks:nth-child(n) .c-name, .accounts:nth-child(n) .c-name { width: auto; }
   .ranks .c-name { grid-column: 1 / -1; min-width: 0; }
   .ranks td.c-ops { text-align: left; }
@@ -230,8 +231,8 @@
   .ranks .c-gas { order: 3; }
   .ranks .vgas { min-width: 0; margin-left: 0; }
   /* the third line of the others: two values of their columns, by name */
-  .list .entrypoints td:is(.c-version, .c-median), .list .paymasters td:is(.c-accounts, .c-fees),
-  .list .bundlers td:is(.c-accounts, .c-point), .list .factories td:is(.c-point, .c-first) { display: block; height: 26px; }
+  .list .entrypoints :is(th, td):is(.c-version, .c-median), .list .paymasters :is(th, td):is(.c-accounts, .c-fees),
+  .list .bundlers :is(th, td):is(.c-accounts, .c-point), .list .factories :is(th, td):is(.c-point, .c-first) { display: block; height: 26px; }
   .ranks td:is(.c-version, .c-accounts), .factories td.c-point { order: 2; text-align: left; }
   .ranks td:is(.c-median, .c-fees, .c-first), .bundlers td.c-point { order: 3; text-align: right; }
   .ranks td:is(.c-version, .c-accounts, .c-median, .c-fees, .c-first)::before { color: var(--ink3); }
@@ -242,12 +243,12 @@
   .ranks td.c-fees:has(.coin)::after { content: " QMS"; font-size: 12px; color: var(--ink3); }
   .ranks td.c-first::before { content: "First "; }
 
-  .list .blocks-list td:is(.c-block, .c-op, .c-status, .c-age) { display: block; }
+  .list .blocks-list :is(th, td):is(.c-block, .c-op, .c-status, .c-age) { display: block; }
   .blocks-list .c-age { order: 1; }
   .blocks-list .c-status { order: 2; }
   .blocks-list .c-op { order: 3; }
 
-  .list .reasons td:is(.c-reason, .c-meaning, .c-status, .c-ops, .c-last) { display: block; }
+  .list .reasons :is(th, td):is(.c-reason, .c-meaning, .c-status, .c-ops, .c-last) { display: block; }
   .reasons .c-ops { order: 1; }
   .reasons td.c-ops::before { content: "Operations "; font-weight: 400; color: var(--ink3); }
   .reasons .c-meaning { order: 2; grid-column: 1 / -1; }
