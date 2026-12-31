@@ -17,15 +17,19 @@ const all = (selector, from = document) =>
 function readTheme() {
   let theme;
   try { theme = localStorage.theme; } catch {}
-  if (theme == "light") root.dataset.theme = theme;
-  else delete root.dataset.theme;
+  showTheme(theme == "light");
 }
 
 function switchTheme() {
-  const theme = root.dataset.theme ? "" : "light";
-  try { localStorage.theme = theme; } catch {}
-  if (theme) root.dataset.theme = theme;
+  const light = !root.dataset.theme;
+  try { localStorage.theme = light ? "light" : ""; } catch {}
+  showTheme(light);
+}
+
+function showTheme(light) {
+  if (light) root.dataset.theme = "light";
   else delete root.dataset.theme;
+  get("meta[name=theme-color]").content = light ? "#0b3b2b" : "#0c2a1f"; // --bar, for the browser's own
 }
 
 readTheme();

@@ -113,6 +113,7 @@
 .dev .about dl div { display: grid; grid-template-columns: 118px minmax(0, 1fr); gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--line); }
 .dev .about dl div:last-child { border: 0; }
 .dev .about dd { color: var(--ink2); }
+.dev :is(.about, .step) :is(p, dd) .lk, .dev .keys dd .lk { font-weight: 500; }
 
 .dev .run {
   padding: 0 10px;
@@ -268,14 +269,20 @@
   .dev .method summary p { grid-row: 2; }
   .dev .method summary svg { grid-area: 1 / 2 / 3; }
   .dev .code pre { max-height: 240px; }
+  .dev .strip:has(.note) { gap: 5px; } /* one line from 375 px on */
+  .dev .strip .note { line-height: 16px; text-align: right; text-wrap: balance; }
+  .dev .strip .note .lk { white-space: nowrap; }
   .dev .codes { grid-template-columns: minmax(0, 1fr); }
   .dev .codes dl { columns: 1; }
 
-  .dev .tries { flex-wrap: wrap; gap: 2px 16px; width: 100%; }
+  .dev .tries { flex-wrap: wrap; gap: 12px 16px; width: 100%; overflow: visible; }
+  .dev .tries .lk { position: relative; }
+  .dev .tries .lk::after { position: absolute; inset: -6px -8px; content: ""; }
   .dev .step { grid-template-columns: minmax(0, 1fr); }
   .dev .step h3 { margin-top: 0; }
   .dev .step + .step { margin-top: 16px; }
   .dev .langs pre { max-height: 300px; }
+  .dev .langs > .typescript pre { max-height: 485px; }
   .dev .result { flex-wrap: wrap; gap: 4px 12px; padding-block: 9px; }
   .dev .ask .btn { width: 84px; }
   .dev .needs > div { grid-template-columns: 110px minmax(0, 1fr); }

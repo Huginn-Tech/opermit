@@ -468,7 +468,7 @@ kbd {
 .foot .brand { display: inline-block; margin-block: 3px 8px; color: var(--brand); line-height: 0; }
 .foot .bead { fill: var(--bead); }
 .foot p { line-height: 20px; color: var(--ink3); }
-.foot p a { color: var(--ink2); }
+.foot p a { color: var(--ink2); font-weight: 500; }
 .foot ul { display: flex; gap: 0 clamp(20px, 7vw, 72px); }
 .foot li { display: grid; justify-items: start; align-content: start; }
 .foot h2 { margin-bottom: 6px; font: 500 12px/20px var(--sans); color: var(--ink3); }
@@ -524,7 +524,8 @@ kbd {
   .seek .band:not(.bare) .wrap { min-height: 92px; } /* the field is out of it */
 }
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { animation: none !important; }
+  /* the tone of what is new is no motion */
+  :not(.fresh, .grew), .stack .fresh, ::before, ::after { animation: none !important; }
 }
 
 /* what does nothing without the script is not shown without it */
@@ -547,7 +548,10 @@ html:not(.js) :is(.theme, .look, .burger, .find kbd, [data-copy], .pic, .drawn .
 
 @media print {
   :root, [data-theme] { color-scheme: light; }
-  .top, .find, .foot, .more, .acts, .btn, [data-copy] { display: none !important; }
+  .top, .find, .foot, .more, .acts, .btn { display: none !important; }
+  [data-copy] { visibility: hidden; }
   .band { background: none; color: var(--ink); }
-  .od, .bar, .track, .sq { print-color-adjust: exact; }
+  .od, .bar, .track, .cols, .sq, .blocks, .ring, .median, .range, .key .limit, tr.current { print-color-adjust: exact; }
+  .tw { overflow: visible; }
+  tr, .figs > div, .flow, .ring, .even { break-inside: avoid; }
 }

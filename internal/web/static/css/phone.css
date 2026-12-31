@@ -8,7 +8,9 @@
   .look { margin-right: 0; }
   td.e > .lk, .copy { position: relative; }
   :is(.sort, td.e > .lk)::after { position: absolute; inset: -9px; content: ""; } /* room for a finger */
-  .sec:not(.tabs) > .lk::after { position: absolute; inset: -12px -10px; content: ""; }
+  #all .lk { position: relative; }
+  .sec:not(.tabs) > .lk::after, #all .lk::after { position: absolute; inset: -12px -10px; content: ""; }
+  .ways .lk:not(:focus-visible) { padding-block: 14px 6px; } /* in a sentence, where a ::after would move the comma */
   .copy::after { position: absolute; inset: -7px -5px -7px -2px; content: ""; }
   td :is(a, button):focus-visible { padding-block: 0; } /* a row is as low as its ring */
   .top :is(.burger, .look) { position: relative; }
@@ -48,6 +50,7 @@
   .figs > div:is(.wide, :last-child:nth-child(odd)) { grid-column: span 2; }
   .fig { flex-wrap: wrap; row-gap: 0; }
   .fig.word { font-size: 14px; }
+  .blocks { gap: 6px; width: calc(round(down, 100cqw + 6px, 24px) - 6px); }
   .fig:not(.word) .wei { font-size: 16px; }
   .fig.word .wei { font-size: 13px; }
 
@@ -69,6 +72,7 @@
   .ops td .lk { padding-block: 0; }
   .ops .o-op { order: 1; }
   .ops .o-sig { flex: 1 1 0; order: 2; font-size: 13px; }
+  tr[data-go] .by a { pointer-events: none; } /* a filter has the schemes, and a press here is for the row */
   .ops .o-age { order: 3; }
   .ops .o-call { flex: 0 0 100%; order: 4; }
   .ops .o-status { flex: 1 1 0; order: 5; }
@@ -120,6 +124,7 @@
 
 /* the counts of four outcomes, with five digits each */
 @media (max-width: 429px) {
+  .ops .o-call .cut > .mono { font-size: 12px; } /* "UniswapV2Router02" is whole at 390 px */
   .filters .seg .widest { justify-items: center; }
   .filters .seg a { flex-direction: column; gap: 0; height: 44px; padding-inline: 5px; font-size: 12px; line-height: 17px; }
 }
@@ -132,6 +137,7 @@
 }
 @media (max-width: 343px) {
   .ops .by .also { position: absolute; clip-path: inset(50%); }
+  .transfers tr { grid-template-columns: minmax(0, 139fr) minmax(0, 121fr); column-gap: 6px; }
 }
 @media (max-width: 429px) {
   .near .sig > :first-child:has(+ .by .also) { position: absolute; clip-path: inset(50%); }

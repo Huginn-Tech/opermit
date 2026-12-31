@@ -151,6 +151,7 @@ html:not(.js) .picture { display: none; }
 .checked small { display: block; font-size: 12px; line-height: 15px; color: var(--ink3); }
 .checked small .mono { font-size: 11px; } /* "ML-DSA-44, p256verify, sha256" ends before the next column */
 .checked.marked small { padding-left: 24px; }
+.checked small .lk { font-weight: 500; }
 .checked .lk { padding-block: 0; } /* else the lower link lies over the upper one */
 .sizes td:is(:nth-child(6), :nth-child(7)) { color: var(--ink2); }
 
