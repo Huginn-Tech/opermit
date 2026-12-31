@@ -85,6 +85,7 @@ for case in xml.parse(sys.argv[1]).iter("testcase"):
     if kind == 1:
         failed.append(case.get("name"))
 total = [sum(r[i] for r in groups.values()) for i in range(3)]
+print(f"::notice title=Bundler tests::{total[0]} passed, {total[1]} failed", file=sys.stderr) # the summary is for signed-in readers
 print("## ERC-4337 bundler tests, EntryPoint v0.7\n")
 print(f"{total[0]} passed, {total[1]} failed, {total[2]} skipped by the suite, {len(sys.argv) - 2} left out\n")
 print("| Test | Passed | Failed | Skipped |\n|---|---|---|---|")
