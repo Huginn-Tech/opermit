@@ -234,6 +234,12 @@
   .try .wallets { width: min(300px, 100vw - 54px); max-height: 226px; }
   .try .wallets button { height: 44px; }
 
+  /* more room for a finger */
+  .try .both .says a[href^="/op/"], .try .both .steps li a { position: relative; }
+  .try .both .says a[href^="/op/"]::after { position: absolute; inset: -12px -8px -2px; content: ""; }
+  .try .both .steps li > span:has(a) { margin-block: -11px; padding-block: 11px; }
+  .try .both .steps li a::after { position: absolute; inset: -11px -8px; content: ""; }
+
   .try .both .steps { display: flex; flex-direction: column; }
   .try .both .steps .drawn { order: 1; height: 130px; padding-top: 12px; border-top: 1px solid var(--line); }
   .try .both .steps .sign { height: 104px; }

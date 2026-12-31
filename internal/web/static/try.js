@@ -41,9 +41,10 @@ const fine = matchMedia("(pointer: fine)");
 // A browser inside another app, such as X, downloads nothing: a link to a file does
 // nothing there, or opens the file in place of this page. The key file goes to the
 // share sheet instead, which can save it, or to the clipboard where there is none.
-// Most of them name no browser version, or write their own name behind that of Safari. Telegram calls itself Safari on iOS, where the
-// message handlers give it away, and Chrome on Android, where the engine of an app has
-// no Web Share: it adds share functions itself, which save nothing.
+// Most of them name no browser version, or write their own name behind that of Safari.
+// Telegram calls itself Safari on iOS, where the message handlers give it away, and
+// Chrome on Android, where the engine of an app has no Web Share: it adds share
+// functions itself, which save nothing.
 const agent = navigator.userAgent;
 let shares = false;
 try { shares = "canShare" in Navigator.prototype && navigator.canShare({ files: [keyFile("{}", "key.json")] }); } catch {}
@@ -157,7 +158,7 @@ function show() {
   for (const id of ["file", "next", "replace", "wallet"]) at(id).classList.toggle("main", id == main);
   at("next").setAttribute("aria-disabled", asking != "next" && (!!busy || lost()));
   at("replace").setAttribute("aria-disabled", asking != "replace" && (!!busy || !ready || lost()));
-  at("file").setAttribute("aria-disabled", !file && !!busy || runs);
+  at("file").setAttribute("aria-disabled", busy == "read" || !file && !!busy || runs);
   create.text = (file || create.op ? second : wallet && !wallet.silent) ? "Stores both keys and creates the account. The wallet approves once." : create.first;
   replace.text = hybrid() ? `The address and the wallet stay. A new key file is ${copy ? "copied" : inApp ? "saved" : "downloaded"}, and the wallet approves twice.` : replace.first;
   if (!create.began && !create.op) label("create", 1);
@@ -366,6 +367,7 @@ function rest(kind, id, { says, press, value, retry = () => run(kind) }) {
   const card = cards[kind];
   Object.assign(card.steps[id], { state: "wait", value, time: "" });
   Object.assign(card, { says, press, retry });
+  if (press == "Approve") turn(kind == "replace" ? "replace" : "next"); // a double tap is not meant for what the button says now
   busy = "";
   show();
   say(says.textContent ?? says);
@@ -725,6 +727,7 @@ function use(id, by = verifier) {
 async function look() {
   const { getAddress } = await start();
   const [signer, epoch] = await Promise.all([view(address, "0x238ac933"), view(address, "0x900cf0cf")]);
+  if (exists && (signer.length == 2 || Number(epoch) + 1 < number)) throw new Refusal("Not up to date", "The chain data is not up to date.", true);
   exists = signer.length > 2;
   if (!exists) return;
   number = Number(epoch) + 1;
@@ -901,7 +904,7 @@ async function run(kind, plainly = false) {
     const { account, ...op } = request;
     ms = performance.now();
     op.signature = await (by ? ask(card, id, () => account.signUserOperation(request)) : account.signUserOperation(request));
-    if (by && Date.now() - card.kept.at >= fresh) throw new Halt("The sponsorship ran out in the meantime. " + nothing[kind]);
+    if (by && Date.now() - card.kept.at >= fresh) throw new Halt("The sponsorship ran out in the meantime. " + nothing[kind], "Try again", "Approved too late");
     ms = performance.now() - ms;
     card.sent = { ...op, entryPointAddress: account.entryPoint.address };
     Object.assign(card, { kept: null, asks: null });
@@ -975,11 +978,14 @@ async function api(path) {
 // follow asks for an operation until it is final or given up.
 async function follow(kind) {
   const card = cards[kind], id = card.hash;
+  let looked = Date.now();
   while (card.hash == id) {
     await sleep(card.op ? 3000 : 1500);
-    let found = {};
-    try { found = await api("operations/" + id); } catch {} // asked again
+    let found;
+    try { found = await api("operations/" + id); } catch { continue; } // asked again
     if (card.hash != id) return;
+    if (Date.now() - looked > 15000) card.began = 0; // asleep or without an answer: nobody saw how long it took
+    looked = Date.now();
     const op = found.operations?.[0], gone = /dropped|failed/.test(found.pool?.state);
     if (op && !card.op) {
       card.op = op;
@@ -998,13 +1004,13 @@ async function follow(kind) {
     }
     if (card.op && op?.finalized) {
       done(card, "final", upTo(op));
-      const held = await holdings(op);
+      const took = Date.now() - card.began, held = await holdings(op);
       if (card.hash != id) return;
-      if (!card.began) { // sent before this page was opened
+      if (!card.began) { // sent before this page was opened, or not watched
         card.steps.final.time = "";
         return show();
       }
-      card.says = ended(kind, "Finalized", Date.now() - card.began, held);
+      card.says = ended(kind, "Finalized", took, held);
       show();
       return say(card.says);
     }
@@ -1044,13 +1050,14 @@ function included(kind, op) {
   measure(kind, op.actualGasUsed);
   if (kind == "call") called = true;
   holdings(op).then((held) => { // and again when it is final
-    if (card.op != op || card.steps.final.state == "ok") return;
+    if (!card.began || card.op != op || card.steps.final.state == "ok") return;
     card.says = ended(kind, "Included", took, held);
     show();
   });
   if (op.blockNumber > state.head) poll(); // so that the latest block is not an earlier one
   busy = "";
   done(card, "include", inBlock(op));
+  if (!card.began) card.steps.include.time = "";
   begin(card, "final");
   say(`${{ create: "Account created", call: "Call included", replace: "Key replaced" }[kind]} in block ${num(op.blockNumber)}`);
 }
@@ -1061,7 +1068,7 @@ function refused(kind, op) {
   card.retry = () => run(kind);
   const took = Date.now() - card.steps.include.since;
   stop(kind, "include", { word: "", says: `${op.outcome == "failed" ? "Failed" : "Bundle reverted"}${op.reason ? ": " + op.reason : ""}.` }, kind == "call" ? "The call had no effect." : undefined);
-  Object.assign(card.steps.include, { value: inBlock(op), time: time(took) });
+  Object.assign(card.steps.include, { value: inBlock(op), time: card.began ? time(took) : "" });
   show();
 }
 
@@ -1116,6 +1123,7 @@ async function recall(nonce) {
     if (kind == "replace") by--;
     latest[kind] ||= { o, by: kind == "create" ? 1 : by }; // a recovery replaces the key as well, and is not in this list
   }
+  if (by < 1) throw new Error("the node is behind"); // it does not know the last replacement yet
   for (const last of Object.values(latest)) last.o = (await api("operations/" + last.o.userOpHash)).operations[0];
   for (const card of Object.values(cards)) if (!card.op) clear(card); // not before all of it is here
   for (const [kind, { o, by }] of Object.entries(latest)) present(kind, o, by);
@@ -1124,7 +1132,7 @@ async function recall(nonce) {
 }
 
 function present(kind, op, by) {
-  const card = cards[kind], { steps } = card;
+  const card = cards[kind], { steps } = card, since = card.hash == op.userOpHash && steps.final.since; // it is followed already
   clear(card);
   Object.assign(card, { hash: op.userOpHash, op, badge: "success" });
   label(kind, by);
@@ -1140,7 +1148,8 @@ function present(kind, op, by) {
   if (op.finalized) steps.final.value = upTo(op);
   else {
     begin(card, "final");
-    follow(kind);
+    if (since) steps.final.since = since;
+    else follow(kind);
   }
 }
 
@@ -1245,6 +1254,10 @@ async function read(chosen) {
       await name(of.account);
     }
     await visit();
+    if (!exists && of.factoryData?.slice(74, 138).toLowerCase() != id.slice(2)) { // the first key creates the account
+      held.delete(id);
+      return tell("This account does not exist yet. Open the file of key 1 to create it.", true);
+    }
     if (!exists) { // it was saved before the account was created
       use(id);
       second = of.ecdsa ? m.getAddress(of.ecdsa) : "";
@@ -1257,7 +1270,7 @@ async function read(chosen) {
           : "Accounts with a wallet and a recovery key cannot be opened here.", true);
       }
     } else if (hash != id && !file) return of.epoch == number ? tell(`Key ${number + 1} is not in use yet. Open the file of key ${number}, or this one after the replacement.`)
-      : tell(`This file holds another key. Open the file of key ${number}.`, true);
+      : tell(`This file holds another key. ${chosen.name.includes(`-key-${number}-`) ? `Key ${number} is in ${fileName(number, hash)}.` : `Open the file of key ${number}.`}`, true);
     tell("");
     say(`Account ${short(address)}, key ${number} opened`);
     seek();
@@ -1274,6 +1287,31 @@ async function read(chosen) {
 async function visit() {
   await look();
   if (exists) await recall();
+}
+
+// come shows it on a page that has no key of it.
+let ops = 0; // how many operations the chain had then
+async function come(named) {
+  busy = "read";
+  try {
+    await named;
+    ops = state.ops;
+    await visit();
+    tell(exists ? `The private key is not in this page. Open the file of key ${number}.` : "This account does not exist yet. Open its key file to create it.");
+  } finally {
+    busy = "";
+    show();
+  }
+}
+
+// news does so again when the account has an operation that is not on the page: sent
+// before a reload, or from another tab. A page that holds a key is left alone.
+const looks = () => address && !busy && !held.size && !wallet;
+async function news() {
+  ops = state.ops;
+  const { operations: [last] } = await api(`operations?sender=${address.toLowerCase()}&outcome=success&limit=1`);
+  if (last && looks() && !Object.values(cards).some((card) => card.hash == last.userOpHash)) await come();
+  if (last && !exists) throw new Error("the node is behind");
 }
 
 // The buttons
@@ -1295,7 +1333,8 @@ at("replace").addEventListener("click", () => {
   run("replace");
 });
 at("file").addEventListener("click", () => {
-  if (at("file").ariaDisabled == "true") return;
+  if (at("file").ariaDisabled == "true" || twice("file")) return;
+  turn("file");
   if (file) save();
   else at("pick").click();
 });
@@ -1348,31 +1387,30 @@ list.addEventListener("keydown", (e) => {
 });
 list.addEventListener("focusout", (e) => { if (!list.parentElement.contains(e.relatedTarget)) shut(); });
 list.parentElement.addEventListener("mousedown", (e) => e.preventDefault()); // a press there moves no focus, which would close the list first
-at("pick").addEventListener("change", (e) => {
-  if (e.target.files[0] && !file && !busy) read(e.target.files[0]);
+at("pick").addEventListener("change", async (e) => {
+  const [chosen] = e.target.files;
   e.target.value = "";
+  while (busy == "read") await sleep(100); // the account has news just now
+  if (chosen && !file && !busy) read(chosen);
 });
 addEventListener("keydown", (e) => { // a held key is one press
   if (e.repeat && e.key == "Enter" && e.target.matches?.("button")) e.preventDefault();
 });
 all("[data-tab]").forEach((tab) => tab.addEventListener("click", () => open(tab.dataset.tab)));
 addEventListener("beforeunload", (e) => {
-  if ([...held.keys()].some((id) => !saved.has(id))) e.preventDefault();
+  if ([...held].some(([id, of]) => !saved.has(id) && (of.epoch || 0) + 1 >= number)) e.preventDefault(); // not for a key that was replaced
+});
+// A link or a bookmark of an account, opened in this tab, changes only the address.
+addEventListener("hashchange", () => {
+  if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) location.reload();
+  else if (address) history.replaceState(null, "", "#" + address); // after Skip to content
 });
 
 Object.values(cards).forEach(clear);
 setInterval(() => {
   if (document.hidden) return;
-  show();
+  if (state.ops != ops && looks()) news().catch(() => setTimeout(() => { ops = 0; }, 10000)); // asked again
+  if (busy != "read") show(); // meanwhile the buttons stay as they are
 }, 1000);
-if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) {
-  busy = "read";
-  name(location.hash.slice(1)).then(visit)
-    .then(() => tell(exists ? `The private key is not in this page. Open the file of key ${number}.` : "This account does not exist yet. Open its key file to create it."))
-    .catch(() => tell("No response from the network. Reload the page.", true))
-    .finally(() => {
-      busy = "";
-      show();
-    });
-}
+if (/^#0x[0-9a-f]{40}$/i.test(location.hash)) come(name(location.hash.slice(1))).catch(() => tell("No response from the network. Reload the page.", true));
 show();
